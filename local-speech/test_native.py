@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import tempfile
 import threading
@@ -12,8 +13,21 @@ class NativeBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.host=Host(Path(self.temp.name))
     def tearDown(self): self.temp.cleanup()
+    def save_model(self, *args, **kwargs):
+        from server import REVISION
+        root = self.host.root / 'qwen3-asr'
+        for name in ('conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx',
+                     'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json'):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'synthetic')
+            meta = root / '.cache/huggingface/download' / (name + '.metadata')
+            meta.parent.mkdir(parents=True, exist_ok=True)
+            meta.write_text(f'{REVISION}\n{hashlib.sha256(path.read_bytes()).hexdigest()}\n')
+
     def test_speech_preparation_does_not_wait_for_document_models(self):
         hub = Mock()
+        hub.snapshot_download.side_effect = self.save_model
         state = {'cancel': threading.Event()}
         with patch.dict('sys.modules', {'huggingface_hub': hub}), \
              patch.object(self.host, 'ffmpeg', return_value='ffmpeg'), \
@@ -28,6 +42,26 @@ class NativeBoundaryTests(unittest.TestCase):
             # A missing OCR model still gets its own setup attempt and fallback.
             self.assertEqual(self.host.ocr('job', {'file': 'page.png'}, state), {'fallback': True})
             prepare_ocr.assert_called_once_with(state)
+
+    def test_missing_asr_tokens_require_a_verified_repair(self):
+        self.save_model()
+        config = self.host.root / 'qwen3-asr/tokenizer/tokenizer_config.json'
+        config.unlink()
+        hub = Mock()
+        state = {'cancel': threading.Event()}
+        with patch.dict('sys.modules', {'huggingface_hub': hub}), \
+             patch.object(self.host, 'ffmpeg', return_value='ffmpeg'), \
+             patch('native_host.shutil.disk_usage') as disk:
+            disk.return_value.free = 2_000_000_000
+            # The hub may return a partially cached snapshot while offline.
+            with self.assertRaisesRegex(ValueError, 'Qwen3-ASR'):
+                self.host.prepare(state)
+            hub.snapshot_download.assert_called_once()
+            hub.snapshot_download.side_effect = self.save_model
+            self.assertEqual(self.host.prepare(state), {'ready': True})
+            disk.return_value.free = 0
+            self.assertEqual(self.host.prepare(state), {'ready': True})
+            self.assertEqual(hub.snapshot_download.call_count, 2)
 
     def test_unavailable_ocr_update_does_not_run_an_old_script(self):
         script = self.host.root / 'ndlocr-lite' / 'src' / 'ocr.py'

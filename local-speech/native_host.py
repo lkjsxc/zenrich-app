@@ -98,7 +98,10 @@ class Host:
     def prepare(self, state):
         directory = self.root / 'qwen3-asr'
         from server import MODEL, REVISION
-        required = ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx', 'tokenizer/vocab.json', 'tokenizer/merges.txt']
+        # Sherpa needs the special <asr_text> token from tokenizer_config.json.
+        # Without it the native decoder exits during initialization.
+        required = ['conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx',
+                    'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json']
         def verified(name):
             path=directory/name
             meta=directory/'.cache'/'huggingface'/'download'/(name+'.metadata')
@@ -121,6 +124,10 @@ class Host:
             from huggingface_hub import snapshot_download
             snapshot_download(MODEL, revision=REVISION, local_dir=directory, token=False,
                               allow_patterns=['*.onnx', 'tokenizer/*', 'README.md'], max_workers=1)
+            # An offline snapshot can point to an incomplete local cache.
+            state['stage'] = 'Verifying saved Qwen3-ASR files'
+            if not all(verified(f) for f in required):
+                raise ValueError('Qwen3-ASR files are incomplete or damaged. Connect to the internet and retry setup.')
         if not self.ffmpeg():
             raise ValueError('Install the current Zenrich local package; its audio converter is missing.')
         return {'ready': True}
