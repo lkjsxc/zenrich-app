@@ -74,34 +74,39 @@ export function CollectionPrerequisite() {
 }
 
 /**
- * Shown only when this desktop build cannot collect in-app (the native check
- * failed). Linux, macOS and Windows builds normally collect inside Zenrich.
+ * Shown only when the desktop app's collection check fails. The Linux, macOS
+ * and Windows builds collect inside Zenrich, so this means the check itself
+ * broke (or an unsupported build); restarting or updating is the remedy.
  */
-export function EdgeCollectionFallback({
+export function CollectionUnavailable({
   hasCollections,
 }: {
   hasCollections: boolean;
 }) {
   return (
-    <section className="panel collect-gate" aria-label="Collect in Edge">
+    <section className="panel collect-gate" aria-label="Collection unavailable">
       <div className="collect-gate-icon" aria-hidden="true">
         <MonitorCog size={20} />
       </div>
       <div className="collect-gate-body">
-        <h2>Collect courses in Edge on this computer</h2>
+        <h2>Zenrich could not start course collection</h2>
         <p>
-          This copy of Zenrich cannot collect courses itself. Update Zenrich to
-          collect here, or collect with the Zenrich extension in Microsoft Edge.
+          Restart Zenrich. If this message returns, install the latest release.
           You can still browse ZEN Study and Portal in Zenrich.
         </p>
         <p className="small muted">
           {hasCollections
-            ? "Your saved collections below are unaffected. To add more, collect in Edge, then import the collection here."
-            : "Set up Edge collection once, collect in Edge, then use Import collection to read the result here."}
+            ? "Your saved collections below are unaffected."
+            : "Collections exported from another computer can still be imported."}
         </p>
       </div>
-      <a className="button secondary" href="#/settings">
-        Set up Edge collection
+      <a
+        className="button secondary"
+        href="https://github.com/lkjsxc/zenrich-app/releases/latest"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        Latest release
       </a>
     </section>
   );

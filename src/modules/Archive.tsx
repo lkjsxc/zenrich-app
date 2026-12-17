@@ -29,7 +29,7 @@ import {
 import { isDesktop } from "../core/desktop-browser";
 import {
   CollectionPrerequisite,
-  EdgeCollectionFallback,
+  CollectionUnavailable,
 } from "../ui/CollectionAccess";
 
 export function Archive() {
@@ -175,7 +175,7 @@ export function Archive() {
       />
       {desktop && <CollectionPrerequisite />}
       {isDesktop() && platformChecked && !native && (
-        <EdgeCollectionFallback hasCollections={archives.length > 0} />
+        <CollectionUnavailable hasCollections={archives.length > 0} />
       )}
       {native ? (
         <section className="panel archive-picker">
@@ -284,8 +284,8 @@ export function Archive() {
         !archives.length &&
         !isDesktop() && (
           <p className="notice">
-            Import a collection exported from desktop Edge to read your sources
-            and prepare report prompts on this device.
+            Import a collection exported from the Zenrich desktop app to read
+            your sources and prepare report prompts on this device.
           </p>
         )
       )}

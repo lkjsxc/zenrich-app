@@ -31,7 +31,7 @@ function subscribe(listener: () => void) {
 export function localAiMessage(e: unknown) {
   const message = e instanceof Error ? e.message : String(e);
   if (/local helper|native|disconnected|unavailable/i.test(message))
-    return "Zenrich's local helper did not answer. In Edge, install the Zenrich desktop app and choose Enable for Edge in its Settings. In the app, restart Zenrich.";
+    return "Zenrich's local helper did not answer. Restart Zenrich and try again.";
   return message || "Local AI setup failed. Try again.";
 }
 

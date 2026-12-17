@@ -128,9 +128,8 @@ export function StudySyncStatus() {
   if (!canSync())
     return (
       <p className="muted small">
-        Study deadlines sync in the Zenrich desktop app or the browser
-        extension, where you are signed in to ZEN Study. Tasks saved on this
-        device remain available.
+        Study deadlines sync in the Zenrich desktop app, where you are signed in
+        to ZEN Study. Tasks saved on this device remain available.
       </p>
     );
   return (

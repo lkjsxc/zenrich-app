@@ -1,3 +1,4 @@
+import "./build-desktop.mjs";
 import { build } from "esbuild";
 import { mkdir, writeFile, readFile, cp, readdir, rm } from "node:fs/promises";
 import { zipSync } from "fflate";
@@ -7,7 +8,6 @@ const { version } = JSON.parse(
 const out = "dist/companion";
 await mkdir(out, { recursive: true });
 const legalFiles = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"];
-for (const file of legalFiles) await cp(file, `dist/${file}`);
 const result = await build({
   entryPoints: ["companion/content.ts"],
   bundle: true,
@@ -125,16 +125,4 @@ await build({
   format: "iife",
   outfile: `${out}/study-page.js`,
   target: "es2022",
-});
-// The desktop app evaluates this in an isolated world of a university tab
-// (src-tauri/src/browser/study.rs embeds it); it is not a web asset.
-await mkdir(".cache/desktop", { recursive: true });
-await build({
-  entryPoints: ["companion/tab-runner-entry.ts"],
-  bundle: true,
-  format: "iife",
-  minify: true,
-  outfile: ".cache/desktop/study-runner.js",
-  target: "es2022",
-  legalComments: "none",
 });

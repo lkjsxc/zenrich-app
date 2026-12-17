@@ -13,6 +13,7 @@
     "test": "vitest run",
     "check": "tsc --noEmit",
     "desktop": "tauri dev",
+    "build:desktop": "npm run prebuild && tsc --noEmit && vite build && node scripts/build-desktop.mjs",
     "desktop:build": "tauri build",
     "package": "node scripts/package.mjs",
     "format": "prettier --write src companion scripts tests *.json *.ts *.html"

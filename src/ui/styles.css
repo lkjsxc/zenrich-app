@@ -3616,26 +3616,6 @@ kbd {
   font-size: 13px;
   cursor: pointer;
 }
-.companion-section {
-  display: flex;
-  align-items: flex-start;
-  gap: 24px;
-  margin-top: 24px;
-  padding: 28px;
-}
-.companion-section h2 {
-  margin: 4px 0 8px;
-}
-.companion-section p {
-  max-width: 750px;
-  margin-bottom: 20px;
-  color: var(--muted);
-  font-size: 14px;
-}
-.companion-section p.footnote {
-  font-size: 12px;
-}
-
 /* Focus timer */
 .focus-panel {
   max-width: 800px;
@@ -3917,13 +3897,6 @@ kbd {
   }
   .tool-switch {
     margin-left: auto;
-  }
-  .companion-section {
-    gap: 18px;
-    padding: 22px;
-  }
-  .companion-section > .tool-icon {
-    display: none;
   }
   .task-row {
     flex-wrap: wrap;

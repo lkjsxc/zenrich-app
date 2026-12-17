@@ -338,7 +338,7 @@ export function Library() {
               >
                 {query
                   ? "Try another word, course name or phrase."
-                  : "Start a page, import a reading, or capture a useful passage with the browser companion."}
+                  : "Start a page, import a reading, or use Save to Library while reading a Study or Portal tab."}
               </Empty>
             </section>
           )}

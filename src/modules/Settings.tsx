@@ -14,7 +14,6 @@ export function Settings() {
   const [working, setWorking] = useState(false),
     [resetting, setResetting] = useState(false),
     [phrase, setPhrase] = useState("");
-  const [extensionId, setExtensionId] = useState("");
   const input = useRef<HTMLInputElement>(null);
   // The desktop app's Study does not use AI, so there it serves the
   // assistant only.
@@ -143,46 +142,6 @@ export function Settings() {
             </button>
           </div>
         </section>
-        {desktop && (
-          <section
-            className="panel settings-section"
-            aria-labelledby="set-edge"
-          >
-            <h2 id="set-edge">Zenrich in Microsoft Edge (optional)</h2>
-            <p className="muted">
-              This app collects and transcribes courses by itself. Only if you
-              also use the Zenrich extension in Edge: let it use this
-              computer&rsquo;s local transcription. Open edge://extensions and
-              copy the ID of Zenrich Companion.
-            </p>
-            <Field label="Zenrich extension ID">
-              <input
-                value={extensionId}
-                maxLength={32}
-                onChange={(e) => setExtensionId(e.target.value.trim())}
-              />
-            </Field>
-            <button
-              className="button primary"
-              onClick={() =>
-                void run(async () => {
-                  const { invoke } = await import("@tauri-apps/api/core");
-                  await invoke("install_local_helper", { extensionId });
-                  notify(
-                    "The Edge extension can now use local processing on this computer.",
-                  );
-                })
-              }
-            >
-              Enable for Edge
-            </button>
-            <p className="footnote">
-              Allows this extension to use Zenrich's local processing and
-              archive folder. No university cookies or API keys are shared with
-              the helper.
-            </p>
-          </section>
-        )}
         <section className="privacy-note">
           <ShieldCheck size={22} />
           <p>

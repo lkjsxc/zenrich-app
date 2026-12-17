@@ -24,9 +24,7 @@ export class LocalArchive {
       return;
     }
     if (!hasNativeArchive())
-      throw new Error(
-        "Automatic collection needs the desktop Edge extension and the Zenrich local helper.",
-      );
+      throw new Error("Automatic collection needs the Zenrich desktop app.");
     const port =
       location.pathname === "/workspace/study-runtime.html"
         ? chrome.runtime.connect({ name: "zenrich.archive.native" })

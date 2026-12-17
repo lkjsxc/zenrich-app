@@ -10,6 +10,7 @@ import zipfile
 # Look for local machine names, home paths and embedded credentials. Hosted
 # runner paths and third-party dependency source paths need separate review.
 checks = {
+    "browser distribution": rb"(?i)zenrich(?:-extension\.zip|-web\.zip|\.user\.js)|companion[/\\]extension[/\\]manifest\.json",
     "local machine": rb"(?i)\b[\w.-]+@(?:[\w-]+\.)+local\b",
     "home directory": rb"(?i)(?:/Users/|/home/|[a-z]:[\\/]+Users[\\/]+)(?!(?:runner(?:admin)?|actions|builder|build|Shared|Public)[\\/])[-\w.]+[\\/]",
     "private key": rb"-----BEGIN (?:RSA |OPENSSH |EC )?PRIVATE KEY-----\s+[\w+/=]{30}",

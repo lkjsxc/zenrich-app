@@ -152,7 +152,7 @@ export function Study() {
             )}
             {!isExtension() && !isDesktop() && (
               <p className="small muted">
-                Automatic playback runs in the Edge extension. Here you can
+                Automatic playback runs in the Zenrich desktop app. Here you can
                 check your position and open the chapter.
               </p>
             )}

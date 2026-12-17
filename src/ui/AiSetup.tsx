@@ -82,8 +82,7 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
     return (
       <p className="muted small">
         Available in the Zenrich desktop app on Windows, macOS with Apple
-        silicon and Linux, and in Edge with the Zenrich helper. Here, choose an
-        online service.
+        silicon and Linux. Here, choose an online service.
       </p>
     );
   if (s?.state === "unsupported")

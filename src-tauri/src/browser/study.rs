@@ -1,7 +1,7 @@
 //! Study runner inside a university tab.
 //!
 //! The packaged runner (companion/tab-runner.ts, built by
-//! scripts/build-companion.mjs) is evaluated in Zenrich's own isolated world
+//! scripts/build-desktop.mjs) is evaluated in Zenrich's own isolated world
 //! of the tab. Only this packaged code is ever evaluated there: the workspace
 //! sends data (JSON values), never code. The page world can neither see nor
 //! call the runner, and the page still has no IPC.
