@@ -8,7 +8,7 @@ checked() {
   "$@" >"$log" 2>&1 || status=$?
   if (( status != 0 )); then
     # Only fixed diagnostic labels and compiler codes can reach the log.
-    grep -Eo 'error (TS|E)[0-9]{4,5}|No space left on device|No matching distribution found|No such file or directory|Permission denied|ModuleNotFoundError|HTTP Error [0-9]{3}|checksum mismatch|Missing input|path category [A-Za-z0-9._-]+|browser distribution|home directory|local machine|private filename|access token|signed URL|Build failed|out of memory' "$log" | sort -u || true
+    grep -Eo 'error (TS|E)[0-9]{4,5}|No space left on device|No matching distribution found|No such file or directory|Permission denied|ModuleNotFoundError|HTTP Error [0-9]{3}|checksum mismatch|Missing input|path category [A-Za-z0-9._-]+|local helper missing|local helper notices missing|missing or different from the source|CalledProcessError|browser distribution|home directory|local machine|private filename|access token|signed URL|Build failed|out of memory' "$log" | sort -u || true
   fi
   python scripts/check-distribution.py "$log" || status=1
   rm -f "$log"

@@ -110,6 +110,8 @@ jobs:
               export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               chmod -R a+rX .cache/native-dist
               checked npm run desktop:build -- --bundles deb,appimage
+              # The runtime must honor --appimage-extract during inspection.
+              unset APPIMAGE_EXTRACT_AND_RUN
               files=("$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage)
               ;;
             macOS)
