@@ -32,12 +32,13 @@ upstream_examples = {
 
 
 def matches_system_examples(name, data, pattern):
-    # linuxdeploy can relocate the system GTK library. PyInstaller re-signs
+    # linuxdeploy can relocate system libraries. PyInstaller re-signs
     # bundled macOS libraries. Compare each path and its surrounding bytes
     # with the installed dependency, since whole-file hashes can change.
     leaf = Path(name).name
-    if leaf == "libgtk-3.so.0" and sys.platform == "linux":
-        candidates = [Path("/usr/lib/x86_64-linux-gnu/libgtk-3.so.0")]
+    if sys.platform == "linux" and data.startswith(b"\x7fELF") and re.fullmatch(r"lib[\w.+-]+\.so(?:\.\d+)*", leaf):
+        root = Path("/usr/lib/x86_64-linux-gnu")
+        candidates = [p for p in root.rglob(leaf) if p.resolve().is_relative_to(root)]
     elif (sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true"
           and (leaf.endswith((".dylib", ".so")) or leaf == "Python")):
         # Only the hosted interpreter and its public dependencies are
@@ -57,16 +58,21 @@ def matches_system_examples(name, data, pattern):
     return False
 
 
-def home_path_category(name):
+def home_path_category(name, data):
     # Return only fixed categories. A raw filename can itself identify a user.
     leaf = Path(name).name
-    for category in ("libgtk-3.so.0", "Python", "METADATA", "FFMPEG-BUILD.txt",
+    for category in ("libgtk-3.so.0", "AppRun", "Python", "METADATA", "FFMPEG-BUILD.txt",
                      "OPENCV-BUILD.txt", "Zenrich", "zenrich", "ffmpeg", "zenrich-host"):
         if leaf == category:
             return category
-    for suffix in (".dylib", ".so", ".pyc", ".txt", ".json", ".md", ".js", ".zip"):
+    for suffix in (".AppImage", ".deb", ".dylib", ".so", ".pyc", ".txt", ".json", ".md", ".js", ".zip"):
         if leaf.endswith(suffix):
             return suffix
+    if data.startswith(b"\x7fELF"):
+        for prefix in ("libgtk-", "libwebkit", "libjavascriptcore", "libglib-", "libpython", "WebKit"):
+            if leaf.startswith(prefix):
+                return prefix
+        return "ELF-library" if ".so." in leaf else "ELF"
     return "other"
 
 
@@ -86,7 +92,7 @@ def inspect(name, data, depth=0, upstream=False):
                 continue
             if matches_system_examples(name, data, pattern):
                 continue
-            issues.add("path category " + home_path_category(name))
+            issues.add("path category " + home_path_category(name, data))
         issues.add(label)
     if depth > 4:
         raise ValueError("Archive nesting limit")

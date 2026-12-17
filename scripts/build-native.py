@@ -9,7 +9,8 @@ import json
 root=Path(__file__).resolve().parents[1]
 import cv2
 opencv_build=cv2.getBuildInformation()
-if 'FFMPEG:                      YES' in opencv_build or 'videoio' in opencv_build.split('To be built:')[1].splitlines()[0]:
+modules=opencv_build.split('To be built:')[1].splitlines()[0].split()
+if 'FFMPEG:                      YES' in opencv_build or 'videoio' in modules:
     raise SystemExit('Run scripts/build-opencv.py to build image-only OpenCV before packaging.')
 binary=root/'.cache'/'local-helper'/'bin'/('ffmpeg.exe' if os.name=='nt' else 'ffmpeg')
 if not binary.is_file(): raise SystemExit('Build the audio converter with scripts/build-ffmpeg.sh first.')
@@ -57,7 +58,12 @@ with urllib.request.urlopen('https://raw.githubusercontent.com/python/cpython/v'
 with urllib.request.urlopen('https://raw.githubusercontent.com/facebookresearch/dinov3/main/LICENSE.md',timeout=30) as response:
     (notices/'NDLOCR-Lite'/'DINOv3-LICENSE.md').write_bytes(response.read())
 
-(notices/'OPENCV-BUILD.txt').write_text(opencv_build,encoding='utf-8')
+# The full configuration includes build-machine paths. Record only the
+# verified image-only module list and version alongside the build recipe.
+(notices/'OPENCV-BUILD.txt').write_text(
+    f"OpenCV {cv2.__version__}\nBuilt modules: {' '.join(modules)}\n"
+    "Video I/O and FFmpeg disabled. See scripts/build-opencv.py for the build flags.\n",
+    encoding='utf-8')
 
 for library in out.rglob('*'):
     if library.is_file() and library.name.lower().startswith(('libx264','libx265','libavcodec','avcodec-','opencv_videoio_ffmpeg','libsndfile')):

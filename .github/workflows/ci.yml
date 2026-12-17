@@ -98,6 +98,7 @@ jobs:
           checked npm ci
           checked npx tauri icon public/icon.svg
       - name: Package and inspect desktop distributions
+        id: packages
         shell: bash
         run: |
           source scripts/checked-build.sh
@@ -123,9 +124,18 @@ jobs:
           esac
           test ! -e dist/companion
           test -z "$(find dist -type f \( -name '*.user.js' -o -name 'zenrich-*.zip' \) -print -quit)"
-          checked python scripts/check-package.py "${files[@]}"
           mkdir release
-          cp "${files[@]}" .cache/ffmpeg-8.0.tar.xz .cache/local-helper/FFMPEG-{BUILD,LICENSE}.txt release/
+          passed=0
+          for package in "${files[@]}"; do
+            if checked python scripts/check-package.py "$package" && checked python scripts/check-distribution.py "$package"; then
+              cp "$package" release/
+              passed=$((passed + 1))
+            else
+              echo "withheld=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+          test "$passed" -gt 0
+          cp .cache/ffmpeg-8.0.tar.xz .cache/local-helper/FFMPEG-{BUILD,LICENSE}.txt release/
           checked python scripts/check-distribution.py release
       - uses: actions/upload-artifact@v4
         with:
@@ -133,6 +143,9 @@ jobs:
           path: release/
           if-no-files-found: error
           retention-days: 3
+      - name: Report withheld distributions
+        if: steps.packages.outputs.withheld == 'true'
+        run: exit 1
   desktop-fixture:
     name: Desktop fixture (${{ matrix.os }})
     if: inputs.fixtures
