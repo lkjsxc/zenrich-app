@@ -2,6 +2,16 @@ name: Verify and package
 on:
   workflow_dispatch:
     inputs:
+      platforms:
+        description: Desktop platforms
+        type: choice
+        options:
+          - all
+          - linux-macos
+          - macos
+          - linux
+          - windows
+        default: all
       fixtures:
         description: Desktop fixtures
         type: boolean
@@ -37,7 +47,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-15]
+        os: >-
+          ${{ fromJSON(inputs.platforms == 'linux-macos' && '["ubuntu-24.04","macos-15"]'
+           || inputs.platforms == 'macos' && '["macos-15"]'
+           || inputs.platforms == 'linux' && '["ubuntu-24.04"]'
+           || inputs.platforms == 'windows' && '["windows-latest"]'
+           || '["ubuntu-24.04","windows-latest","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     steps:

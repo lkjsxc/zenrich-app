@@ -2,6 +2,7 @@
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+import os
 import re
 import sys
 import tarfile
@@ -30,6 +31,45 @@ upstream_examples = {
 }
 
 
+def matches_system_examples(name, data, pattern):
+    # linuxdeploy can relocate the system GTK library. PyInstaller re-signs
+    # bundled macOS libraries. Compare each path and its surrounding bytes
+    # with the installed dependency, since whole-file hashes can change.
+    leaf = Path(name).name
+    if leaf == "libgtk-3.so.0" and sys.platform == "linux":
+        candidates = [Path("/usr/lib/x86_64-linux-gnu/libgtk-3.so.0")]
+    elif (sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true"
+          and (leaf.endswith((".dylib", ".so")) or leaf == "Python")):
+        # Only the hosted interpreter and its public dependencies are
+        # candidates. Never use package output or workspace files as evidence.
+        root = Path(sys.base_prefix).resolve()
+        if not str(root).startswith(("/Library/Frameworks/Python.framework/", "/Users/runner/hostedtoolcache/", "/opt/hostedtoolcache/")):
+            return False
+        candidates = [p for p in root.rglob(leaf) if p.resolve().is_relative_to(root)]
+    else:
+        return False
+    contexts = [data[max(0, m.start() - 32):m.end() + 128] for m in pattern.finditer(data)]
+    for candidate in candidates:
+        if candidate.is_file():
+            original = candidate.read_bytes()
+            if all(len(context) >= 128 and context in original for context in contexts):
+                return True
+    return False
+
+
+def home_path_category(name):
+    # Return only fixed categories. A raw filename can itself identify a user.
+    leaf = Path(name).name
+    for category in ("libgtk-3.so.0", "Python", "METADATA", "FFMPEG-BUILD.txt",
+                     "OPENCV-BUILD.txt", "Zenrich", "zenrich", "ffmpeg", "zenrich-host"):
+        if leaf == category:
+            return category
+    for suffix in (".dylib", ".so", ".pyc", ".txt", ".json", ".md", ".js", ".zip"):
+        if leaf.endswith(suffix):
+            return suffix
+    return "other"
+
+
 def inspect(name, data, depth=0, upstream=False):
     if private_files.search(name):
         issues.add("private filename")
@@ -44,6 +84,9 @@ def inspect(name, data, depth=0, upstream=False):
             if any(Path(name).as_posix().endswith(suffix) and sha256(data).hexdigest() == digest
                    for suffix, digest in upstream_examples.items()):
                 continue
+            if matches_system_examples(name, data, pattern):
+                continue
+            issues.add("path category " + home_path_category(name))
         issues.add(label)
     if depth > 4:
         raise ValueError("Archive nesting limit")
