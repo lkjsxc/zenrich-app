@@ -111,7 +111,7 @@ jobs:
               chmod -R a+rX .cache/native-dist
               checked npm run desktop:build -- --bundles deb,appimage
               # The runtime must honor --appimage-extract during inspection.
-              unset APPIMAGE_EXTRACT_AND_RUN
+              unset APPIMAGE_EXTRACT_AND_RUN LD_LIBRARY_PATH
               files=("$bundle"/deb/*.deb "$bundle"/appimage/*.AppImage)
               ;;
             macOS)
@@ -154,9 +154,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 25 || 14 }}
+    timeout-minutes: 30
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -192,6 +192,7 @@ jobs:
           source scripts/checked-build.sh
           checked cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol,browser-fixture
           checked python tests/desktop-fixture/run.py
+          echo "Desktop fixture passed including synthetic Study playback and quiz"
       - name: macOS type-check only (no link, no run)
         if: runner.os == 'Linux'
         shell: bash

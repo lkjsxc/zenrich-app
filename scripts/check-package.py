@@ -27,7 +27,9 @@ def unpack(package: Path, work: Path) -> Path:
         copy = work / name
         shutil.copy2(package, copy)
         copy.chmod(0o755)
-        subprocess.run([str(copy), '--appimage-extract'], cwd=work, check=True, capture_output=True)
+        result = subprocess.run([str(copy), '--appimage-extract'], cwd=work, capture_output=True)
+        if result.returncode:
+            raise SystemExit(f'AppImage extraction failed ({result.returncode})')
     elif name.endswith('.dmg'):
         mount = work / 'mount'
         mount.mkdir()
