@@ -106,9 +106,14 @@ fn clean_message(value: &str) -> String {
         value.chars().take(400).collect()
     }
 }
-fn run(app: AppHandle, runtime: WebviewWindow, fetch: WebviewWindow, token: String, task: Task) {
+fn run(
+    app: AppHandle,
+    runtime: WebviewWindow,
+    fetch: Option<WebviewWindow>,
+    token: String,
+    task: Task,
+) {
     let mut helper: Option<Helper> = None;
-    let mut world = Isolated::new(fetch.as_ref().clone(), World::Collection);
     let mut archive_id = None;
     let result = (|| -> Result<(), String> {
         let deadline = Instant::now() + Duration::from_secs(45);
@@ -132,38 +137,44 @@ fn run(app: AppHandle, runtime: WebviewWindow, fetch: WebviewWindow, token: Stri
             }
             thread::sleep(Duration::from_millis(50));
         }
-        // Wait for the browser to have loaded the Study origin before starting.
-        loop {
-            if cancelled(&app, &token) {
-                return Err("Collection stopped.".into());
+        let mut world = if let Some(fetch) = &fetch {
+            let mut world = Isolated::new(fetch.as_ref().clone(), World::Collection);
+            // Wait for the browser to have loaded the Study origin before starting.
+            loop {
+                if cancelled(&app, &token) {
+                    return Err("Collection stopped.".into());
+                }
+                let url = fetch.url().map_err(|_| "Study browser unavailable.")?;
+                if fetch_origin_allowed(&url) && world.ready() {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err("Study could not load. Open Study and sign in first.".into());
+                }
+                thread::sleep(Duration::from_millis(100));
             }
-            let url = fetch.url().map_err(|_| "Study browser unavailable.")?;
-            if fetch_origin_allowed(&url) && world.ready() {
-                break;
+            #[cfg(all(debug_assertions, feature = "browser-fixture"))]
+            if crate::fixture::origin().is_some() {
+                let probe = world.evaluate("return JSON.stringify({isolated: typeof globalThis.__zenrichPageSentinel === 'undefined'});".into())?;
+                if probe["isolated"].as_bool() != Some(true) {
+                    return Err("Fixture page world is not isolated.".into());
+                }
+                if request_fetch(
+                    &mut world,
+                    "get",
+                    &json!({"url":"https://www.nnn.ed.nico/fixture-redirect"}),
+                )
+                .is_ok()
+                {
+                    return Err("Fixture redirect was not refused.".into());
+                }
             }
-            if Instant::now() >= deadline {
-                return Err("Study could not load. Open Study and sign in first.".into());
-            }
-            thread::sleep(Duration::from_millis(100));
-        }
+            Some(world)
+        } else {
+            None
+        };
         if cancelled(&app, &token) {
             return Err("Collection stopped.".into());
-        }
-        #[cfg(all(debug_assertions, feature = "browser-fixture"))]
-        if crate::fixture::origin().is_some() {
-            let probe = world.evaluate("return JSON.stringify({isolated: typeof globalThis.__zenrichPageSentinel === 'undefined'});".into())?;
-            if probe["isolated"].as_bool() != Some(true) {
-                return Err("Fixture page world is not isolated.".into());
-            }
-            if request_fetch(
-                &mut world,
-                "get",
-                &json!({"url":"https://www.nnn.ed.nico/fixture-redirect"}),
-            )
-            .is_ok()
-            {
-                return Err("Fixture redirect was not refused.".into());
-            }
         }
         let task = serde_json::to_string(&task).map_err(|_| "Invalid collection task.")?;
         runtime
@@ -206,7 +217,11 @@ fn run(app: AppHandle, runtime: WebviewWindow, fetch: WebviewWindow, token: Stri
                         if cancelled(&app, &token) {
                             Err("Collection stopped.".into())
                         } else {
-                            request_fetch(&mut world, op, args)
+                            request_fetch(
+                                world.as_mut().ok_or("Study browser unavailable.")?,
+                                op,
+                                args,
+                            )
                         }
                     }
                     "helper-open" => {
@@ -240,7 +255,9 @@ fn run(app: AppHandle, runtime: WebviewWindow, fetch: WebviewWindow, token: Stri
         }
     })();
     drop(helper);
-    let _ = fetch.close();
+    if let Some(fetch) = fetch {
+        let _ = fetch.close();
+    }
     let _ = runtime.close();
     modify(&app, &token, |s| {
         s.running = false;
@@ -257,6 +274,46 @@ pub(super) fn fetch_origin_allowed(url: &Url) -> bool {
     study_url(url) && matches!(url.host_str(), Some("www.nnn.ed.nico" | "nnn.ed.nico"))
 }
 
+fn open_study(app: &AppHandle) -> Result<WebviewWindow, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "Browser profile unavailable.")?
+        .join("university-browser-v1");
+    let study_home = "https://www.nnn.ed.nico/home".to_string();
+    #[cfg(all(debug_assertions, feature = "browser-fixture"))]
+    let study_home = crate::fixture::origin()
+        .map(|origin| format!("{origin}/collector"))
+        .unwrap_or(study_home);
+    let builder = WebviewWindowBuilder::new(
+        app,
+        FETCH,
+        WebviewUrl::External(study_home.parse().unwrap()),
+    )
+    .title("Zenrich private Study reads")
+    .visible(false)
+    .skip_taskbar(true)
+    .data_directory(dir)
+    .devtools(false)
+    .on_navigation(fetch_origin_allowed)
+    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+    .on_download(|_, _| false);
+    #[cfg(target_os = "macos")]
+    let builder = builder.data_store_identifier(crate::browser::profile_identifier());
+    let fetch = builder
+        .build()
+        .map_err(|_| "Study browser could not open.")?;
+    if let Err(error) = platform::initialize(&fetch) {
+        let _ = fetch.close();
+        return Err(error);
+    }
+    Ok(fetch)
+}
+
+fn needs_study(task: &Task) -> bool {
+    !matches!(task, Task::PrepareSpeech | Task::Transcribe { .. })
+}
+
 pub fn start(
     window: Webview,
     app: AppHandle,
@@ -264,15 +321,11 @@ pub fn start(
     token: String,
     task: Task,
 ) -> Result<(), String> {
-    if !crate::browser::study_open(&app) {
+    let needs_study = needs_study(&task);
+    if needs_study && !crate::browser::study_open(&app) {
         return Err("Open ZEN Study in Zenrich and sign in first.".into());
     }
     let main = window.url().map_err(|_| "Workspace unavailable.")?;
-    let dir = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| "Browser profile unavailable.")?
-        .join("university-browser-v1");
     if app.get_webview_window(RUNTIME).is_some() || app.get_webview_window(FETCH).is_some() {
         return Err("Another collection is running.".into());
     }
@@ -291,34 +344,12 @@ pub fn start(
             ..Status::default()
         };
     }
-    let created = (|| -> Result<(WebviewWindow, WebviewWindow), String> {
-        let study_home = "https://www.nnn.ed.nico/home".to_string();
-        #[cfg(all(debug_assertions, feature = "browser-fixture"))]
-        let study_home = crate::fixture::origin()
-            .map(|origin| format!("{origin}/collector"))
-            .unwrap_or(study_home);
-        let builder = WebviewWindowBuilder::new(
-            &app,
-            FETCH,
-            WebviewUrl::External(study_home.parse().unwrap()),
-        )
-        .title("Zenrich private Study reads")
-        .visible(false)
-        .skip_taskbar(true)
-        .data_directory(dir)
-        .devtools(false)
-        .on_navigation(fetch_origin_allowed)
-        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .on_download(|_, _| false);
-        #[cfg(target_os = "macos")]
-        let builder = builder.data_store_identifier(crate::browser::profile_identifier());
-        let fetch = builder
-            .build()
-            .map_err(|_| "Study browser could not open.")?;
-        if let Err(error) = platform::initialize(&fetch) {
-            let _ = fetch.close();
-            return Err(error);
-        }
+    let created = (|| -> Result<(WebviewWindow, Option<WebviewWindow>), String> {
+        let fetch = if needs_study {
+            Some(open_study(&app)?)
+        } else {
+            None
+        };
         let runtime = WebviewWindowBuilder::new(
             &app,
             RUNTIME,
@@ -335,7 +366,9 @@ pub fn start(
         match runtime {
             Ok(runtime) => Ok((runtime, fetch)),
             Err(_) => {
-                let _ = fetch.close();
+                if let Some(fetch) = fetch {
+                    let _ = fetch.close();
+                }
                 Err("Collector runtime could not open.".into())
             }
         }
@@ -369,6 +402,26 @@ pub fn stop(app: &AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_local_speech_tasks_run_without_study() {
+        assert!(!needs_study(&Task::PrepareSpeech));
+        assert!(!needs_study(&Task::Transcribe {
+            note: "recording".into(),
+            restart: false
+        }));
+        assert!(needs_study(&Task::Courses));
+        assert!(needs_study(&Task::Deadlines));
+        assert!(needs_study(&Task::Discover {
+            course: "42".into(),
+            preferred_id: None
+        }));
+        assert!(needs_study(&Task::Collect { id: "a".into() }));
+        assert!(needs_study(&Task::Follow {
+            course: "42".into(),
+            run: None
+        }));
+    }
+
     #[test]
     fn runtime_navigation_is_local_only() {
         let main = Url::parse("tauri://localhost/").unwrap();
