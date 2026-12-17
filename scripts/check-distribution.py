@@ -129,24 +129,28 @@ def inspect(name, data, depth=0, upstream=False):
                     inspect(entry.name, archive.extractfile(entry).read(), depth + 1, verified_source)
 
 
-def check(path):
+def check(path, root=None):
     symlink = path.is_symlink()
     if not symlink and not path.is_file():
         if not path.is_dir():
             raise FileNotFoundError("Missing input")
         for child in path.iterdir():
-            check(child)
+            check(child, root or path)
         return
 
+    # Label only the first occurrence of each review finding in a tree.
+    # Never report the filename, link target, or matching bytes.
+    before = len(issues)
+    failed = True
     try:
         data = str(path.readlink()).encode() if symlink else path.read_bytes()
         inspect(str(path), data)
-    except Exception:
-        # Keep the filename and any link target out of the diagnostic.
-        if sys.platform == "linux":
-            kind = "symlink" if symlink else "AppImage" if path.suffix == ".AppImage" else "file"
+        failed = False
+    finally:
+        if sys.platform == "linux" and root is not None and (failed or len(issues) > before):
+            image = path.parent == root and path.suffix == ".AppImage"
+            kind = "symlink" if symlink else "AppImage" if image else "file"
             print("Scan input " + kind, file=sys.stderr)
-        raise
 
 
 if __name__ == "__main__":
