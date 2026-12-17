@@ -14,9 +14,16 @@ if [ "$(uname -s)" = Darwin ]; then
   set -- --extra-cflags=-mmacosx-version-min=14.0 --extra-ldflags=-mmacosx-version-min=14.0 "$@"
 fi
 if [ -f ffbuild/config.mak ]; then make clean; fi
-./configure --prefix="$TASK_ROOT/.cache/local-helper/bin" --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network --disable-gpl --disable-nonfree --disable-x86asm --disable-programs --enable-ffmpeg --enable-swresample --enable-protocol=file --enable-decoder=aac,mp3,pcm_s16le,flac,opus,vorbis --enable-demuxer=mov,mpegts,mp3,wav,flac,ogg,matroska --enable-encoder=pcm_s16le --enable-muxer=wav --enable-filter=aresample,anull,aformat "$@"
+./configure --prefix=/usr/local --disable-everything --disable-autodetect --disable-doc --disable-debug --disable-network --disable-gpl --disable-nonfree --disable-x86asm --disable-programs --enable-ffmpeg --enable-swresample --enable-protocol=file --enable-decoder=aac,mp3,pcm_s16le,flac,opus,vorbis --enable-demuxer=mov,mpegts,mp3,wav,flac,ogg,matroska --enable-encoder=pcm_s16le --enable-muxer=wav --enable-filter=aresample,anull,aformat "$@"
 make -j4
 mkdir -p "$TASK_ROOT/.cache/local-helper/bin"
 if [ -f ffmpeg.exe ]; then cp ffmpeg.exe "$TASK_ROOT/.cache/local-helper/bin/ffmpeg.exe"; else cp ffmpeg "$TASK_ROOT/.cache/local-helper/bin/ffmpeg"; fi
-cp ffbuild/config.log "$TASK_ROOT/.cache/local-helper/FFMPEG-BUILD.txt"
+# The configure log includes the host environment. Ship the build recipe
+# and its platform arguments so the converter can be reproduced.
+{
+  printf '# sh scripts/build-ffmpeg.sh'
+  if [ -f ffmpeg.exe ]; then printf ' --extra-ldflags=-static'; fi
+  printf '\n'
+  cat "$TASK_ROOT/scripts/build-ffmpeg.sh"
+} > "$TASK_ROOT/.cache/local-helper/FFMPEG-BUILD.txt"
 cp COPYING.LGPLv2.1 "$TASK_ROOT/.cache/local-helper/FFMPEG-LICENSE.txt"

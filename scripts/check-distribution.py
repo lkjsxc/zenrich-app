@@ -1,4 +1,5 @@
 """Check release files and captured build logs before uploading them."""
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import re
@@ -20,12 +21,29 @@ private_files = re.compile(r"(?i)(?:^|[/\\])(?:\.env|id_rsa|id_ed25519|cookies\.
 issues = set()
 
 
-def inspect(name, data, depth=0):
+# These two published upstream files contain example home paths. Keep their
+# notices and source intact. Any change to either file requires a fresh check.
+upstream_examples = {
+    "ffmpeg-8.0.tar.xz": "b2751fccb6cc4c77708113cd78b561059b6fa904b24162fa0be2d60273d27b8e",
+    "huggingface_hub-1.1.0.dist-info/METADATA": "6c9c17736d44e2ab998650c6fe2715b0ba11f007f3a5f772dbc4806f12e9655d",
+}
+
+
+def inspect(name, data, depth=0, upstream=False):
     if private_files.search(name):
         issues.add("private filename")
     for label, pattern in patterns.items():
-        if pattern.search(data) or pattern.search(name.encode()):
+        if pattern.search(name.encode()):
             issues.add(label)
+        if not pattern.search(data):
+            continue
+        if label == "home directory":
+            if upstream:
+                continue
+            if any(Path(name).as_posix().endswith(suffix) and sha256(data).hexdigest() == digest
+                   for suffix, digest in upstream_examples.items()):
+                continue
+        issues.add(label)
     if depth > 4:
         raise ValueError("Archive nesting limit")
     if name.lower().endswith(".zip"):
@@ -33,10 +51,12 @@ def inspect(name, data, depth=0):
             for entry in archive.infolist():
                 inspect(entry.filename, archive.read(entry), depth + 1)
     if name.lower().endswith((".tar.xz", ".tar.gz", ".tgz")):
+        verified_source = (Path(name).name == "ffmpeg-8.0.tar.xz"
+                           and sha256(data).hexdigest() == upstream_examples["ffmpeg-8.0.tar.xz"])
         with tarfile.open(fileobj=BytesIO(data), mode="r|*") as archive:
             for entry in archive:
                 if entry.isfile():
-                    inspect(entry.name, archive.extractfile(entry).read(), depth + 1)
+                    inspect(entry.name, archive.extractfile(entry).read(), depth + 1, verified_source)
 
 
 def check(path):
