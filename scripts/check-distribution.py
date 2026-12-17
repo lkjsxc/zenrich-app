@@ -130,15 +130,23 @@ def inspect(name, data, depth=0, upstream=False):
 
 
 def check(path):
-    if path.is_symlink():
-        inspect(str(path), str(path.readlink()).encode())
-    elif path.is_file():
-        inspect(str(path), path.read_bytes())
-    elif path.is_dir():
+    symlink = path.is_symlink()
+    if not symlink and not path.is_file():
+        if not path.is_dir():
+            raise FileNotFoundError("Missing input")
         for child in path.iterdir():
             check(child)
-    else:
-        raise FileNotFoundError("Missing input")
+        return
+
+    try:
+        data = str(path.readlink()).encode() if symlink else path.read_bytes()
+        inspect(str(path), data)
+    except Exception:
+        # Keep the filename and any link target out of the diagnostic.
+        if sys.platform == "linux":
+            kind = "symlink" if symlink else "AppImage" if path.suffix == ".AppImage" else "file"
+            print("Scan input " + kind, file=sys.stderr)
+        raise
 
 
 if __name__ == "__main__":
