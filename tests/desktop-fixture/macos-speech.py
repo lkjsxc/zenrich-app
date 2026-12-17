@@ -77,7 +77,7 @@ def exercise(app, work):
     assert not (work / 'data/qwen3-asr').exists()
     run = subprocess.run([fixture], env=dict(env, ZENRICH_FIXTURE_LOCAL_SPEECH=str(speech)),
                          timeout=1800, capture_output=True, text=True, errors='replace')
-    for mark in ('local preparation passed and courses rejected', 'matched 3 of 4 words without Study',
+    for mark in ('first speech setup passed', 'cached speech setup passed and courses rejected', 'matched 3 of 4 words without Study',
                  'matched 4 of 4 words without Study', 'speech setup failed', 'fixture wait timeout',
                  'local transcription failed', 'synthetic speech mismatch', 'unexpected university view'):
         if mark in run.stdout:

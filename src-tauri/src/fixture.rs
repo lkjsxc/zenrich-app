@@ -427,10 +427,13 @@ fn local_speech(app: &AppHandle, path: &std::ffi::OsStr) -> Result<(), String> {
         "JSON.stringify(window.fixturePreparation ?? null)",
         1200,
     )?;
+    if evaluate(&main, "JSON.stringify(window.fixtureColdReady === true)")? == true {
+        report("first speech setup passed");
+    }
     if status != "ready" {
         return Err(format!("speech setup failed: {status}"));
     }
-    report("local preparation passed and courses rejected");
+    report("cached speech setup passed and courses rejected");
     transcribe(&main, path)?;
     if browser::study_open(app) || !views(app).is_empty() {
         return Err("unexpected university view".into());
