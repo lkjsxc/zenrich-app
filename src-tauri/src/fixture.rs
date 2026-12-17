@@ -412,7 +412,55 @@ fn public_probe(app: AppHandle) {
 fn report(message: &str) {
     println!("FIXTURE {message}");
 }
+// This mode deliberately has no fixture origin. It uses the packaged
+// helper and the regular local command path, with no mock university site.
+fn local_speech(app: &AppHandle, path: &std::ffi::OsStr) -> Result<(), String> {
+    let main = app.get_webview("main").ok_or("missing main")?;
+    wait(&main, "JSON.stringify(document.readyState === 'complete' && window.__TAURI_INTERNALS__ ? true : null)")?;
+    if browser::study_open(app) || !views(app).is_empty() {
+        return Err("unexpected university view".into());
+    }
+    main.eval(include_str!("fixture-prepare.js"))
+        .map_err(|_| "speech setup eval")?;
+    let status = wait_seconds(
+        &main,
+        "JSON.stringify(window.fixturePreparation ?? null)",
+        1200,
+    )?;
+    if status != "ready" {
+        return Err(format!("speech setup failed: {status}"));
+    }
+    report("local preparation passed and courses rejected");
+    transcribe(&main, path)?;
+    if browser::study_open(app) || !views(app).is_empty() {
+        return Err("unexpected university view".into());
+    }
+    let text = evaluate(&main, "JSON.stringify(window.fixtureTranscript.text)")?;
+    let text = text.as_str().unwrap_or_default().to_lowercase();
+    let hits = ["hello", "lecture", "transcription", "mathematics"]
+        .iter()
+        .filter(|word| text.contains(**word))
+        .count();
+    if hits < 3 {
+        return Err("synthetic speech mismatch".into());
+    }
+    report(&format!("matched {hits} of 4 words without Study"));
+    Ok(())
+}
 pub fn start(app: AppHandle) {
+    if let Some(path) = std::env::var_os("ZENRICH_FIXTURE_LOCAL_SPEECH") {
+        thread::spawn(move || match local_speech(&app, &path) {
+            Ok(()) => {
+                report("PASS");
+                app.exit(0);
+            }
+            Err(error) => {
+                report(&format!("FAIL: {error}"));
+                app.exit(1);
+            }
+        });
+        return;
+    }
     let Some(origin) = origin() else {
         match std::env::var("ZENRICH_PUBLIC_QA").as_deref() {
             Ok("probe") => {
