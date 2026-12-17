@@ -9,7 +9,7 @@ import { safeUrl } from "../core/domain";
 import { disableStudy, isExtension, useStudySession } from "../study/session";
 import { isDesktop } from "../core/desktop-browser";
 import { stopSavedRun } from "../study/desktop";
-import { RunTranscripts } from "../ui/StudyPanel";
+import { RunQuizzes, RunTranscripts } from "../ui/StudyPanel";
 import { openStudyChapter, openUniversity } from "../ui/browser-state";
 import { STUDY_HOME, STUDY_ORIGIN } from "../core/browser-tabs";
 import type { ProviderProfile, RunRecord } from "../study/model";
@@ -175,11 +175,9 @@ export function Study() {
                     {current.checkpoint.skipped} skipped because they were
                     already complete
                   </li>
-                  {!isDesktop() && (
-                    <li>
-                      {current.checkpoint.attempts} AI answers requested so far
-                    </li>
-                  )}
+                  <li>
+                    {current.checkpoint.attempts} AI answers requested so far
+                  </li>
                 </ul>
                 <p className="small muted">
                   Saved {new Date(current.updatedAt).toLocaleString()}. Opening
@@ -224,10 +222,17 @@ export function Study() {
         <aside className="study-side">
           {desktop && (
             <section className="panel side-card">
+              <h2>Quizzes</h2>
+              <RunQuizzes />
+            </section>
+          )}
+          {desktop && (
+            <section className="panel side-card">
               <h2>Transcripts</h2>
               <RunTranscripts />
             </section>
           )}
+          {/* The desktop Quizzes card shows the same connection. */}
           {!desktop && (
             <section className="panel side-card">
               <h2>AI connection</h2>
@@ -261,7 +266,7 @@ export function Study() {
               </Field>
             </section>
           )}
-          {desktop ? (
+          {desktop && (
             <section className="panel side-card">
               <h2>How it works</h2>
               <ul className="study-how">
@@ -269,7 +274,10 @@ export function Study() {
                   Videos play in order at normal speed, with ZEN Study&rsquo;s
                   own controls.
                 </li>
-                <li>Before a quiz it stops, so you answer it yourself.</li>
+                <li>
+                  Short quizzes are answered from the preceding lecture, or it
+                  stops so you answer them yourself.
+                </li>
                 <li>Reports are listed here and never submitted for you.</li>
                 <li>
                   Keep the tab open in the Browser; the rest of Zenrich stays
@@ -277,96 +285,94 @@ export function Study() {
                 </li>
               </ul>
             </section>
-          ) : (
-            <section className="panel side-card">
-              <h2>What is sent to the AI</h2>
-              <p className="muted small">
-                Quiz questions, the full preceding lecture transcript, its
-                attached materials and the notes you pick below go to your free
-                connection. Missing text is prepared locally before answering;
-                this needs the desktop local helper. Saved text, including
-                Library edits, is reused. Answers can be wrong; review reports
-                yourself.
-              </p>
-              <details>
-                <summary>Add your own notes</summary>
-                <Field label="Notes to send with questions">
-                  <select
-                    multiple
-                    value={selected}
-                    disabled={session.armed}
-                    onChange={(e) =>
-                      void run(() =>
-                        updateSettings({
-                          studyExtraNoteIds: [...e.target.selectedOptions].map(
-                            (o) => o.value,
-                          ),
-                        }),
-                      )
-                    }
-                  >
-                    {notes.map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {n.title}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                {!notes.length && <p>Add materials in Library first.</p>}
-              </details>
-              <details>
-                <summary>Lecture text and request preview</summary>
-                <p
-                  className={
-                    current?.checkpoint.context?.error ? "inline-error" : ""
+          )}
+          <section className="panel side-card">
+            <h2>What is sent to the AI</h2>
+            <p className="muted small">
+              Quiz questions, the full preceding lecture transcript, its
+              attached materials and the notes you pick below go to your Study
+              connection; local AI keeps them on this computer. Missing text is
+              transcribed and read on this computer before answering. Saved
+              text, including Library edits, is reused. Answers can be wrong;
+              review reports yourself.
+            </p>
+            <details>
+              <summary>Add your own notes</summary>
+              <Field label="Notes to send with questions">
+                <select
+                  multiple
+                  value={selected}
+                  disabled={session.armed}
+                  onChange={(e) =>
+                    void run(() =>
+                      updateSettings({
+                        studyExtraNoteIds: [...e.target.selectedOptions].map(
+                          (o) => o.value,
+                        ),
+                      }),
+                    )
                   }
                 >
-                  {current?.checkpoint.context?.status === "preparing"
-                    ? "Preparing lecture text…"
-                    : current?.checkpoint.context?.error ||
-                      "The preceding lecture and its attached materials are included automatically."}
-                </p>
-                <ul className="study-source-list">
-                  {current?.checkpoint.context?.sources.map((source, index) => (
-                    <li key={source.id}>
-                      <strong>
-                        [S{index + 1}] {source.title}
-                      </strong>
-                      <small>Source ID: {source.id}</small>
-                      {safeUrl(source.url) && (
-                        <a
-                          className="text-link"
-                          href={safeUrl(source.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          Open source <ArrowUpRight size={14} />
-                        </a>
-                      )}
-                    </li>
+                  {notes.map((n) => (
+                    <option key={n.id} value={n.id}>
+                      {n.title}
+                    </option>
                   ))}
-                </ul>
-                <p className="footnote">
-                  Most recent prepared request
-                  {current?.checkpoint.context?.prompt
-                    ? ` · ${current.checkpoint.context.prompt.length.toLocaleString()} characters`
-                    : ""}
-                  . No source text is silently shortened. If sources are missing
-                  or exceed a connection’s source budget, Study pauses for
-                  review.
-                </p>
-                <pre
-                  className="request-text"
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Most recent Study request"
-                >
-                  {current?.checkpoint.context?.prompt ||
-                    "No request prepared yet."}
-                </pre>
-              </details>
-            </section>
-          )}
+                </select>
+              </Field>
+              {!notes.length && <p>Add materials in Library first.</p>}
+            </details>
+            <details>
+              <summary>Lecture text and request preview</summary>
+              <p
+                className={
+                  current?.checkpoint.context?.error ? "inline-error" : ""
+                }
+              >
+                {current?.checkpoint.context?.status === "preparing"
+                  ? "Preparing lecture text…"
+                  : current?.checkpoint.context?.error ||
+                    "The preceding lecture and its attached materials are included automatically."}
+              </p>
+              <ul className="study-source-list">
+                {current?.checkpoint.context?.sources.map((source, index) => (
+                  <li key={source.id}>
+                    <strong>
+                      [S{index + 1}] {source.title}
+                    </strong>
+                    <small>Source ID: {source.id}</small>
+                    {safeUrl(source.url) && (
+                      <a
+                        className="text-link"
+                        href={safeUrl(source.url)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Open source <ArrowUpRight size={14} />
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="footnote">
+                Most recent prepared request
+                {current?.checkpoint.context?.prompt
+                  ? ` · ${current.checkpoint.context.prompt.length.toLocaleString()} characters`
+                  : ""}
+                . No source text is silently shortened. If sources are missing
+                or exceed a connection’s source budget, Study pauses for review.
+              </p>
+              <pre
+                className="request-text"
+                tabIndex={0}
+                role="region"
+                aria-label="Most recent Study request"
+              >
+                {current?.checkpoint.context?.prompt ||
+                  "No request prepared yet."}
+              </pre>
+            </details>
+          </section>
         </aside>
       </div>
     </>

@@ -136,6 +136,8 @@ export type Settings = {
   studyExtraNoteIds?: string[];
   /** Desktop: transcribe lectures as a Study run finishes them (default on). */
   studyTranscripts?: boolean;
+  /** Desktop: answer a Study run's short quizzes with AI (default on). */
+  studyQuizzes?: boolean;
   speech?: { baseUrl: string; model: string };
   theme: "light" | "dark" | "system";
 };

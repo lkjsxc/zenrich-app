@@ -3,6 +3,9 @@ import { discoverAndSaveCourse } from "./save";
 import { runCollection } from "./runner";
 import { prepareSpeech, transcribeLocally } from "./audio";
 import { refreshCourses, refreshDeadlines } from "../study/catalog";
+import { prepareQuizContext } from "../study/context";
+import { applyAiState } from "../study/checkpoint";
+import { quizSchema } from "../ai/study";
 import { db } from "../core/db";
 
 async function collect(
@@ -67,6 +70,39 @@ async function follow(
   }
 }
 
+/**
+ * Before a quiz of a running Study run: collect the preceding lecture and its
+ * materials (reusing finished text) and save the exact request text on the
+ * run. The workspace checks it and sends it to the student's AI connection.
+ */
+async function quizContext(
+  run: string,
+  raw: unknown,
+  signal: AbortSignal,
+  progress: (message: string) => void,
+) {
+  const quiz = quizSchema.parse(raw);
+  const record = await db.studyRuns.get(run);
+  if (!record || !["running", "waiting"].includes(record.status))
+    throw new Error("Run paused.");
+  // Connection budgets are checked by the workspace, which owns them.
+  const { context } = await prepareQuizContext(
+    record,
+    quiz,
+    [],
+    signal,
+    async (message) => progress(message),
+  );
+  signal.throwIfAborted();
+  await db.transaction("rw", db.studyRuns, async () => {
+    const r = await db.studyRuns.get(run);
+    if (!r) throw new Error("Run paused.");
+    await db.studyRuns.put(
+      applyAiState(r, { context, message: "Lecture and materials ready." }),
+    );
+  });
+}
+
 installDesktopRuntime(async (task, signal, progress) => {
   switch (task.kind) {
     case "discover":
@@ -101,5 +137,8 @@ installDesktopRuntime(async (task, signal, progress) => {
       return follow(task.course, task.run, signal, progress);
     case "collect":
       return collect(task.id, signal, progress);
+    case "quizContext":
+      await quizContext(task.run, task.quiz, signal, progress);
+      return undefined;
   }
 });

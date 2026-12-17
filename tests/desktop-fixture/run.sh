@@ -4,7 +4,7 @@ set -euo pipefail
 mkdir -p .cache
 dir=$(mktemp -d "$PWD/.cache/desktop-fixture.XXXXXX")
 export ZENRICH_FIXTURE_PYTHON="${ZENRICH_FIXTURE_PYTHON:-$(command -v python3)}"
-export ZENRICH_FIXTURE_HELPER="${ZENRICH_FIXTURE_HELPER:-$PWD/local-speech/native_host.py}"
+export ZENRICH_FIXTURE_HELPER="${ZENRICH_FIXTURE_HELPER:-$PWD/tests/desktop-fixture/quiz_helper.py}"
 export HOME="$dir/home" XDG_DATA_HOME="$dir/data" XDG_CONFIG_HOME="$dir/config" XDG_CACHE_HOME="$dir/cache"
 export ZENRICH_DATA_DIR="$dir/home/.zenrich" WEBKIT_DISABLE_COMPOSITING_MODE=1
 mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$ZENRICH_DATA_DIR/archives/legacy"

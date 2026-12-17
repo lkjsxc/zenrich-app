@@ -2,18 +2,17 @@ import { quizSchema, solutionSchema } from "../src/ai/study";
 import { chooseRun } from "../src/study/presentation";
 import { db, getSettings, updateSettings } from "../src/core/db";
 import {
+  applyAiState,
   claimRun,
   createRun,
   mergeCheckpoint,
   pageRecord,
 } from "../src/study/checkpoint";
 import {
-  MAX_ATTEMPTS,
   STUDY_VERSION,
   coursePath,
   runPlanSchema,
   runRecordSchema,
-  studyContextSchema,
   type RunRecord,
 } from "../src/study/model";
 
@@ -355,31 +354,8 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
                 db.studyRuns,
                 async () => {
                   const r = await db.studyRuns.get(activeId);
-                  if (!r || !["running", "waiting"].includes(r.status))
-                    throw new Error("Run paused.");
-                  if (message.attempt) {
-                    if (r.checkpoint.attempts >= MAX_ATTEMPTS)
-                      throw new Error("The 500-attempt run limit was reached.");
-                    r.checkpoint.attempts++;
-                  }
-                  if (message.retries) r.checkpoint.retries = message.retries;
-                  if (message.context)
-                    r.checkpoint.context = studyContextSchema.parse(
-                      message.context,
-                    );
-                  if (message.contextError && r.checkpoint.context) {
-                    r.checkpoint.context.status = "error";
-                    r.checkpoint.context.error = String(
-                      message.contextError,
-                    ).slice(0, 5000);
-                  }
-                  r.checkpoint.resumeAt = message.until || 0;
-                  r.checkpoint.message = String(
-                    message.message || "Solving…",
-                  ).slice(0, 5000);
-                  r.status = r.checkpoint.resumeAt ? "waiting" : "running";
-                  r.updatedAt = Date.now();
-                  const valid = runRecordSchema.parse(r);
+                  if (!r) throw new Error("Run paused.");
+                  const valid = applyAiState(r, message);
                   await db.studyRuns.put(valid);
                   return valid;
                 },

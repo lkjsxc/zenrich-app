@@ -7,7 +7,8 @@ export type DesktopTask =
   | { kind: "deadlines" }
   | { kind: "transcribe"; note: string; restart?: boolean }
   | { kind: "prepareSpeech" }
-  | { kind: "follow"; course: string; run?: string };
+  | { kind: "follow"; course: string; run?: string }
+  | { kind: "quizContext"; run: string; quiz: unknown };
 
 type Reply = { value?: unknown; error?: string };
 const queue: Record<string, unknown>[] = [];

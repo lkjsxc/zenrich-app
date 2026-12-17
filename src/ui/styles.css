@@ -1725,23 +1725,30 @@ main#main:focus {
 .study-new .field {
   margin: 0;
 }
-.study-transcripts {
+.study-transcripts,
+.study-quizzes {
   display: grid;
   gap: 6px;
   font-size: 13px;
 }
-.study-transcripts .archive-option {
+.study-transcripts .archive-option,
+.study-quizzes .archive-option {
   gap: 10px;
   margin: 0;
   font-weight: 500;
 }
-.study-transcripts .archive-option .small {
+.study-transcripts .archive-option .small,
+.study-quizzes .archive-option .small {
   display: block;
   margin-top: 2px;
   font-weight: 400;
 }
-.study-transcripts p {
+.study-transcripts p,
+.study-quizzes p {
   margin: 0;
+}
+.study-quizzes .connection-summary {
+  padding: 4px 0 0 26px;
 }
 .helper-transcript .study-transcripts {
   padding: 14px;

@@ -139,18 +139,27 @@ fn press(app: &AppHandle, view: &Webview, letter: char) {
     }
 }
 /// Saved Study runs, read from the workspace database.
-const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels}))})().catch(e=>window.__runs={error:String(e)})";
+const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')}}))})().catch(e=>window.__runs={error:String(e)})";
 fn study_runs(main: &Webview) -> Result<Value, String> {
     main.eval(STUDY_RUNS).map_err(|_| "read runs")?;
     wait(main, "JSON.stringify(window.__runs)")
 }
+/// The lecture's transcript as "Save transcripts as you go" keeps it; the
+/// fixture has no speech model, so it is saved here instead.
+const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});await new Promise((ok,no)=>{const t=db.transaction('courseArchives','readwrite');t.objectStore('courseArchives').put({id:'fixture-course-1',courseId:'1',title:'Synthetic course',sourceUrl:'https://www.nnn.ed.nico/courses/1',chapters:[{id:'2',title:'Synthetic chapter',order:0}],items:[{id:'1-2-audio-1',courseId:'1',chapterId:'2',materialId:'1',chapterTitle:'Synthetic chapter',title:'Short video',order:0,kind:'audio',sourceUrl:'https://www.nnn.ed.nico/courses/1/chapters/2/movie/1',selected:true,status:'done',text:'[00:00–00:02] In this lecture, two plus two is 4.',files:[]}],createdAt:1,updatedAt:1,keepVideo:false});t.oncomplete=ok;t.onerror=no});db.close();window.__seeded=true})().catch(e=>window.__seeded=String(e))";
 /// Study inside the tab: the workspace's Study panel starts a course run;
 /// the runner, in an isolated world, reads the course, opens the chapter
-/// (two full navigations, each attaching the runner again), plays the video
-/// through the official player and pauses at the short quiz without
-/// submitting. The page world tampers with play() and querySelectorAll and
-/// never sees the runner.
+/// (two full navigations, each attaching the runner again) and plays the
+/// video through the official player. At the short quiz the private
+/// collector prepares the lecture, local AI (a stand-in that answers only
+/// from the lecture text: quiz_helper.py) answers, and the runner checks the
+/// answer once on the synthetic page; the run then finishes. The page world
+/// tampers with play() and querySelectorAll and never sees the runner.
 fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
+    main.eval(LECTURE).map_err(|_| "seed lecture")?;
+    if wait(main, "JSON.stringify(window.__seeded)")? != true {
+        return Err("seed lecture failed".into());
+    }
     main.eval(format!(
         "location.hash='#/browser';window.__TAURI_INTERNALS__.invoke('browser_open',{{url:'{origin}/courses/1/chapters/2'}})"
     ))
@@ -190,9 +199,9 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     main.eval("[...document.querySelectorAll('.browser-side[data-side=study] button')].find(b=>b.textContent.includes('Start new run')).click()")
         .map_err(|_| "start run")?;
     // Pacing keeps 10 s between page actions: course page, chapter, video,
-    // close, quiz. Allow for all of them.
+    // quiz, answer. Allow for all of them and the lecture preparation.
     let mut runs = Value::Null;
-    for _ in 0..90 {
+    for _ in 0..240 {
         thread::sleep(Duration::from_secs(1));
         runs = study_runs(main)?;
         if runs[0]["status"] != "running" && !runs[0]["status"].is_null() {
@@ -201,17 +210,20 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let run = &runs[0];
     if runs.as_array().map(Vec::len) != Some(1)
-        || run["status"] != "paused"
-        || run["completed"] != 1
-        || run["index"] != 1
-        || run["quizzes"] != false
+        || run["status"] != "done"
+        || run["completed"] != 2
+        || run["index"] != 2
+        || run["attempts"] != 1
+        || run["quizzes"] != true
         || run["chapters"] != serde_json::json!(["/courses/1/chapters/2"])
+        || run["context"]
+            != serde_json::json!({"status": "ready", "sources": ["Short video"], "sent": true})
         || !run["session"]
             .as_str()
             .is_some_and(|s| s.starts_with("desktop-"))
         || !run["message"]
             .as_str()
-            .is_some_and(|m| m.contains("Answer it on the page yourself"))
+            .is_some_and(|m| m.starts_with("Videos and short quizzes finished"))
     {
         screenshot("study-failed.png");
         let panel = evaluate(
@@ -225,20 +237,23 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         &tab,
         "JSON.stringify({runner:typeof window.__zenrichRunner,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
+    // One answer, checked once by the page. The run above finished only on
+    // the page's 合格 result; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
-        || seen["counts"] != "Submissions: 0"
+        || seen["counts"] != "Submissions: 1"
         || seen["watched"] != "視聴済み"
+        || seen["path"] != "/courses/1/chapters/2"
     {
         return Err(format!("study page: {seen}"));
     }
-    // The run is no longer active: the panel offers Resume, not Pause.
+    // The run is finished: the panel shows it and offers neither Pause nor Resume.
     let panel = wait(
         main,
-        "JSON.stringify((p=>{const b=[...(p?.querySelectorAll('button')??[])].map(x=>x.textContent.trim());return p?.innerText.includes('Answer it on the page yourself')&&b.includes('Resume saved run')&&!b.includes('Pause')||null})(document.querySelector('.browser-side[data-side=study]')))",
+        "JSON.stringify((p=>{const b=[...(p?.querySelectorAll('button')??[])].map(x=>x.textContent.trim());return p?.innerText.includes('Videos and short quizzes finished')&&p.innerText.includes('Answer quizzes with AI')&&!b.includes('Resume saved run')&&!b.includes('Pause')||null})(document.querySelector('.browser-side[data-side=study]')))",
     )
-    .map_err(|e| format!("paused study panel: {e}"))?;
-    screenshot("study-paused.png");
+    .map_err(|e| format!("finished study panel: {e}"))?;
+    screenshot("study-finished.png");
     // Transcription has its own helper tab beside the page; it is on.
     main.eval("document.querySelector('.browser-side [id^=browser-side-transcript]').click()")
         .map_err(|_| "open transcript helper")?;
@@ -273,7 +288,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     screenshot("study-transcripts.png");
     report(&format!(
-        "study in tab: run {run}; page {seen}; panel shows quiz guidance {panel}; transcripts {transcripts}"
+        "study in tab: run {run}; page {seen}; panel shows the finished run {panel}; transcripts {transcripts}"
     ));
     Ok(())
 }

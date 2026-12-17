@@ -2,8 +2,21 @@ import { useSyncExternalStore } from "react";
 import { db, getSettings, updateSettings } from "../core/db";
 import { browserViews } from "../core/desktop-browser";
 import { desktopTask, desktopTaskBusy } from "../archive/desktop-client";
+import { credentials } from "../ai/credentials";
+import { isLocalProvider } from "../ai/local-provider";
+import { quizSchema, type Solution } from "../ai/study";
 import { createFollower, useFollower } from "./follow";
-import { claimRun, createRun, mergeCheckpoint, pageRecord } from "./checkpoint";
+import {
+  applyAiState,
+  claimRun,
+  createRun,
+  mergeCheckpoint,
+  pageRecord,
+  type AiState,
+} from "./checkpoint";
+import { preparedQuizNotes } from "./context";
+import { checkStudyProfiles, studyProfiles } from "./connections";
+import { solveWithPool } from "./pool";
 import {
   coursePath,
   runPlanSchema,
@@ -19,9 +32,14 @@ import {
  * (checkpoint.ts), and resumes after the page navigates.
  *
  * It lives at module level, so closing the Study panel or leaving the
- * Browser does not stop a run. Short quizzes are not answered in the desktop
- * app: a run pauses at a quiz, the student answers it on the page and
- * resumes (the run then sees Study's own completion mark).
+ * Browser does not stop a run.
+ *
+ * With "Answer quizzes with AI" on (the default), a short quiz is answered as
+ * in the Edge extension: the private collector prepares the preceding
+ * lecture and its materials (context.ts), the student's Study connection
+ * (local AI by default) answers from that text (pool.ts), and the page runner
+ * fills in the answer and checks it once on the official page. Off, the run
+ * pauses at each quiz for the student to answer it and resume.
  *
  * With "Save transcripts as you go" on (the default), every finished lecture
  * is collected and transcribed in the background (follow.ts).
@@ -60,6 +78,8 @@ export type DesktopStudyState = {
   error: string;
   /** Save transcripts of finished lectures while the run plays. */
   transcripts: boolean;
+  /** Answer short quizzes with AI; applies when a run starts or resumes. */
+  quizzes: boolean;
 };
 
 const SESSION_PREFIX = "desktop-";
@@ -67,13 +87,16 @@ const session = SESSION_PREFIX + crypto.randomUUID();
 const POLL_MS = 400;
 const RELOAD_MS = 60000;
 export const QUIZ_MESSAGE =
-  "Quiz ahead. Answer it on the page yourself, then choose Resume.";
+  "Quiz ahead. Answer it on the page yourself, then choose Resume, or turn on Answer quizzes with AI.";
+/** How long a quiz waits for another collection or transcription to finish. */
+const COLLECTOR_WAIT_MS = 120000;
 
 const initial = (): DesktopStudyState => ({
   running: false,
   active: false,
   error: "",
   transcripts: true,
+  quizzes: true,
 });
 let state = initial();
 const listeners = new Set<() => void>();
@@ -93,6 +116,12 @@ export async function setRunTranscripts(on: boolean) {
   patch({ transcripts: on });
   await updateSettings({ studyTranscripts: on });
   if (!on) await follower.stop();
+}
+
+/** Remembered on this device; the next start or resume uses the new choice. */
+export async function setRunQuizzes(on: boolean) {
+  patch({ quizzes: on });
+  await updateSettings({ studyQuizzes: on });
 }
 
 export function useDesktopStudy() {
@@ -129,7 +158,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let recovered: Promise<void> | undefined;
 export function recoverDesktopRuns() {
   recovered ??= getSettings()
-    .then((s) => patch({ transcripts: s.studyTranscripts !== false }))
+    .then((s) =>
+      patch({
+        transcripts: s.studyTranscripts !== false,
+        quizzes: s.studyQuizzes !== false,
+      }),
+    )
     .catch(() => {})
     .then(() => staleRuns());
   return recovered;
@@ -212,7 +246,7 @@ export async function startDesktopRun(
     originChapter: page.chapter,
     start: options.start,
     scope: options.scope,
-    quizzes: false,
+    quizzes: state.quizzes,
   });
   const record = await claim(await createRun(plan), label);
   await updateSettings({ studyRunId: record.id });
@@ -230,8 +264,8 @@ export async function resumeDesktopRun(label: string, runId: string) {
     throw new Error("No unfinished run found.");
   if (saved.plan.course !== page.course)
     throw new Error("Open the saved course in this tab to resume.");
-  // Quizzes are answered on the page in the desktop app (see QUIZ_MESSAGE).
-  saved.plan.quizzes = false;
+  // The current choice applies from here on (see setRunQuizzes).
+  saved.plan.quizzes = state.quizzes;
   const record = await claim(saved, label);
   await updateSettings({ studyRunId: record.id });
   await begin(label, record, true);
@@ -310,6 +344,7 @@ export async function stopSavedRun(runId: string) {
 
 async function cancel(reason: string, stopped = false) {
   const id = state.record?.id;
+  solving?.abort();
   patch({ active: false });
   await send({ type: "pause", reason, stopped }).catch(() => {});
   if (!id) return;
@@ -341,7 +376,7 @@ async function save(raw: unknown, label: string, runId: string) {
     )
       throw new Error("Run ownership mismatch.");
     mergeCheckpoint(old, next);
-    if (next.checkpoint.message.startsWith("A short quiz is ready"))
+    if (next.checkpoint.message.startsWith("A short quiz is ready. Enable"))
       next.checkpoint.message = QUIZ_MESSAGE;
     await db.studyRuns.put(next);
     return next;
@@ -384,12 +419,14 @@ async function loop(label: string, runId: string, mine: number) {
         patch({ running: event.running });
         continue;
       }
+      if (event.type === "solve") {
+        // Answering takes minutes; keep polling the page meanwhile.
+        solve(event.id, event.quiz, runId);
+        continue;
+      }
       let reply: Record<string, unknown>;
       try {
-        reply =
-          event.type === "save"
-            ? { data: await save(event.record, label, runId) }
-            : { error: QUIZ_MESSAGE };
+        reply = { data: await save(event.record, label, runId) };
       } catch (e) {
         reply = { error: message(e, "Invalid request.").slice(0, 1000) };
       }
@@ -403,10 +440,146 @@ async function loop(label: string, runId: string, mine: number) {
       !runnerRunning &&
       saved &&
       !["running", "waiting"].includes(saved.status)
-    )
+    ) {
+      solving?.abort();
       patch({ active: false, record: saved });
+    }
   }
   if (state.record?.id === runId) patch({ running: false });
+}
+
+/** The AI work for the active run's current quiz. */
+let solving: AbortController | undefined;
+let solvingProfiles: string[] = [];
+// A deleted or replaced key stops the request that uses it, as in Edge.
+credentials.onInvalidate((id) => {
+  if (solving && solvingProfiles.includes(id))
+    void cancel("The AI key changed. Enter it in Settings, then resume.");
+});
+
+/** Save AI progress on the run; it refuses once the run is paused. */
+async function aiState(runId: string, update: AiState) {
+  const record = await db.transaction("rw", db.studyRuns, async () => {
+    const r = await db.studyRuns.get(runId);
+    if (!r) throw new Error("Run paused.");
+    const next = applyAiState(r, update);
+    await db.studyRuns.put(next);
+    return next;
+  });
+  if (state.record?.id === runId) patch({ record });
+  return record;
+}
+
+/** Answer the runner's quiz request; a pause or stop ends it silently. */
+function solve(id: string, quiz: unknown, runId: string) {
+  solving?.abort();
+  const control = new AbortController();
+  solving = control;
+  void (async () => {
+    let reply: Record<string, unknown>;
+    try {
+      reply = { data: await answerQuiz(quiz, runId, control.signal) };
+    } catch (e) {
+      // Pause and Stop already ended the runner's request.
+      if (control.signal.aborted) return;
+      const reason = message(e, "Study could not answer this quiz.");
+      await aiState(runId, { contextError: reason, message: reason }).catch(
+        () => {},
+      );
+      reply = { error: reason.slice(0, 1000) };
+    } finally {
+      if (solving === control) {
+        solving = undefined;
+        solvingProfiles = [];
+      }
+    }
+    await send({ type: "reply", id, ...reply }).catch(() => {});
+  })();
+}
+
+async function answerQuiz(
+  raw: unknown,
+  runId: string,
+  signal: AbortSignal,
+): Promise<Solution> {
+  const quiz = quizSchema.parse(raw);
+  const record = await db.studyRuns.get(runId);
+  if (!record || record.status !== "running") throw new Error("Run paused.");
+  const settings = await getSettings();
+  if (!isLocalProvider(settings.provider)) await credentials.restore();
+  signal.throwIfAborted();
+  const profiles = studyProfiles(settings);
+  checkStudyProfiles(profiles);
+  // Say so before the lecture is collected and transcribed for nothing.
+  if (isLocalProvider(settings.provider)) {
+    const { localStatus } = await import("../ai/local");
+    if ((await localStatus()).state !== "ready")
+      throw new Error(
+        "Local AI is not set up. Download it in Settings → AI and transcription, or turn off Answer quizzes with AI, then resume.",
+      );
+  }
+  solvingProfiles = profiles
+    .filter((p) => !isLocalProvider(p.provider))
+    .map((p) => p.id);
+  await aiState(runId, {
+    context: { status: "preparing", sources: [], fingerprint: "", prompt: "" },
+    message: "Preparing the preceding lecture…",
+  });
+  await prepareLecture(record, quiz, signal);
+  const ready = await db.studyRuns.get(runId);
+  if (!ready) throw new Error("Run paused.");
+  const notes = await preparedQuizNotes(
+    ready.checkpoint.context,
+    quiz,
+    profiles.map((p) => p.provider.contextChars),
+  );
+  signal.throwIfAborted();
+  await aiState(runId, {
+    message:
+      "Lecture and materials ready. Solving with the complete source text…",
+  });
+  const solution = await solveWithPool(
+    profiles,
+    quiz,
+    ready,
+    notes,
+    signal,
+    (s) => aiState(runId, s),
+  );
+  signal.throwIfAborted();
+  return solution;
+}
+
+/**
+ * The private collector reads the preceding lecture from Study (reusing
+ * finished text) and saves the request text on the run. It takes priority
+ * over a background transcript pass, as starting a run does.
+ */
+async function prepareLecture(
+  record: RunRecord,
+  quiz: unknown,
+  signal: AbortSignal,
+) {
+  await follower.stop(record.plan.course.split("/").pop());
+  const deadline = Date.now() + COLLECTOR_WAIT_MS;
+  while (desktopTaskBusy()) {
+    if (Date.now() > deadline)
+      throw new Error(
+        "Zenrich is still collecting or transcribing. Resume when it finishes.",
+      );
+    await sleep(1000);
+    signal.throwIfAborted();
+  }
+  let last = "";
+  await desktopTask(
+    { kind: "quizContext", run: record.id, quiz },
+    signal,
+    (progress) => {
+      if (!progress || progress === last) return;
+      last = progress;
+      void aiState(record.id, { message: progress }).catch(() => {});
+    },
+  );
 }
 
 /**

@@ -48,7 +48,7 @@ def main():
             ZENRICH_DATA_DIR=str(archive.parent),
             ZENRICH_FIXTURE_PORT=str(port),
             ZENRICH_FIXTURE_PYTHON=sys.executable,
-            ZENRICH_FIXTURE_HELPER=str(ROOT / "local-speech" / "native_host.py"),
+            ZENRICH_FIXTURE_HELPER=str(ROOT / "tests" / "desktop-fixture" / "quiz_helper.py"),
             WEBKIT_DISABLE_COMPOSITING_MODE="1",
         )
         binary = ROOT / "src-tauri" / "target" / "debug" / (

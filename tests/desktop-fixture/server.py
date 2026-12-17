@@ -82,6 +82,11 @@ class Server(BaseHTTPRequestHandler):
                 self.send_error(500); return
             elif path=="/v2/material/courses/42":
                 data={"course":{"title":"Synthetic course","chapters":[{"id":7,"title":"Chapter one"}]}}
+            elif path=="/v2/material/courses/1/chapters/2":
+                # The synthetic chapter page: a watched lecture, then its quiz.
+                data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},{"id":2,"title":"Four-choice practice","resource_type":"exercise"}]}}
+            elif path=="/v2/material/courses/1/chapters/2/movies/1":
+                data={"progress_status":"passed","permissions":{"section_use":{"active":True}},"videos":[],"references":[]}
             elif path=="/v2/material/courses/42/chapters/7":
                 data={"chapter":{"id":7,"title":"Chapter one","outline":"Synthetic outline","sections":[{"id":8,"title":"Completed lecture","resource_type":"movie","passed":True,"content_available":bool(LECTURE)},{"id":9,"title":"Synthetic handout","resource_type":"text","content_available":True,"content_url":"https://www.nnn.ed.nico/fixture.txt?signature=FIXTURE_SIGNED_MARKER"}]}}
             elif LECTURE and path == "/v2/material/courses/42/chapters/7/movies/8":

@@ -58,14 +58,19 @@ afterEach(async () => {
   delete (window as any).__TAURI_INTERNALS__;
 });
 
-it("is about the run in the Browser, not AI connections", async () => {
+it("shows the run in the Browser and what its quiz answers use", async () => {
   const { Study } = await import("../src/modules/Study");
   await act(async () => root.render(<Study />));
   expect(host.textContent).toContain("Transcripts");
   expect(host.textContent).toContain("Save transcripts as you go");
   expect(host.textContent).toContain("How it works");
-  expect(host.textContent).not.toContain("What is sent to the AI");
-  expect(host.textContent).not.toContain("AI connection");
+  // Desktop runs answer quizzes: the choice, its connection and the request.
+  expect(host.textContent).toContain("Answer quizzes with AI");
+  expect(host.textContent).toContain("Primary connection");
+  expect(host.textContent).toContain("What is sent to the AI");
+  expect(host.textContent).toContain("0 AI answers requested so far");
+  // Connections are managed in Settings, not in a second card here.
+  expect(host.textContent).not.toContain("Manage connections");
   expect(host.textContent).toContain(
     "Continue in Browser, then choose Resume saved run.",
   );

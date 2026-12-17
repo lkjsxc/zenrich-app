@@ -32,7 +32,17 @@ pub enum Task {
         course: String,
         run: Option<String>,
     },
+    /// Prepare the lecture before a quiz of the running Study run `run` and
+    /// save the exact request text on that run. The quiz is page text that
+    /// the collector validates; it never reaches Rust as anything but data.
+    QuizContext {
+        run: String,
+        quiz: serde_json::Value,
+    },
 }
+
+/// A quiz is bounded by its schema (20 questions); this caps the transport.
+const QUIZ_BYTES: usize = 2 * 1024 * 1024;
 
 fn valid_course(course: &str) -> bool {
     !course.is_empty() && course.len() <= 32 && course.bytes().all(|b| b.is_ascii_digit())
@@ -58,6 +68,11 @@ impl Task {
             Self::Transcribe { note, .. } => valid_id(note),
             Self::Follow { course, run } => {
                 valid_course(course) && run.as_ref().is_none_or(|id| valid_id(id))
+            }
+            Self::QuizContext { run, quiz } => {
+                valid_id(run)
+                    && quiz.is_object()
+                    && serde_json::to_string(quiz).is_ok_and(|text| text.len() <= QUIZ_BYTES)
             }
         }
     }
@@ -186,6 +201,7 @@ mod tests {
             r#"{"kind":"follow","course":"123","run":"run-1"}"#,
             r#"{"kind":"follow","course":"123","run":null}"#,
             r#"{"kind":"transcribe","note":"n1","restart":true}"#,
+            r#"{"kind":"quizContext","run":"run-1","quiz":{"title":"","statement":"x","questions":[]}}"#,
         ] {
             assert!(task(json).is_some(), "{json}");
         }
@@ -200,8 +216,16 @@ mod tests {
             r#"{"kind":"transcribe","note":""}"#,
             r#"{"kind":"transcribe","note":"a/b"}"#,
             r#"{"kind":"unknown"}"#,
+            r#"{"kind":"quizContext","run":"../x","quiz":{}}"#,
+            r#"{"kind":"quizContext","run":"run-1","quiz":"code()"}"#,
+            r#"{"kind":"quizContext","run":"run-1"}"#,
         ] {
             assert!(task(json).is_none(), "{json}");
         }
+        let huge = format!(
+            r#"{{"kind":"quizContext","run":"r","quiz":{{"statement":"{}"}}}}"#,
+            "x".repeat(super::QUIZ_BYTES)
+        );
+        assert!(task(&huge).is_none());
     }
 }

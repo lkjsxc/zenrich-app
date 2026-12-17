@@ -1,0 +1,41 @@
+"""Fixture helper: the real native host with a stand-in for the local AI model.
+
+The desktop fixture cannot download the 5 GB local model. Every other helper
+method (speech, files, OCR) is the real one. The stand-in answers a Study
+quiz only from the lecture text in the request: it chooses the option the
+lecture states ("... is <option>") and reports uncertainty otherwise, so the
+fixture proves that the collected lecture reached the model.
+"""
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'local-speech'))
+import local_ai  # noqa: E402
+import native_host  # noqa: E402
+
+
+class FixtureAI(local_ai.LocalAI):
+    def info(self):
+        return self.status('ready', local_ai.MODEL, local_ai.MODEL.size)
+
+    def run(self, state, request=None):
+        if request is None:
+            return self.info()
+        data = json.loads(request['prompt'])
+        notes, answers = data['notes'], []
+        for question in data['quiz']['questions']:
+            stated = [i + 1 for i, option in enumerate(question['options'])
+                      if f' is {option}.' in notes]
+            if question['kind'] != 'single' or len(stated) != 1:
+                return json.dumps({'certain': False, 'answers': [],
+                                   'explanation': 'The lecture does not state the answer.'})
+            answers.append({'id': question['id'], 'choices': stated, 'text': ''})
+        return json.dumps({'certain': True, 'answers': answers,
+                           'explanation': 'The lecture states the answer.'})
+
+
+native_host.LocalAI = FixtureAI
+
+if __name__ == '__main__':
+    native_host.main()

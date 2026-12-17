@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createTabRunner } from "../companion/tab-runner";
 import { newRun, type RunRecord } from "../src/study/model";
+import type { Quiz, Solution } from "../src/ai/study";
 
 // The desktop app evaluates the runner in an isolated world and forwards
 // JSON (browser/study.rs). This fake forwards the same JSON in-process.
@@ -183,6 +184,108 @@ describe("desktop Study controller", () => {
   });
   afterEach(async () => {
     await study.resetDesktopStudy();
+    vi.unstubAllGlobals();
+  });
+
+  const quiz: Quiz = {
+    title: "Practice",
+    statement: "What is 2 + 2?",
+    questions: [
+      { id: "q1", text: "Choose one.", kind: "single", options: ["3", "4"] },
+    ],
+  };
+  const answer: Solution = {
+    certain: true,
+    explanation: "The lecture says 2 + 2 = 4.",
+    answers: [{ id: "q1", choices: [2], text: "" }],
+  };
+  /**
+   * A quiz request from the page runner, answered by the desktop controller:
+   * the private collector (faked here) saves the lecture text on the run and
+   * local AI (the helper, faked here) answers from it.
+   */
+  async function quizRun(notes: string, setup = true) {
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    const { localProvider } = await import("../src/ai/local-provider");
+    const { contextFingerprint } = await import("../src/study/context");
+    await core.updateSettings({ provider: { ...localProvider } });
+    const tab = fakeNative(
+      page([{ label: "Video", done: true }, { label: "Quiz" }]).window.document,
+    );
+    const tasks: any[] = [],
+      prompts: string[] = [];
+    const page_ = native.handle;
+    native.handle = async (command, args) => {
+      if (command === "desktop_collection_start") {
+        tasks.push(args.task);
+        const r = (await core.db.studyRuns.get(args.task.run))!;
+        const prompt = JSON.stringify({ quiz: args.task.quiz, notes });
+        r.checkpoint.context = {
+          status: "ready",
+          sources: [{ id: "lecture", title: "Lecture", url: "" }],
+          fingerprint: await contextFingerprint(prompt),
+          prompt,
+        };
+        await core.db.studyRuns.put(r);
+        return null;
+      }
+      if (command === "desktop_collection_status")
+        return { running: false, progress: "" };
+      if (command === "desktop_local_ai") {
+        if (args.method === "ai-info")
+          return { state: setup ? "ready" : "missing" };
+        if (args.method === "ai-generate") prompts.push(args.params.prompt);
+        return { state: "done", result: JSON.stringify(answer) };
+      }
+      return page_(command, args);
+    };
+    await study.startDesktopRun(LABEL, { scope: "chapter", start: 0 });
+    const record = await until(async () => {
+      const [r] = await core.db.studyRuns.toArray();
+      return r?.checkpoint.phase === "opening" ? r : undefined;
+    });
+    // The runner asks exactly as it does in front of an official quiz.
+    const solved = tab
+      .world!.runner.solve(quiz, record, new AbortController().signal)
+      .then(
+        (value) => ({ value }),
+        (error: Error) => ({ error: error.message }),
+      );
+    return { record, tasks, prompts, solved: await solved };
+  }
+
+  it("answers the runner's quiz from the collected lecture with local AI", async () => {
+    const notes = "[S1] Lecture\n\nThe lecturer says 2 + 2 = 4.";
+    const { record, tasks, prompts, solved } = await quizRun(notes);
+    expect(solved).toEqual({ value: answer });
+    expect(tasks).toEqual([{ kind: "quizContext", run: record.id, quiz }]);
+    expect(prompts).toEqual([JSON.stringify({ quiz, notes })]);
+    const saved = (await core.db.studyRuns.get(record.id))!;
+    expect(saved.checkpoint.attempts).toBe(1);
+    expect(saved.checkpoint.context?.status).toBe("ready");
+    await study.haltDesktopRun(false);
+  });
+
+  it("asks for local AI setup before collecting the lecture", async () => {
+    const { tasks, prompts, solved } = await quizRun("Lecture", false);
+    expect(solved).toEqual({
+      error: expect.stringMatching(/^Local AI is not set up/),
+    });
+    expect(tasks).toEqual([]);
+    expect(prompts).toEqual([]);
+    await study.haltDesktopRun(false);
+  });
+
+  it("sends nothing when the lecture exceeds the connection's budget", async () => {
+    const { record, prompts, solved } = await quizRun("x".repeat(13000));
+    expect(solved).toEqual({
+      error: expect.stringMatching(/a Study connection allows 12,000/),
+    });
+    expect(prompts).toEqual([]);
+    const saved = (await core.db.studyRuns.get(record.id))!;
+    expect(saved.checkpoint.attempts).toBe(0);
+    expect(saved.checkpoint.context?.status).toBe("error");
+    await study.haltDesktopRun(false);
   });
 
   it("runs a chapter in the tab and saves progress under a desktop session", async () => {
@@ -200,7 +303,8 @@ describe("desktop Study controller", () => {
     });
     expect(record.session).toMatch(/^desktop-/);
     expect(record.tabId).toBe(7);
-    expect(record.plan.quizzes).toBe(false);
+    // Quizzes are answered with AI unless the student turned it off.
+    expect(record.plan.quizzes).toBe(true);
     expect(record.checkpoint.skipped).toBe(2);
     await until(() => !study.desktopStudyState().active);
     // Only data crossed into the page: requests the runner understands.

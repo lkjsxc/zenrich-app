@@ -7,6 +7,7 @@ import {
   inspectTab,
   resumeDesktopRun,
   selectTab,
+  setRunQuizzes,
   setRunTranscripts,
   startDesktopRun,
   stopSavedRun,
@@ -14,6 +15,7 @@ import {
   useTranscriptFollower,
 } from "../study/desktop";
 import { useApp } from "./context";
+import { ConnectionSummary } from "./Connections";
 import { chapterTitle, materialTitle, runState } from "../study/presentation";
 
 const text = (e: unknown, fallback: string) =>
@@ -21,7 +23,7 @@ const text = (e: unknown, fallback: string) =>
 
 /**
  * Study beside the university page: start, resume, pause or stop a run that
- * plays the chapter's videos in this tab. The run itself belongs to the
+ * plays the chapter's videos and answers its short quizzes in this tab. The run itself belongs to the
  * workspace (study/desktop.ts), so closing this panel does not stop it.
  */
 export function StudyPanel({ view }: { view: UniversityBrowserView }) {
@@ -74,7 +76,9 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
   return (
     <div className="helper-study">
       <p className="small muted helper-intro">
-        Plays this chapter&rsquo;s videos in order and keeps your place.
+        {study.quizzes
+          ? "Plays this chapter’s videos in order, answers its short quizzes and keeps your place."
+          : "Plays this chapter’s videos in order and keeps your place."}
       </p>
       {elsewhere && (
         <p className="small" role="status">
@@ -145,6 +149,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
           )}
         </section>
       )}
+      <RunQuizzes />
       {!study.active && !elsewhere && (
         <details className="study-new" open={!record}>
           <summary>Start a new run</summary>
@@ -213,8 +218,9 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
         </details>
       )}
       <p className="small muted helper-foot">
-        Stops before each quiz so you can answer it, then Resume. Reports are
-        never submitted for you.
+        {study.quizzes
+          ? "An uncertain answer, a failed result or an unsupported question pauses the run for you. Reports are never submitted for you."
+          : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (
         <p className="form-error" role="alert">
@@ -222,6 +228,56 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * "Answer quizzes with AI", shared by the Study panel and the desktop Study
+ * page. A run takes the choice when it starts or resumes, so it is fixed
+ * while one plays.
+ */
+export function RunQuizzes() {
+  const study = useDesktopStudy();
+  const { settings } = useApp();
+  const [error, setError] = useState("");
+  return (
+    <section className="study-quizzes" aria-label="Quizzes">
+      <label className="archive-option">
+        <input
+          type="checkbox"
+          checked={study.quizzes}
+          disabled={study.active}
+          onChange={(e) =>
+            void setRunQuizzes(e.target.checked).then(
+              () => setError(""),
+              (err) => setError(text(err, "Could not save this choice.")),
+            )
+          }
+        />
+        <span>
+          Answer quizzes with AI
+          <span className="small muted">
+            {study.active
+              ? "Fixed while the run plays; a change applies when you resume."
+              : "Answers from the preceding lecture’s transcript and materials, then checks the answer once on the page."}
+          </span>
+        </span>
+      </label>
+      {study.quizzes && (
+        <ConnectionSummary
+          profile={{
+            id: "primary",
+            label: "Primary connection",
+            provider: settings.provider,
+          }}
+        />
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
   );
 }
 

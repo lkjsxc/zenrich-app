@@ -24,14 +24,44 @@ export function assertContextBudget(
   budgets: number[],
 ) {
   const prompt = JSON.stringify({ quiz, notes });
-  if (
-    prompt.length > 4_000_000 ||
-    budgets.some((budget) => prompt.length > budget)
-  )
+  const budget = Math.min(4_000_000, ...budgets);
+  if (prompt.length > budget)
     throw new Error(
-      `The complete question and lecture materials need ${prompt.length.toLocaleString()} source characters. Increase the source budget for every Study connection; no text was omitted or sent.`,
+      `The complete question and lecture materials need ${prompt.length.toLocaleString()} source characters; a Study connection allows ${budget.toLocaleString()}. Choose an online connection with a larger source budget, or answer this quiz on the page and resume. No text was omitted or sent.`,
     );
   return prompt;
+}
+
+/**
+ * Desktop app: the private collector prepared this quiz's context and saved
+ * it on the run (the exact request text). Check it still belongs to this
+ * question and fits every connection before anything is sent.
+ */
+export async function preparedQuizNotes(
+  context: StudyContext | undefined,
+  quiz: Quiz,
+  budgets: number[],
+) {
+  if (context?.status !== "ready" || !context.prompt)
+    throw new Error(
+      context?.error ||
+        "The lecture text was not prepared. Nothing was sent; resume to try again.",
+    );
+  if ((await contextFingerprint(context.prompt)) !== context.fingerprint)
+    throw new Error("The prepared lecture text changed. Nothing was sent.");
+  const saved = JSON.parse(context.prompt) as {
+    quiz?: unknown;
+    notes?: unknown;
+  };
+  if (
+    typeof saved.notes !== "string" ||
+    JSON.stringify(saved.quiz) !== JSON.stringify(quiz)
+  )
+    throw new Error(
+      "The prepared lecture text belongs to another question. Nothing was sent.",
+    );
+  assertContextBudget(quiz, saved.notes, budgets);
+  return saved.notes;
 }
 
 /** The collection lock covers discovery, merging and extraction, not just downloads. */

@@ -420,6 +420,10 @@ mod tests {
             course: "42".into(),
             run: None
         }));
+        assert!(needs_study(&Task::QuizContext {
+            run: "run".into(),
+            quiz: serde_json::json!({})
+        }));
     }
 
     #[test]

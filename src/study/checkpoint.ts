@@ -1,5 +1,13 @@
 import { db } from "../core/db";
-import { newRun, type RunPlan, type RunRecord } from "./model";
+import {
+  MAX_ATTEMPTS,
+  newRun,
+  runRecordSchema,
+  studyContextSchema,
+  type RunCheckpoint,
+  type RunPlan,
+  type RunRecord,
+} from "./model";
 
 /**
  * Rules for accepting a checkpoint from a page runner, shared by the Edge
@@ -23,6 +31,44 @@ export function mergeCheckpoint(old: RunRecord, next: RunRecord) {
     throw new Error("Run stopped.");
   next.updatedAt = Date.now();
   return next;
+}
+
+/** What the AI side of a run reports while it prepares and answers a quiz. */
+export type AiState = {
+  message?: string;
+  /** Reserve one attempt of the run's budget before a provider request. */
+  attempt?: boolean;
+  retries?: RunCheckpoint["retries"];
+  context?: unknown;
+  contextError?: string;
+  /** A cooldown: the run waits until then (0 or absent: running). */
+  until?: number;
+};
+
+/**
+ * Apply AI progress to the saved run, shared by the Edge extension's broker
+ * and the desktop app. Only a running or waiting run accepts it, and every
+ * provider request is counted against the run's attempt limit first.
+ */
+export function applyAiState(r: RunRecord, s: AiState) {
+  if (!["running", "waiting"].includes(r.status))
+    throw new Error("Run paused.");
+  if (s.attempt) {
+    if (r.checkpoint.attempts >= MAX_ATTEMPTS)
+      throw new Error("The 500-attempt run limit was reached.");
+    r.checkpoint.attempts++;
+  }
+  if (s.retries) r.checkpoint.retries = s.retries;
+  if (s.context) r.checkpoint.context = studyContextSchema.parse(s.context);
+  if (s.contextError && r.checkpoint.context) {
+    r.checkpoint.context.status = "error";
+    r.checkpoint.context.error = String(s.contextError).slice(0, 5000);
+  }
+  r.checkpoint.resumeAt = s.until || 0;
+  r.checkpoint.message = String(s.message || "Solving…").slice(0, 5000);
+  r.status = r.checkpoint.resumeAt ? "waiting" : "running";
+  r.updatedAt = Date.now();
+  return runRecordSchema.parse(r);
 }
 
 // Source bodies and the exact prompt are private workspace data, never page data.

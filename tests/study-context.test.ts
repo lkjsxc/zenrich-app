@@ -201,7 +201,7 @@ it("fails closed for missing/ambiguous quiz identity, no preceding lecture and c
 });
 it("does not shorten oversized context or call collection after cancellation", async () => {
   await expect(prepare(makeRun(), 10)).rejects.toThrow(
-    "no text was omitted or sent",
+    "No text was omitted or sent",
   );
   vi.clearAllMocks();
   const c = new AbortController();

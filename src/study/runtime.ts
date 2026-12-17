@@ -1,15 +1,10 @@
 import { isLocalProvider } from "../ai/local-provider";
 import { credentials } from "../ai/credentials";
-import { profileKey } from "../ai/providers";
 import { quizSchema } from "../ai/study";
 import { getSettings } from "../core/db";
 import { prepareQuizContext } from "./context";
-import {
-  isAutomaticFreeProfile,
-  STUDY_VERSION,
-  type ProviderProfile,
-  type RunRecord,
-} from "./model";
+import { STUDY_VERSION, type RunRecord } from "./model";
+import { checkStudyProfiles, studyProfiles } from "./connections";
 import { solveWithPool } from "./pool";
 import { portRPC } from "./rpc";
 
@@ -74,25 +69,8 @@ export function startStudyRuntime() {
       const settings = await getSettings();
       if (!isLocalProvider(settings.provider)) await credentials.restore();
       control.signal.throwIfAborted();
-      const profiles: ProviderProfile[] = [
-        {
-          id: "primary",
-          label: "Primary connection",
-          provider: settings.provider,
-        },
-        // Local study material must never cross over to a saved cloud fallback.
-        ...(isLocalProvider(settings.provider)
-          ? []
-          : (settings.studyProviders ?? [])),
-      ];
-      if (profiles.some((p) => !isAutomaticFreeProfile(p)))
-        throw new Error("Configure a verified free AI connection in Settings.");
-      for (const p of profiles)
-        if (
-          !isLocalProvider(p.provider) &&
-          !profileKey(p.id, p.provider.baseUrl)
-        )
-          throw new Error(`Enter the saved key for ${p.label} in Settings.`);
+      const profiles = studyProfiles(settings);
+      checkStudyProfiles(profiles);
       activeProfiles = profiles
         .filter((p) => !isLocalProvider(p.provider))
         .map((p) => p.id);
