@@ -1,0 +1,10 @@
+node_modules
+dist
+release
+.git
+src-tauri/target
+.venv
+.cache
+evidence
+.env*
+__pycache__

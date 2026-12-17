@@ -1,0 +1,231 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { JSDOM } from "jsdom";
+import {
+  quizSchema,
+  validateSolution,
+  type Quiz,
+  type Solution,
+} from "../src/ai/study";
+import { providerRequest } from "../src/ai/providers";
+import { defaultSettings } from "../src/core/schema";
+import {
+  StudyDOM,
+  createPlan,
+  lessons,
+  chapterPath,
+  type Observation,
+} from "../companion/study-dom";
+
+const quiz: Quiz = {
+  title: "Practice",
+  statement: "2 + 2?",
+  questions: [
+    {
+      id: "q1",
+      text: "Choose one",
+      kind: "single",
+      options: ["3", "4", "5", "6"],
+    },
+  ],
+};
+const solution: Solution = {
+  certain: true,
+  explanation: "Two plus two is four.",
+  answers: [{ id: "q1", choices: [2], text: "" }],
+};
+afterEach(() => vi.useRealTimers());
+describe("bounded quiz answers and provider costs", () => {
+  it("rejects uncertainty, duplicate/out-of-range choices, extra actions, and mismatched questions", () => {
+    expect(validateSolution(solution, quiz)).toEqual(solution);
+    for (const invalid of [
+      { ...solution, certain: false },
+      { ...solution, command: "fetch('/submit')" },
+      { ...solution, answers: [{ id: "q2", choices: [2], text: "" }] },
+      { ...solution, answers: [{ id: "q1", choices: [5], text: "" }] },
+      { ...solution, answers: [{ id: "q1", choices: [2, 2], text: "" }] },
+      { ...solution, answers: [] },
+    ])
+      expect(() => validateSolution(invalid, quiz)).toThrow();
+    expect(() => quizSchema.parse({ ...quiz, cookie: "secret" })).toThrow();
+  });
+  it("requires zero-price routing and refuses paid names or other endpoints when free-only is on", () => {
+    const p = {
+      ...defaultSettings.provider,
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "google/gemma-4-31b-it:free",
+      freeOnly: true,
+    };
+    expect(providerRequest(p, "test", "").body).toMatchObject({
+      provider: {
+        max_price: { prompt: 0, completion: 0 },
+        allow_fallbacks: false,
+      },
+    });
+    expect(() =>
+      providerRequest(
+        { ...p, model: "deepseek/deepseek-v4-flash" },
+        "test",
+        "",
+      ),
+    ).toThrow("Free-only");
+    expect(() =>
+      providerRequest({ ...p, baseUrl: "https://other.example" }, "test", ""),
+    ).toThrow("Free-only");
+  });
+});
+
+function page() {
+  const dom = new JSDOM(
+    `<ul aria-label="必修教材リスト"><li><button>Practice</button></li><li><button disabled>Locked</button></li></ul>`,
+    { url: "https://www.nnn.ed.nico/courses/1/chapters/2" },
+  );
+  Object.defineProperty(dom.window.HTMLElement.prototype, "innerText", {
+    get() {
+      return this.textContent;
+    },
+  });
+  dom.window.Element.prototype.getClientRects = () =>
+    [{ width: 20, height: 20 }] as unknown as DOMRectList;
+  return dom;
+}
+describe("Study DOM boundary", () => {
+  it("uses the visible side list without closing, but never clicks through overlays, inert regions, or locks", () => {
+    const d = page(),
+      doc = d.window.document,
+      adapter = new StudyDOM(doc);
+    const plan = createPlan(doc, 0);
+    const list = doc.querySelector("ul")!;
+    const next = list.querySelectorAll("button")[1];
+    next.disabled = false;
+    list.setAttribute("aria-hidden", "true");
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" aria-label="教材モーダル"></div>',
+    );
+    d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/2/movie/3",
+    });
+    next.getBoundingClientRect = () =>
+      ({ left: 10, top: 10, right: 110, bottom: 50 }) as DOMRect;
+    let hit: Element | null = next;
+    Object.defineProperty(doc, "elementFromPoint", { value: () => hit });
+    const click = vi.spyOn(next, "click");
+    expect(adapter.inlineNext(plan, 1)).toBe(next);
+    adapter.openInline(plan, 1);
+    expect(click).toHaveBeenCalledOnce();
+    expect(list.getAttribute("aria-hidden")).toBe("true");
+    hit = doc.querySelector('[role="dialog"]');
+    expect(adapter.inlineNext(plan, 1)).toBeNull();
+    expect(() => adapter.openInline(plan, 1)).toThrow("accessible");
+    hit = next;
+    list.setAttribute("inert", "");
+    expect(adapter.inlineNext(plan, 1)).toBeNull();
+    list.removeAttribute("inert");
+    next.disabled = true;
+    expect(adapter.inlineNext(plan, 1)).toBeNull();
+    next.disabled = false;
+    list.setAttribute("hidden", "");
+    expect(adapter.inlineNext(plan, 1)).toBeNull();
+    list.removeAttribute("hidden");
+    list.style.opacity = "0";
+    expect(adapter.inlineNext(plan, 1)).toBeNull();
+    list.style.opacity = "";
+    next.textContent = "Changed";
+    expect(() => adapter.inlineNext(plan, 1)).toThrow("list changed");
+    expect(click).toHaveBeenCalledOnce();
+    d.window.close();
+  });
+  it.each([
+    ["不合格", "合格", true],
+    ["合格", "不合格", false],
+    ["合格", "", true],
+    ["不合格", "", false],
+  ])(
+    "uses the latest labeled result, not first-attempt history (%s → %s)",
+    (first, latest, passed) => {
+      const d = page(),
+        result = page(),
+        adapter = new StudyDOM(d.window.document);
+      const plan = createPlan(d.window.document, 0);
+      d.window.document.body.insertAdjacentHTML(
+        "beforeend",
+        '<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3></div>',
+      );
+      result.reconfigure({
+        url: "https://www.nnn.ed.nico/contents/courses/1/chapters/2/exercises/1/result",
+      });
+      result.window.document.body.innerHTML = `<ul><li>初回 ${first} (点数 ${first === "合格" ? 1 : 0}/1) 2026年10月6日(火)</li>${latest ? `<li>前回 ${latest} (点数 ${latest === "合格" ? 1 : 0}/1) 2026年10月6日(火)</li>` : ""}</ul><p>Explanation mentions 不正解 and 合格.</p>`;
+      vi.spyOn(adapter, "documents").mockReturnValue([
+        d.window.document,
+        result.window.document,
+      ]);
+      expect(adapter.observe(plan)).toEqual({ kind: "result", passed });
+      result.window.document.querySelector("ul")!.remove();
+      expect(adapter.observe(plan)).toMatchObject({ kind: "blocked" });
+      d.window.close();
+      result.window.close();
+    },
+  );
+  it("refuses changed lists, locked controls, and another chapter", () => {
+    const d = page(),
+      doc = d.window.document,
+      adapter = new StudyDOM(doc),
+      plan = createPlan(doc, 0);
+    expect(() => adapter.open(plan, 1)).toThrow("locked");
+    doc.querySelector("button")!.textContent = "Changed";
+    expect(() => adapter.open(plan, 0)).toThrow("list changed");
+    expect(chapterPath("/courses/1/chapters/22")).not.toBe(plan.chapter);
+    d.window.close();
+  });
+  it("reads visible completion beside an accessibility-hidden modal without reading CSS-hidden content or title words", () => {
+    const d = page(),
+      doc = d.window.document,
+      list = doc.querySelector("ul")!;
+    doc.querySelector("button")!.textContent = "正解の考え方";
+    expect(lessons(doc)[0].complete).toBe(false);
+    list.setAttribute("aria-hidden", "true");
+    doc.querySelector("li")!.append("視聴済み");
+    expect(lessons(doc)[0].complete).toBe(true);
+    list.style.display = "none";
+    expect(lessons(doc)[0].complete).toBe(false);
+    d.window.close();
+  });
+  it("reads rendered questions and choices without reading embedded answer keys", () => {
+    const d = page(),
+      doc = d.window.document,
+      adapter = new StudyDOM(doc),
+      plan = createPlan(doc, 0);
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">2 + 2?</div><ul><li class="exercise-item"><div class="question">Choose one</div><input type="radio" name="q" aria-labelledby="a"/><label id="a" aria-hidden="true">3</label><input type="radio" name="q" aria-labelledby="b"/><label id="b" aria-hidden="true">4</label></li></ul><script type="application/json">{"correct":"NEVER READ THIS"}</script></section><button disabled>答え合わせ</button></div>`,
+    );
+    const o = adapter.observe(plan);
+    expect(o.kind).toBe("quiz");
+    if (o.kind !== "quiz") throw new Error("Expected quiz");
+    expect(o.quiz.questions[0].options).toEqual(["3", "4"]);
+    expect(JSON.stringify(o.quiz)).not.toContain("NEVER READ");
+    o.inputs[0][1].addEventListener("click", (event) => {
+      if (event.detail !== 1 || event.view !== doc.defaultView)
+        event.preventDefault();
+    });
+    o.inputs[0][1].click();
+    expect(o.inputs[0][1].checked).toBe(false);
+    adapter.apply(o, solution);
+    expect(adapter.matches(o, solution)).toBe(true);
+    doc
+      .querySelector(".exercise-item")!
+      .insertAdjacentHTML(
+        "afterbegin",
+        '<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>',
+      );
+    expect(adapter.observe(plan).kind).toBe("quiz");
+    expect(() => adapter.submit(o.submit)).toThrow("available");
+    o.inputs[0][1].checked = false;
+    expect(adapter.matches(o, solution)).toBe(false);
+    doc
+      .querySelector(".statement")!
+      .insertAdjacentHTML("beforeend", "<img src='diagram.png'/>");
+    expect(adapter.observe(plan)).toMatchObject({ kind: "blocked" });
+    d.window.close();
+  });
+});

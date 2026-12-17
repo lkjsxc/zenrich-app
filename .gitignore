@@ -1,0 +1,15 @@
+node_modules/
+dist/
+release/
+src-tauri/target/
+src-tauri/gen/
+.DS_Store
+*.local
+.env*
+evidence/private/
+evidence/*.jpg
+public/runtime/
+public/licenses/
+.venv/
+.cache/
+__pycache__/

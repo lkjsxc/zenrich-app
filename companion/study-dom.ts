@@ -1,0 +1,532 @@
+import { quizSchema, type Quiz, type Solution } from "../src/ai/study";
+import { coursePath } from "../src/study/model";
+
+export type Lesson = { label: string; index: number; complete: boolean };
+export type LessonPlan = { chapter: string; labels: string[]; start: number };
+export function chapterPath(path: string) {
+  return path.match(/^\/courses\/\d+\/chapters\/\d+(?=\/|$)/)?.[0] ?? null;
+}
+const normalized = (s: string) => s.replace(/\s+/g, " ").trim();
+export function visible(el: Element): boolean {
+  const view = el.ownerDocument.defaultView;
+  if (
+    !view ||
+    !el.isConnected ||
+    el.closest('[hidden], [inert], [aria-hidden="true"]')
+  )
+    return false;
+  const style = view.getComputedStyle(el);
+  return (
+    style.display !== "none" &&
+    style.visibility !== "hidden" &&
+    el.getClientRects().length > 0
+  );
+}
+// The chapter list remains visually rendered beside Study's modal but is
+// aria-hidden/inert for focus management. Read its visible status text only;
+// interaction still requires the stricter visible()/enabled() boundary.
+function displayedText(el: Element | null) {
+  if (
+    !el?.isConnected ||
+    !el.ownerDocument.defaultView ||
+    !el.getClientRects().length
+  )
+    return "";
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    const style = el.ownerDocument.defaultView.getComputedStyle(node);
+    if (
+      node.hasAttribute("hidden") ||
+      style.display === "none" ||
+      style.visibility === "hidden"
+    )
+      return "";
+  }
+  return normalized((el as HTMLElement).innerText ?? "");
+}
+function renderedText(el: Element | null) {
+  return el && visible(el)
+    ? normalized((el as HTMLElement).innerText ?? "")
+    : "";
+}
+function enabled(el: HTMLElement) {
+  return visible(el) && !el.matches(':disabled, [aria-disabled="true"]');
+}
+/** Dispatch a normal DOM mouse activation with the control's real coordinates.
+ * Some controls distinguish keyboard/programmatic activation (detail=0) from
+ * a pointer click. This event remains untrusted; no page handlers are patched.
+ */
+export function activateVisibleControl(el: HTMLElement) {
+  if (!enabled(el)) throw new Error("The control is unavailable.");
+  el.scrollIntoView?.({
+    block: "nearest",
+    inline: "nearest",
+    behavior: "instant",
+  });
+  const rect = el.getBoundingClientRect();
+  const view = el.ownerDocument.defaultView!;
+  const MouseEventType = (view as unknown as { MouseEvent: typeof MouseEvent })
+    .MouseEvent;
+  el.dispatchEvent(
+    new MouseEventType("click", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view,
+      button: 0,
+      detail: 1,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+    }),
+  );
+}
+function namedButton(root: ParentNode, names: string[]) {
+  const matches = [
+    ...root.querySelectorAll<HTMLElement>('button, a[href], [role="button"]'),
+  ].filter(
+    (el) =>
+      enabled(el) &&
+      names.includes(normalized(el.getAttribute("aria-label") || el.innerText)),
+  );
+  if (matches.length > 1)
+    throw new Error("More than one matching control. Continue manually.");
+  return matches[0];
+}
+function lessonButtons(doc: Document) {
+  return [
+    ...doc.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="必修教材リスト"] button',
+    ),
+  ];
+}
+function matchesLessons(doc: Document, plan: LessonPlan) {
+  const buttons = lessonButtons(doc);
+  if (
+    chapterPath(doc.location.pathname) !== plan.chapter ||
+    buttons.length !== plan.labels.length ||
+    buttons.some((b, i) => normalized(b.innerText) !== plan.labels[i])
+  )
+    throw new Error(
+      "The material list changed. Choose the starting point again.",
+    );
+  return buttons;
+}
+export function lessons(doc = document): Lesson[] {
+  return lessonButtons(doc).map((button, index) => {
+    const label = normalized(button.innerText);
+    const status = displayedText(
+      button.closest("li") ?? button.parentElement,
+    ).replace(label, "");
+    return {
+      label,
+      index,
+      complete:
+        /視聴済み|受講済み|合格|正解/.test(status) &&
+        !/不合格|不正解/.test(status),
+    };
+  });
+}
+export function lessonUnlocked(doc: Document, index: number) {
+  const button = lessonButtons(doc)[index];
+  return (
+    !!button &&
+    !!displayedText(button) &&
+    !button.matches(':disabled, [aria-disabled="true"]')
+  );
+}
+export function createPlan(doc: Document, start: number): LessonPlan {
+  const chapter = chapterPath(doc.location.pathname);
+  const items = lessons(doc);
+  if (!chapter || !items.length || !items[start])
+    throw new Error(
+      "Open a chapter's material list and choose where to start.",
+    );
+  return { chapter, labels: items.map((x) => x.label), start };
+}
+export type Observation =
+  | { kind: "loading" }
+  | { kind: "list" }
+  | { kind: "video"; video: HTMLVideoElement }
+  | {
+      kind: "quiz";
+      quiz: Quiz;
+      inputs: HTMLInputElement[][];
+      submit: HTMLElement;
+    }
+  | { kind: "result"; passed: boolean }
+  | { kind: "blocked"; reason: string };
+
+export class StudyDOM {
+  constructor(readonly doc: Document = document) {}
+  courseChapters() {
+    const course = coursePath(this.doc.location.pathname);
+    const seen = new Set<string>();
+    return [...this.doc.querySelectorAll<HTMLAnchorElement>("a[href]")]
+      .filter(visible)
+      .flatMap((a) => {
+        const u = new URL(a.href, this.doc.location.href);
+        if (
+          u.origin !== this.doc.location.origin ||
+          !course ||
+          !new RegExp(`^${course}/chapters/\\d+$`).test(u.pathname) ||
+          seen.has(u.pathname)
+        )
+          return [];
+        seen.add(u.pathname);
+        return [{ path: u.pathname, title: renderedText(a).slice(0, 500) }];
+      });
+  }
+  reports() {
+    const chapter = chapterPath(this.doc.location.pathname);
+    if (!chapter) return [];
+    return [
+      ...this.doc.querySelectorAll<HTMLElement>(
+        '[aria-label="レポートリスト"] button',
+      ),
+    ]
+      .filter((b) => {
+        const text = renderedText(b.closest("li") ?? b.parentElement);
+        return !/提出済み|受講済み|合格/.test(text) || /不合格/.test(text);
+      })
+      .map((b) => ({ chapter, title: normalized(b.innerText).slice(0, 500) }));
+  }
+  nextChapterDisabled() {
+    const root = this.doc.querySelector('[aria-label="ページネーション"]');
+    const next = [
+      ...(root?.querySelectorAll<HTMLElement>("button, a[href]") ?? []),
+    ].filter(
+      (b) => normalized(b.getAttribute("aria-label") || b.innerText) === "次へ",
+    );
+    if (next.length !== 1)
+      throw new Error("Could not confirm the final chapter navigation.");
+    return next[0].matches(':disabled, [aria-disabled="true"]');
+  }
+  nextChapter() {
+    const root = this.doc.querySelector('[aria-label="ページネーション"]');
+    if (!root) throw new Error("The chapter navigation is unavailable.");
+    const candidates = [
+      ...root.querySelectorAll<HTMLElement>("button, a[href]"),
+    ].filter(
+      (b) => normalized(b.getAttribute("aria-label") || b.innerText) === "次へ",
+    );
+    if (candidates.length !== 1)
+      throw new Error("Could not identify the next chapter control.");
+    if (!enabled(candidates[0])) return false;
+    candidates[0].click();
+    return true;
+  }
+  navigate(path: string) {
+    if (
+      !/^\/courses\/\d+(?:\/chapters\/\d+(?:\/(?:movie|exercise)\/\d+)?)?$/.test(
+        path,
+      ) ||
+      coursePath(path) !== coursePath(this.doc.location.pathname)
+    )
+      throw new Error("Navigation outside this course was refused.");
+    this.doc.location.assign(path);
+  }
+  documents(): Document[] {
+    const result = [this.doc];
+    for (let i = 0; i < result.length && i < 8; i++) {
+      for (const frame of result[i].querySelectorAll<HTMLIFrameElement>(
+        'iframe[title="教材"], iframe[data-zenrich-material]',
+      )) {
+        if (!visible(frame)) continue;
+        try {
+          const d = frame.contentDocument;
+          if (
+            d?.body &&
+            d.location.origin === this.doc.location.origin &&
+            !result.includes(d)
+          )
+            result.push(d);
+        } catch {
+          /* Cross-origin players are unsupported; never bypass their boundary. */
+        }
+      }
+    }
+    return result;
+  }
+  scope() {
+    return this.doc.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="教材モーダル"]',
+    );
+  }
+  open(plan: LessonPlan, index: number) {
+    if (this.doc.location.pathname !== plan.chapter)
+      throw new Error(
+        "The chapter changed. Start again from its material list.",
+      );
+    const buttons = matchesLessons(this.doc, plan);
+    const button = buttons[index];
+    if (!button || !enabled(button))
+      throw new Error(
+        "The next material is locked or unavailable. Continue manually.",
+      );
+    button.click();
+  }
+  inlineNext(plan: LessonPlan, index: number) {
+    if (!this.scope()) return null;
+    const button = matchesLessons(this.doc, plan)[index];
+    if (
+      !button ||
+      !displayedText(button) ||
+      button.closest("[inert]") ||
+      button.matches(':disabled, [aria-disabled="true"]')
+    )
+      return null;
+    for (let node: Element | null = button; node; node = node.parentElement)
+      if (this.doc.defaultView!.getComputedStyle(node).opacity === "0")
+        return null;
+    // Study's side list can be aria-hidden for focus management while still
+    // being an ordinary pointer target. Never remove aria-hidden/inert or click
+    // through an overlay: require the real hit-test to reach this exact button.
+    button.scrollIntoView?.({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant",
+    });
+    const rect = button.getBoundingClientRect();
+    const view = this.doc.defaultView!;
+    const left = Math.max(0, rect.left),
+      right = Math.min(view.innerWidth, rect.right);
+    const top = Math.max(0, rect.top),
+      bottom = Math.min(view.innerHeight, rect.bottom);
+    if (right <= left || bottom <= top || !this.doc.elementFromPoint)
+      return null;
+    const hit = this.doc.elementFromPoint(
+      (left + right) / 2,
+      (top + bottom) / 2,
+    );
+    return hit && button.contains(hit) ? button : null;
+  }
+  openInline(plan: LessonPlan, index: number) {
+    const button = this.inlineNext(plan, index);
+    if (!button)
+      throw new Error(
+        "The next material is no longer directly accessible. Review the page and resume.",
+      );
+    button.click();
+  }
+  materialView() {
+    // A changed outer route alone can precede the new iframe's content. Wait
+    // for its visible document (or the modal for non-frame layouts) to change.
+    const views: Element[] = this.documents()
+      .slice(1)
+      .map((d) => d.body);
+    const modal = this.scope();
+    if (modal) views.push(modal);
+    return views;
+  }
+  close() {
+    const modal = this.scope();
+    const button = modal && namedButton(modal, ["閉じる"]);
+    if (!button) throw new Error("Could not find the material's Close button.");
+    button.click();
+  }
+  observe(plan: LessonPlan): Observation {
+    if (chapterPath(this.doc.location.pathname) !== plan.chapter)
+      return {
+        kind: "blocked",
+        reason: "You left this chapter. Start again when ready.",
+      };
+    const modal = this.scope();
+    if (!modal && this.doc.location.pathname === plan.chapter)
+      return { kind: "list" };
+    if (!modal) return { kind: "loading" };
+    const title = renderedText(modal.querySelector("h1,h2,h3"));
+    if (/レポート|試験|期末|中間試験|exam|report/i.test(title))
+      return {
+        kind: "blocked",
+        reason:
+          "Reports and exams need your own review. Automation has stopped.",
+      };
+    for (const doc of this.documents()) {
+      if (doc !== this.doc && /\/result(?:\/|$)/.test(doc.location.pathname)) {
+        const text = renderedText(doc.body);
+        if (!text) return { kind: "loading" };
+        // The result page shows both the first and latest attempt. An old
+        // failure must not mask a later pass, and explanation prose must not
+        // decide completion. Read only the labeled, rendered summary rows.
+        const rows = [...doc.querySelectorAll("li, [role='listitem']")]
+          .map(renderedText)
+          .map((row) =>
+            row.match(
+              /^(初回|前回)\s+(不合格|合格)\s*\(点数\s*\d+\s*\/\s*\d+\)/,
+            ),
+          )
+          .filter((row): row is RegExpMatchArray => !!row);
+        const latest = rows.some((row) => row[1] === "前回") ? "前回" : "初回";
+        const outcomes = rows.filter((row) => row[1] === latest);
+        if (outcomes.length !== 1)
+          return {
+            kind: "blocked",
+            reason:
+              "Could not identify the latest official result. Review it manually; no submission was repeated.",
+          };
+        return { kind: "result", passed: outcomes[0][2] === "合格" };
+      }
+      const section = [
+        ...doc.querySelectorAll<HTMLElement>("section.exercise"),
+      ].find(visible);
+      if (section) {
+        const submit = namedButton(doc, ["答え合わせ"]);
+        if (!submit) {
+          const disabled = [
+            ...doc.querySelectorAll<HTMLElement>("button"),
+          ].find((b) => visible(b) && normalized(b.innerText) === "答え合わせ");
+          if (!disabled) return { kind: "loading" };
+        }
+        const items = [
+          ...section.querySelectorAll<HTMLElement>(".exercise-item"),
+        ].filter(visible);
+        const inputs: HTMLInputElement[][] = [];
+        const questions: Quiz["questions"] = [];
+        // Study inserts an empty-alt completion badge after selecting an answer.
+        // It is UI decoration; question/option media must still stop the run.
+        if (
+          [
+            ...section.querySelectorAll(
+              "img, canvas, svg, video, audio, math, .MathJax, mjx-container",
+            ),
+          ].some(
+            (media) =>
+              !media.matches(
+                '.shoumon-badge[data-testid="shoumon-badge-solved"] > img.shoumon-badge__img[alt=""]',
+              ),
+          )
+        )
+          return {
+            kind: "blocked",
+            reason:
+              "This question contains a diagram, formula, or media. Answer it manually.",
+          };
+        for (const [i, item] of items.entries()) {
+          if (item.querySelector("textarea, select, [contenteditable=true]"))
+            return {
+              kind: "blocked",
+              reason:
+                "Written reports and unsupported answer types need manual input.",
+            };
+          const fields = [
+            ...item.querySelectorAll<HTMLInputElement>(
+              'input[type="radio"], input[type="checkbox"], input[type="text"]',
+            ),
+          ].filter(visible);
+          if (!fields.length || fields.some((f) => f.disabled))
+            return { kind: "loading" };
+          const kind =
+            fields[0].type === "radio"
+              ? "single"
+              : fields[0].type === "checkbox"
+                ? "multiple"
+                : "word";
+          if (
+            fields.some((f) => f.type !== fields[0].type) ||
+            (kind === "word" && fields.length !== 1)
+          )
+            return {
+              kind: "blocked",
+              reason: "This answer format is not supported.",
+            };
+          const options =
+            kind === "word"
+              ? []
+              : fields.map((f) => {
+                  const labelled = (f.getAttribute("aria-labelledby") ?? "")
+                    .split(/\s+/)
+                    .map((id) => doc.getElementById(id));
+                  // Labels can be aria-hidden because the radio already exposes their name.
+                  return normalized(
+                    labelled
+                      .map((el) => (el as HTMLElement | null)?.innerText ?? "")
+                      .join(" ") ||
+                      [...(f.labels ?? [])]
+                        .map((el) => el.innerText)
+                        .join(" ") ||
+                      renderedText(f.parentElement),
+                  );
+                });
+          questions.push({
+            id: `q${i + 1}`,
+            text: renderedText(item.querySelector(".question")),
+            kind,
+            options,
+          });
+          inputs.push(fields);
+        }
+        const parsed = quizSchema.safeParse({
+          title,
+          statement: renderedText(section.querySelector(".statement")),
+          questions,
+        });
+        if (!parsed.success)
+          return {
+            kind: "blocked",
+            reason: "Could not read the complete question. Continue manually.",
+          };
+        const button =
+          submit ??
+          [...doc.querySelectorAll<HTMLElement>("button")].find(
+            (b) => visible(b) && normalized(b.innerText) === "答え合わせ",
+          )!;
+        return { kind: "quiz", quiz: parsed.data, inputs, submit: button };
+      }
+      const video = [...doc.querySelectorAll<HTMLVideoElement>("video")].find(
+        visible,
+      );
+      if (video) return { kind: "video", video };
+    }
+    return { kind: "loading" };
+  }
+  apply(
+    observation: Extract<Observation, { kind: "quiz" }>,
+    solution: Solution,
+  ) {
+    for (const [i, fields] of observation.inputs.entries()) {
+      const answer = solution.answers[i];
+      if (observation.quiz.questions[i].kind === "word") {
+        const input = fields[0];
+        if (input.maxLength > 0 && answer.text.length > input.maxLength)
+          throw new Error("The word answer is too long.");
+        const view = input.ownerDocument.defaultView!;
+        const setter = Object.getOwnPropertyDescriptor(
+          (view as unknown as { HTMLInputElement: typeof HTMLInputElement })
+            .HTMLInputElement.prototype,
+          "value",
+        )?.set;
+        if (!setter) throw new Error("This text field is unsupported.");
+        setter.call(input, answer.text);
+        const EventType = (view as unknown as { Event: typeof Event }).Event;
+        input.dispatchEvent(new EventType("input", { bubbles: true }));
+        input.dispatchEvent(new EventType("change", { bubbles: true }));
+      } else {
+        for (const [j, input] of fields.entries()) {
+          const desired = answer.choices.includes(j + 1);
+          if (input.checked !== desired) {
+            if (input.type === "radio" && !desired) continue;
+            activateVisibleControl(input);
+          }
+        }
+      }
+    }
+  }
+  matches(
+    observation: Extract<Observation, { kind: "quiz" }>,
+    solution: Solution,
+  ) {
+    return observation.inputs.every((fields, i) =>
+      fields.every((input, j) =>
+        observation.quiz.questions[i].kind === "word"
+          ? input.value === solution.answers[i].text
+          : input.checked === solution.answers[i].choices.includes(j + 1),
+      ),
+    );
+  }
+  submit(button: HTMLElement) {
+    if (!enabled(button))
+      throw new Error(
+        "The answer button did not become available. Continue manually.",
+      );
+    activateVisibleControl(button);
+  }
+}

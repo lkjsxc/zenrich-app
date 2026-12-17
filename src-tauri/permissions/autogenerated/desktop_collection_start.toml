@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-collection-start"
+description = "Enables the desktop_collection_start command without any pre-configured scope."
+commands.allow = ["desktop_collection_start"]
+
+[[permission]]
+identifier = "deny-desktop-collection-start"
+description = "Denies the desktop_collection_start command without any pre-configured scope."
+commands.deny = ["desktop_collection_start"]

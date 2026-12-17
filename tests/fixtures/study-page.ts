@@ -1,0 +1,85 @@
+// A synthetic ZEN Study chapter: a two-second video and a four-choice
+// practice in a modal, as the real page renders them. No runner here; the
+// web demo (study.ts) and the desktop fixture each drive it.
+export {};
+const path = "/courses/1/chapters/2";
+history.replaceState(null, "", path);
+const chapter = document.querySelector<HTMLElement>("#chapter")!;
+const material = document.querySelector<HTMLElement>("#material")!;
+let submissions = 0,
+  directMoves = 0,
+  listReturns = 0;
+const navigationCounts = () => {
+  document.querySelector("#navigation-counts")!.textContent =
+    `Direct material moves: ${directMoves} · List returns: ${listReturns}`;
+};
+// A real, two-second silent WAV drives the browser's media clock and ended event.
+const data = new Uint8Array(44 + 32000 * 2),
+  view = new DataView(data.buffer);
+const chars = (at: number, s: string) =>
+  [...s].forEach((c, i) => (data[at + i] = c.charCodeAt(0)));
+chars(0, "RIFF");
+view.setUint32(4, data.length - 8, true);
+chars(8, "WAVEfmt ");
+view.setUint32(16, 16, true);
+view.setUint16(20, 1, true);
+view.setUint16(22, 1, true);
+view.setUint32(24, 16000, true);
+view.setUint32(28, 32000, true);
+view.setUint16(32, 2, true);
+view.setUint16(34, 16, true);
+chars(36, "data");
+view.setUint32(40, data.length - 44, true);
+const media = URL.createObjectURL(new Blob([data], { type: "audio/wav" }));
+function open(index: number) {
+  if (material.childElementCount) directMoves++;
+  navigationCounts();
+  history.replaceState(
+    null,
+    "",
+    `${path}/${index === 0 ? "movie" : "exercise"}/${index + 1}`,
+  );
+  chapter.setAttribute("aria-hidden", "true");
+  material.innerHTML = `<div role="dialog" aria-label="教材モーダル"><h3>${index === 0 ? "Short video" : "Four-choice practice"}</h3><iframe title="教材" src="/companion/study-material.html"></iframe><button id="close">閉じる</button></div>`;
+  material.querySelector<HTMLButtonElement>("#close")!.onclick = () => {
+    listReturns++;
+    navigationCounts();
+    material.replaceChildren();
+    chapter.removeAttribute("aria-hidden");
+    history.replaceState(null, "", path);
+  };
+  const frame = material.querySelector("iframe")!;
+  frame.onload = () => {
+    const doc = frame.contentDocument!;
+    if (index === 0) {
+      doc.body.innerHTML = "<video controls muted></video>";
+      const video = doc.querySelector("video")!;
+      video.src = media;
+      video.onended = () => {
+        document.querySelector("#watched")!.textContent = "視聴済み";
+      };
+    } else {
+      doc.body.innerHTML = `<section class="exercise"><div class="statement">What is 2 + 2?</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+      const submit = doc.querySelector("button")!;
+      doc.addEventListener("change", () => {
+        submit.disabled = false;
+      });
+      submit.onclick = () => {
+        submissions++;
+        document.querySelector("#counts")!.textContent =
+          `Submissions: ${submissions}`;
+        const correct =
+          doc.querySelector<HTMLInputElement>("input:checked")?.value === "2";
+        frame.contentWindow!.history.replaceState(
+          null,
+          "",
+          `${path}/exercises/2/result`,
+        );
+        doc.body.innerHTML = `<ul><li>初回 ${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)</li></ul><p>Expected answer: 4</p>`;
+      };
+    }
+  };
+}
+chapter
+  .querySelectorAll("button")
+  .forEach((b, i) => (b.onclick = () => open(i)));

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Zenrich · Study autopilot QA</title>
+    <style>
+      body {
+        font: 16px/1.7 system-ui;
+        background: #f5f5ef;
+        color: #21483d;
+        margin: 40px auto;
+        max-width: 950px;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 38px;
+        line-height: 1.2;
+      }
+      button,
+      select {
+        font: inherit;
+        padding: 12px;
+        border: 1px solid #9cae97;
+        border-radius: 9px;
+        background: white;
+        color: #21483d;
+        margin: 8px;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      section,
+      [role="dialog"] {
+        padding: 25px;
+        background: #fffefa;
+        border-radius: 18px;
+        margin: 20px 0;
+      }
+      iframe {
+        width: 100%;
+        height: 380px;
+        border: 1px solid #ddd;
+      }
+      video {
+        width: 100%;
+        height: 160px;
+        background: #21483d;
+      }
+      #status {
+        padding: 20px;
+        background: #e1efb4;
+        border-radius: 10px;
+      }
+      li {
+        margin: 14px;
+      }
+      label {
+        display: block;
+      }
+      input {
+        margin-right: 12px;
+      }
+      .study-layout {
+        display: grid;
+        grid-template-columns: 30% 70%;
+        gap: 16px;
+      }
+      @media (max-width: 600px) {
+        .study-layout {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Study autopilot<br />integration check.</h1>
+    <p>
+      Local synthetic materials. This page never contacts a university or an AI
+      service.
+    </p>
+    <section>
+      <label
+        >Test AI response
+        <select id="mode">
+          <option value="pass">Correct answer</option>
+          <option value="fail">Incorrect answer</option>
+          <option value="uncertain">Uncertain answer</option>
+          <option value="slow">Slow answer</option>
+        </select></label
+      ><button id="start">Run video + four-choice quiz</button
+      ><button id="stop">Stop</button>
+      <p id="status" role="status">Ready</p>
+      <p id="counts">Submissions: 0</p>
+      <p id="navigation-counts">Direct material moves: 0 · List returns: 0</p>
+    </section>
+    <div class="study-layout">
+      <main id="chapter">
+        <h2>Synthetic chapter</h2>
+        <ul aria-label="必修教材リスト">
+          <li><button>Short video</button><span id="watched"></span></li>
+          <li><button>Four-choice practice</button></li>
+        </ul>
+      </main>
+      <div id="material"></div>
+    </div>
+    <script src="/companion/study-fixture.js"></script>
+  </body>
+</html>

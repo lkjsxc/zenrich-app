@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-download-read"
+description = "Enables the browser_download_read command without any pre-configured scope."
+commands.allow = ["browser_download_read"]
+
+[[permission]]
+identifier = "deny-browser-download-read"
+description = "Denies the browser_download_read command without any pre-configured scope."
+commands.deny = ["browser_download_read"]

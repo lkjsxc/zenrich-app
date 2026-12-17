@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-views"
+description = "Enables the browser_views command without any pre-configured scope."
+commands.allow = ["browser_views"]
+
+[[permission]]
+identifier = "deny-browser-views"
+description = "Denies the browser_views command without any pre-configured scope."
+commands.deny = ["browser_views"]

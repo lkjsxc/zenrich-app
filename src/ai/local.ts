@@ -1,0 +1,105 @@
+import { localProvider, localSupported } from "./local-provider";
+export {
+  localProvider,
+  localSupported,
+  isLocalProvider,
+} from "./local-provider";
+
+export type LocalStatus = {
+  state: "missing" | "downloading" | "verifying" | "ready" | "unsupported";
+  asset: "runtime" | "model";
+  bytes: number;
+  total: number;
+  model: string;
+};
+
+type Call = (method: string, params: Record<string, unknown>) => Promise<any>;
+
+async function withHelper<T>(run: (call: Call) => Promise<T>) {
+  if (!localSupported()) throw new Error("Local AI unavailable.");
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return run((method, params) =>
+      invoke("desktop_local_ai", { method, params }),
+    );
+  }
+  const { LocalArchive } = await import("../archive/native");
+  const host = new LocalArchive();
+  try {
+    await host.connect();
+    return await run((method, params) => host.call(method, params));
+  } finally {
+    host.close();
+  }
+}
+
+export async function localStatus(): Promise<LocalStatus> {
+  if (!localSupported())
+    return {
+      state: "unsupported",
+      asset: "model",
+      bytes: 0,
+      total: 0,
+      model: localProvider.model,
+    };
+  return withHelper((call) => call("ai-info", {}));
+}
+
+function operation<T>(
+  method: "ai-prepare" | "ai-generate",
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+  progress?: (s: LocalStatus) => void,
+) {
+  signal.throwIfAborted();
+  return withHelper<T>(async (call) => {
+    signal.throwIfAborted();
+    const job = crypto.randomUUID();
+    let running = false;
+    try {
+      let reply = await call(method, { job, ...params });
+      running = true;
+      while (reply.state === "running") {
+        signal.throwIfAborted();
+        if (reply.progress) progress?.(reply.progress);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        signal.throwIfAborted();
+        reply = await call("status", { job });
+      }
+      running = false;
+      signal.throwIfAborted();
+      if (reply.state !== "done")
+        throw new Error(reply.error || "Local AI failed.");
+      return reply.result;
+    } finally {
+      if (running) await call("cancel", { job }).catch(() => {});
+    }
+  });
+}
+
+export async function prepareLocal(
+  signal: AbortSignal,
+  onProgress?: (s: LocalStatus) => void,
+) {
+  const status = await operation<LocalStatus>(
+    "ai-prepare",
+    {},
+    signal,
+    onProgress,
+  );
+  onProgress?.(status);
+  return status;
+}
+
+export function generateLocal(
+  system: string,
+  prompt: string,
+  maxTokens: number,
+  signal: AbortSignal,
+) {
+  return operation<string>(
+    "ai-generate",
+    { system, prompt, maxTokens },
+    signal,
+  );
+}

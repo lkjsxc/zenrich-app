@@ -1,0 +1,114 @@
+"""Loopback-only synthetic Study fixture (no university network or account)."""
+import json
+import os
+import sys
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+LECTURE = os.environ.get('ZENRICH_FIXTURE_LECTURE')
+
+HTML = '''<!doctype html><meta charset=utf-8><title>Synthetic Study sign-in</title>
+<h1>Synthetic Study fixture</h1><p>Test session, no real account</p><a href="/page2">Next</a>
+<script>
+(async () => {
+const commands = [
+["browser_views",{}],["browser_open",{url:"https://www.nnn.ed.nico/home"}],
+["browser_action",{label:"university-study",action:"reload"}],["browser_download_read",{id:1}],["browser_capture",{label:"university-tab-1"}],
+["study_attach",{label:"university-tab-1"}],["study_send",{message:{type:"inspect"}}],["study_take",{}],["study_detach",{}],
+["desktop_collection_supported",{}],["desktop_collection_start",{token:"fixture",task:{kind:"discover",course:"42"}}],
+["desktop_collection_status",{token:"fixture"}],["desktop_collection_stop",{token:"fixture"}],
+["install_local_helper",{extensionId:"invalid"}],["plugin:event|listen",{event:"fixture",target:{kind:"Any"},handler:0}],
+["plugin:opener|open_url",{url:"https://example.invalid"}]
+];
+const errors=[];
+const invoke=window.__TAURI_INTERNALS__?.invoke;
+if (!invoke) {window.fixtureDenied={allDenied:true,count:commands.length};return;}
+for(const [cmd,args] of commands) {
+  try {await invoke(cmd,args);errors.push(cmd+":accepted");}
+  catch(e){ if(!/not allowed|denied|forbidden|permission/i.test(String(e)))errors.push(cmd+":unexpected rejection"); }
+}
+window.fixtureDenied={allDenied:errors.length===0,count:commands.length,errors};
+document.querySelector("p").textContent=window.fixtureDenied.allDenied?"Remote IPC denied":"Remote IPC verification failed";
+})();
+</script>'''
+ROOT = Path(__file__).resolve().parents[2]
+COMPANION = ROOT / "dist" / "companion"
+COURSE = '<!doctype html><meta charset=utf-8><title>Synthetic course</title><h1>Synthetic course</h1><ul><li><a href="/courses/1/chapters/2">Synthetic chapter</a></li></ul>'
+# Page-world tampering the Study runner must not see: it runs in Zenrich's
+# isolated world, with its own prototypes and globals.
+POISON = """<script>
+window.__poisoned = 0;
+const poison = (w) => {
+  w.HTMLMediaElement.prototype.play = function () { window.__poisoned++; return Promise.reject(new Error("page-world play")); };
+  w.Document.prototype.querySelectorAll = function () { window.__poisoned++; return w.document.createDocumentFragment().querySelectorAll("x"); };
+};
+poison(window);
+new MutationObserver(() => {
+  for (const f of document.getElementsByTagName("iframe"))
+    if (!f.dataset.poisoned) { f.dataset.poisoned = "1"; f.addEventListener("load", () => poison(f.contentWindow)); }
+}).observe(document.getElementById("material"), {childList: true, subtree: true});
+</script>"""
+def chapter():
+    html = (COMPANION / "study.html").read_text(encoding="utf-8")
+    page = '<script src="/companion/study-page.js"></script>'
+    html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON)
+    assert page in html, "synthetic Study page changed"
+    return html.encode()
+class Server(BaseHTTPRequestHandler):
+    def log_message(self, *_): pass
+    def do_GET(self):
+        path=urlsplit(self.path).path
+        study = {"/courses/1": lambda: COURSE.encode(), "/courses/1/chapters/2": chapter,
+                 "/companion/study-page.js": lambda: (COMPANION / "study-page.js").read_bytes(),
+                 "/companion/study-material.html": lambda: (COMPANION / "study-material.html").read_bytes()}
+        if path in study:
+            body = study[path]()
+            kind = "text/javascript" if path.endswith(".js") else "text/html; charset=utf-8"
+            self.send_response(200); self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+            return
+        if path in ("/home","/page2","/","/collector"):
+            body=(HTML + ("<script>globalThis.__zenrichPageSentinel = true; globalThis.fetch = () => Promise.reject(new Error('page-world fetch poisoned'));</script>" if path == "/collector" else "")).encode(); kind="text/html"; status=200
+            self.send_response(status)
+            if path != "/collector": self.send_header("Set-Cookie","fixture_session=synthetic; HttpOnly; Path=/; SameSite=Lax; Max-Age=3600")
+        else:
+            if "fixture_session=synthetic" not in self.headers.get("Cookie",""):
+                self.send_error(401);return
+            status=200;kind="application/json"
+            if path == "/fixture-redirect":
+                self.send_response(302); self.send_header("Location", "/fixture-redirect-target"); self.end_headers(); return
+            elif path == "/fixture-redirect-target":
+                print("FIXTURE_REDIRECT_FOLLOWED", flush=True)
+                self.send_error(500); return
+            elif path=="/v2/material/courses/42":
+                data={"course":{"title":"Synthetic course","chapters":[{"id":7,"title":"Chapter one"}]}}
+            elif path=="/v2/material/courses/42/chapters/7":
+                data={"chapter":{"id":7,"title":"Chapter one","outline":"Synthetic outline","sections":[{"id":8,"title":"Completed lecture","resource_type":"movie","passed":True,"content_available":bool(LECTURE)},{"id":9,"title":"Synthetic handout","resource_type":"text","content_available":True,"content_url":"https://www.nnn.ed.nico/fixture.txt?signature=FIXTURE_SIGNED_MARKER"}]}}
+            elif LECTURE and path == "/v2/material/courses/42/chapters/7/movies/8":
+                data = {
+                    "progress_status": "passed",
+                    "permissions": {"section_use": {"active": True}},
+                    "videos": [{"files": {"mp4": {
+                        "url": "https://cdn-private.nnn.ed.nico/lecture.mp4?signature=FIXTURE_SIGNED_MARKER"
+                    }}}],
+                }
+            elif LECTURE and path == "/lecture.mp4":
+                print("FIXTURE_LECTURE_DOWNLOAD", flush=True)
+                data = None
+                kind = "video/mp4"
+                body = Path(LECTURE).read_bytes()
+            elif path=="/handout-download":
+                body=b"Synthetic downloaded handout."
+                self.send_response(200)
+                self.send_header("Content-Disposition",'attachment; filename="Week 3 handout.txt"')
+                self.send_header("Content-Type","text/plain");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+                return
+            elif path=="/fixture.txt":
+                data=None;kind="text/plain";body=b"Synthetic fixture handout. This is course material."
+            else:
+                self.send_error(404);return
+            if data is not None:body=json.dumps(data).encode()
+            self.send_response(status)
+        self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+server=ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),Server)
+server.serve_forever()

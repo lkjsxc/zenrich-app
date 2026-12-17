@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desktop-collection-supported"
+description = "Enables the desktop_collection_supported command without any pre-configured scope."
+commands.allow = ["desktop_collection_supported"]
+
+[[permission]]
+identifier = "deny-desktop-collection-supported"
+description = "Denies the desktop_collection_supported command without any pre-configured scope."
+commands.deny = ["desktop_collection_supported"]

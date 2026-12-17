@@ -1,0 +1,25 @@
+# Third-party notices
+
+Zenrich's original code is licensed under Apache-2.0. The application is independent of ZEN University, ZEN Study, and their operators. University content and trademarks are not included in the distribution.
+
+This implementation was informed by the functionality of lkjsxc/zenbukko (Apache-2.0) and a user-supplied zen-patch archive by sim1222. No source or media assets were copied from either project. The supplied zen-patch archive contained no license file; its code is not redistributed.
+
+Runtime dependencies include React/React DOM (MIT), Dexie/dexie-react-hooks (Apache-2.0), Zod (MIT), Lucide (ISC), fflate (MIT), ts-fsrs (MIT), Papa Parse (MIT), PDF.js (Apache-2.0), lava89-tiles (Apache-2.0, by Zenrich's author; the tiled workspace's layout tree, installed from its GitHub release and pinned by SHA-512 in package-lock.json), and Tauri (MIT OR Apache-2.0). Packaged notices live under `licenses/`. EmbeddingGemma and Transformers.js are removed from 0.6.
+
+## Local processing distribution
+
+The optional full desktop package includes a separate Native Messaging executable with CPython (PSF license), PyInstaller's bootloader (GPL with its distribution exception), sherpa-onnx (Apache-2.0), ONNX Runtime (MIT), NumPy, Pillow, image-only OpenCV (built from source without videoio/FFmpeg), PDFium, and supporting libraries. `local-helper/licenses/python-dependencies.json` inventories exact build versions and copied license texts, including upstream third-party notices. PCM WAV decoding uses the Python standard library; libsndfile is not shipped. `OPENCV-BUILD.txt` records the image-only configuration. On Windows, Zenrich removes the upstream packaging requirement for the deliberately omitted video DLL; the patch is recorded in `scripts/build-opencv.py`. The upstream C++ implementation is unchanged. Python, Node and Docker do not need to be installed by users.
+
+The local text assistant downloads [llama.cpp b13361](https://github.com/ggml-org/llama.cpp/releases/tag/b13361) (MIT, © 2023–2026 The ggml authors) and [Unsloth’s GGUF conversion](https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/tree/b738967d6da3441a7d1c71fcec15e49e32e16ecd) of [NVIDIA Nemotron 3.5 Bolt E4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16) (OpenMDW 1.1) on request. The original model credits Google Gemma 4 (Apache-2.0). The helper fetches these files directly from the publishers and verifies them without modifying them. See `licenses/vendor/local-ai/` for licenses and the linked model cards for provenance.
+
+Qwen3-ASR-0.6B (Apache-2.0) weights are downloaded separately from `csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25` at revision `68818b2313fe77bd06f6a7c5068ff3ef59d02b8a`. The local helper verifies existing files against pinned download metadata before reuse.
+
+NDLOCR-Lite by the National Diet Library of Japan is used at revision `d001dad2013ceabb5736ff8d637474e443eb73c2`. Its OCR code is CC BY 4.0; original notices and dependency notices accompany the helper. Zenrich adds an invocation adapter; upstream OCR code is unmodified. The source/model archive is fetched from the official project on first use and verified by SHA-256. DINOv3 model components additionally follow the [DINOv3 license](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md), which is included in the notices. Model weights are not bundled into Zenrich's installer. If local NDLOCR cannot run, document extraction falls back to bundled Tesseract.
+
+The standalone audio converter is FFmpeg 8.0, compiled with `--disable-gpl --disable-nonfree --disable-autodetect --disable-network`. It is LGPL-2.1-or-later; no university network requests are delegated to it. Releases include its exact upstream source archive, build script/configuration and license. FFmpeg is a separate replaceable executable under the helper's `_internal/bin/`. Its source SHA-256 is `b2751fccb6cc4c77708113cd78b561059b6fa904b24162fa0be2d60273d27b8e`. Any separately bundled native libraries retain their own notices and source references; the FFmpeg converter's configuration is not a blanket license claim about all Python dependencies.
+
+The Windows desktop package uses Microsoft WebView2, subject to Microsoft's runtime terms. Installer signing and antivirus reputation are separate from open-source licensing. Unmodified MPL-2.0 Rust dependency source accompanies Rust notices. No university content, browser credentials, test recordings or API keys are distributed.
+
+## Tesseract OCR
+
+Tesseract.js 7.0.0 and its WebAssembly core are Apache-2.0. Japanese and English `4.0.0_best_int` language files are supplied by `@tesseract.js-data/jpn@1.0.0` and `@tesseract.js-data/eng@1.0.0`, pinned through package-lock.json. Their package metadata declares MIT; the upstream traineddata distribution carries Apache-2.0, included under `licenses/vendor/tesseract-data/LICENSE`. Only OCR code and language data are bundled; no user documents or sample recordings are included.

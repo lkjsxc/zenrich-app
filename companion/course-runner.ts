@@ -1,0 +1,807 @@
+import { validateSolution, type Quiz, type Solution } from "../src/ai/study";
+import {
+  MAX_MATERIALS,
+  MIN_ACTION_INTERVAL_MS,
+  coursePath,
+  type RunRecord,
+} from "../src/study/model";
+import {
+  StudyDOM,
+  chapterPath,
+  lessons,
+  lessonUnlocked,
+  type LessonPlan,
+  type Observation,
+} from "./study-dom";
+
+export function delay(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(new Error("Paused."));
+    const abort = () => {
+      clearTimeout(timer);
+      reject(new Error("Paused."));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+export async function questionHash(quiz: Quiz) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(quiz)),
+  );
+  return [...new Uint8Array(bytes)]
+    .map((v) => v.toString(16).padStart(2, "0"))
+    .join("");
+}
+type Save = (record: RunRecord) => Promise<RunRecord>;
+export class CourseRunner {
+  private abort?: AbortController;
+  private video?: HTMLVideoElement;
+  record?: RunRecord;
+  running = false;
+  constructor(
+    readonly dom: StudyDOM,
+    readonly solve: (
+      quiz: Quiz,
+      record: RunRecord,
+      signal: AbortSignal,
+    ) => Promise<Solution>,
+    readonly save: Save,
+    readonly update: (record: RunRecord, running: boolean) => void,
+  ) {}
+  pause(message = "Paused. Resume when ready.", stopped = false) {
+    this.abort?.abort();
+    this.video?.pause();
+    this.video = undefined;
+    if (this.record) {
+      this.record.status = stopped ? "stopped" : "paused";
+      this.record.checkpoint.message = message;
+      this.record.checkpoint.resumeAt = 0;
+      this.update(this.record, false);
+    }
+  }
+  private async persist(message?: string) {
+    const record = this.record!;
+    if (message) record.checkpoint.message = message;
+    record.updatedAt = Date.now();
+    const stored = await this.save(structuredClone(record));
+    record.checkpoint.attempts = Math.max(
+      record.checkpoint.attempts,
+      stored.checkpoint.attempts,
+    );
+    // Retry state belongs to the AI controller, never overwrite it with a stale DOM snapshot.
+    record.checkpoint.retries = stored.checkpoint.retries;
+    record.checkpoint.context = stored.checkpoint.context;
+    record.checkpoint.nextActionAt = Math.max(
+      record.checkpoint.nextActionAt || 0,
+      stored.checkpoint.nextActionAt || 0,
+    );
+    this.update(record, this.running);
+  }
+  async run(input: RunRecord, reconcile = false) {
+    if (this.running) return;
+    this.record = structuredClone(input);
+    const r = this.record,
+      c = r.checkpoint;
+    const control = new AbortController();
+    this.abort = control;
+    const signal = control.signal;
+    this.running = true;
+    r.status = "running";
+    const guard = () => {
+      if (signal.aborted) throw new Error("Paused.");
+      if (coursePath(this.dom.doc.location.pathname) !== r.plan.course)
+        throw new Error("You left this course. Resume from the saved course.");
+    };
+    const plan = (): LessonPlan => ({
+      chapter: c.chapter,
+      labels: c.labels,
+      start: c.index,
+    });
+    const observe = () => {
+      guard();
+      const o = this.dom.observe(plan());
+      if (o.kind === "blocked") throw new Error(o.reason);
+      return o;
+    };
+    const until = async (ready: (s: Observation) => boolean, ms = 60000) => {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const o = observe();
+        if (ready(o)) return o;
+        if (Date.now() >= deadline) break;
+        await delay(500, signal);
+      }
+      throw new Error(
+        "The page did not confirm the expected state. Resume after checking it; no submission was repeated.",
+      );
+    };
+    const pace = async () => {
+      if (c.nextActionAt > Date.now())
+        await this.persist(
+          "Waiting between page actions to avoid rapid requests. Stop cancels this wait.",
+        );
+      while (c.nextActionAt > Date.now()) {
+        guard();
+        await delay(Math.min(1000, c.nextActionAt - Date.now()), signal);
+      }
+      guard();
+      c.nextActionAt = Date.now() + MIN_ACTION_INTERVAL_MS;
+      await this.persist();
+      guard();
+    };
+    const navigate = async (
+      target: string,
+      phase: "discovering" | "navigating",
+    ) => {
+      c.target = target;
+      c.phase = phase;
+      await this.persist("Opening the saved course page…");
+      await pace();
+      this.dom.navigate(target);
+    };
+    try {
+      guard();
+      // An explicit resume reconciles the saved chapter against Study's visible
+      // list. Persist the original phase before navigating so an interrupted
+      // quiz submission can only ever be inspected, never sent again.
+      if (reconcile && !c.reconciling && c.phase !== "discovering") {
+        c.reconciling = true;
+        c.reconcilePhase = c.phase === "navigating" ? "ready" : c.phase;
+        await this.persist(
+          "Checking Study's current progress before resuming…",
+        );
+      }
+      if (!r.plan.chapters.length) {
+        if (r.plan.scope === "chapter")
+          r.plan.chapters = [
+            { path: r.plan.originChapter, title: "Current chapter" },
+          ];
+        else {
+          if (this.dom.doc.location.pathname !== r.plan.course) {
+            await navigate(r.plan.course, "discovering");
+            return;
+          }
+          const end = Date.now() + 30000;
+          while (!this.dom.courseChapters().length && Date.now() < end) {
+            guard();
+            await delay(500, signal);
+          }
+          r.plan.chapters = this.dom.courseChapters();
+          if (!r.plan.chapters.some((x) => x.path === r.plan.originChapter))
+            throw new Error("Could not read this chapter in the course list.");
+          c.chapter = r.plan.originChapter;
+          c.target = c.chapter;
+          c.phase = "navigating";
+          await navigate(c.chapter, "navigating");
+          return;
+        }
+      }
+      // A user may have opened another material while the run was paused.
+      // Close it through Study's visible control before reading the list or
+      // returning to the checkpoint. Only retain a pending submission's own
+      // confirmed URL for result inspection.
+      if (
+        c.reconciling &&
+        this.dom.scope() &&
+        !(
+          c.reconcilePhase === "submitting" &&
+          c.materialUrl &&
+          this.dom.doc.location.pathname === c.materialUrl &&
+          chapterPath(c.materialUrl) === c.chapter
+        )
+      ) {
+        await this.persist(
+          "Closing the open material to check Study progress…",
+        );
+        await pace();
+        this.dom.close();
+        const end = Date.now() + 30000;
+        while (this.dom.scope() && Date.now() < end) {
+          guard();
+          await delay(500, signal);
+        }
+        if (this.dom.scope())
+          throw new Error(
+            "The material did not close. Check Study and resume.",
+          );
+      }
+      if (c.phase === "navigating") {
+        if (this.dom.doc.location.pathname !== c.target) {
+          await navigate(c.target, "navigating");
+          return;
+        }
+        if (c.chapter !== c.target) {
+          if (c.reconciling && c.reconcilePhase === "submitting")
+            throw new Error(
+              "The pending submission belongs to another chapter. Check its official result manually before continuing.",
+            );
+          c.chapter = c.target;
+          c.index = 0;
+          c.labels = [];
+        }
+        c.phase = c.reconciling ? (c.reconcilePhase ?? "ready") : "ready";
+        if (!c.reconciling) c.materialUrl = "";
+        c.target = "";
+      }
+      if (chapterPath(this.dom.doc.location.pathname) !== c.chapter) {
+        if (!c.reconciling)
+          throw new Error(
+            "Open the saved chapter to resume. No other chapter will be changed.",
+          );
+        if (this.dom.scope())
+          throw new Error(
+            "Close the open material before checking the saved chapter.",
+          );
+        await navigate(c.chapter, "navigating");
+        return;
+      }
+      if (c.reconciling) {
+        const previousPhase = c.reconcilePhase ?? c.phase;
+        const end = Date.now() + 30000;
+        while (!lessons(this.dom.doc).length && Date.now() < end) {
+          guard();
+          await delay(500, signal);
+        }
+        const items = lessons(this.dom.doc);
+        if (!items.length)
+          throw new Error(
+            "Could not read the current material list. Check Study and resume.",
+          );
+        const labels = items.map((item) => item.label);
+        const savedLabels = c.labels;
+        const sameList =
+          labels.length === savedLabels.length &&
+          labels.every((label, index) => label === savedLabels[index]);
+        const resolveIndex = (index: number) => {
+          const label = savedLabels[index];
+          if (!label) return -1;
+          if (sameList) return index;
+          if (savedLabels.filter((item) => item === label).length !== 1)
+            return -1;
+          const matches = labels.flatMap((item, i) =>
+            item === label ? [i] : [],
+          );
+          return matches.length === 1 ? matches[0] : -1;
+        };
+        const savedIndex = resolveIndex(c.index);
+        const duplicateSaved =
+          savedIndex >= 0 &&
+          labels.filter((label) => label === labels[savedIndex]).length > 1;
+        // Equal title sequences cannot prove that equal-named rows have not
+        // swapped. Before trusting a completion marker, verify the saved URL
+        // through the ordinary visible control. Never borrow a sibling's pass.
+        if (duplicateSaved && items[savedIndex].complete && c.materialUrl) {
+          if (!this.dom.scope()) {
+            await pace();
+            this.dom.open(
+              { chapter: c.chapter, labels, start: savedIndex },
+              savedIndex,
+            );
+          }
+          await until((o) => !["list", "loading"].includes(o.kind), 30000);
+          if (this.dom.doc.location.pathname !== c.materialUrl)
+            throw new Error(
+              "The completed row differs from the saved material. Check its official result manually; it will not be resubmitted.",
+            );
+          await pace();
+          this.dom.close();
+          await until((o) => o.kind === "list", 30000);
+        }
+        if (previousPhase === "submitting") {
+          const index = savedIndex;
+          if (
+            index < 0 ||
+            (sameList &&
+              labels.filter((l) => l === labels[index]).length > 1 &&
+              !c.materialUrl)
+          )
+            throw new Error(
+              "The submitted material cannot be identified in the changed list. Check its official result manually; it will not be resubmitted.",
+            );
+          c.index = index;
+          if (items[c.index].complete) {
+            // The official marker resolves the uncertain submission even if
+            // the user completed it elsewhere. Do not reopen or resubmit it.
+            c.phase = "ready";
+            c.materialUrl = "";
+            c.question = "";
+            c.answer = null;
+            if (this.dom.scope()) {
+              await pace();
+              this.dom.close();
+              const end = Date.now() + 30000;
+              while (this.dom.scope() && Date.now() < end) {
+                guard();
+                await delay(500, signal);
+              }
+              if (this.dom.scope())
+                throw new Error(
+                  "The material did not close. Check Study and resume.",
+                );
+            }
+          } else {
+            c.phase = "submitting";
+          }
+        } else {
+          let confirmedPrevious = -1;
+          if (
+            [
+              "video-ended",
+              "passed",
+              "closing",
+              "advancing",
+              "opening-next",
+            ].includes(previousPhase)
+          ) {
+            const index = resolveIndex(c.index);
+            if (index < 0 || (duplicateSaved && !c.materialUrl))
+              throw new Error(
+                "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+              );
+            if (!items[index].complete) {
+              // Study's quiz list can omit the pass text. Inspect the saved
+              // material's result without solving or submitting it again.
+              if (previousPhase === "video-ended" || !c.materialUrl)
+                throw new Error(
+                  "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+                );
+              c.index = index;
+              c.labels = labels;
+              await this.persist(
+                "Checking the previous material's official result…",
+              );
+              await pace();
+              this.dom.open(plan(), index);
+              const result = await until(
+                (o) => !["list", "loading"].includes(o.kind),
+                30000,
+              );
+              if (
+                this.dom.doc.location.pathname !== c.materialUrl ||
+                result.kind !== "result" ||
+                !result.passed
+              )
+                throw new Error(
+                  "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+                );
+              await pace();
+              this.dom.close();
+              await until((o) => o.kind === "list", 30000);
+              items[index].complete = true;
+            }
+            confirmedPrevious = index;
+          }
+          let start = c.chapter === r.plan.originChapter ? r.plan.start : 0;
+          if (start > 0 && savedLabels.length) {
+            const selected = resolveIndex(start);
+            if (selected < 0)
+              throw new Error(
+                "The selected starting material cannot be identified in the changed list. Choose a new starting point.",
+              );
+            start = selected;
+            r.plan.start = start;
+          }
+          // Keep the saved floor only for an unchanged list. A changed list
+          // may contain new unfinished rows before it or after the old end.
+          // Passed quiz rows may omit their marker, so an unchanged list must
+          // not rewind to its beginning on every resume.
+          const position =
+            sameList && confirmedPrevious >= 0
+              ? confirmedPrevious + 1
+              : sameList
+                ? Math.min(c.index, items.length)
+                : start;
+          const first = items.findIndex(
+            (item, index) =>
+              index >= Math.max(start, position) && !item.complete,
+          );
+          // Retry limits belong to the actual question, not the page session.
+          // Preserve its hash for the same position in an unchanged list or
+          // a unique match across changed lists. Rehash changed questions later.
+          const previousLabel = savedLabels[c.index];
+          const sameMaterial =
+            first >= 0 &&
+            !!previousLabel &&
+            items[first].label === previousLabel &&
+            ((sameList && first === c.index) ||
+              (labels.filter((label) => label === previousLabel).length === 1 &&
+                savedLabels.filter((label) => label === previousLabel)
+                  .length === 1));
+          c.index = first < 0 ? items.length : first;
+          c.phase = "ready";
+          if (!sameMaterial) {
+            c.materialUrl = "";
+            c.question = "";
+          }
+          c.answer = null;
+        }
+        c.labels = labels;
+        c.reconciling = false;
+        delete c.reconcilePhase;
+        await this.persist(
+          "Study progress checked. Continuing from the first unfinished material.",
+        );
+      }
+      await this.persist("Checking the saved position…");
+      while (true) {
+        guard();
+        const chapterIndex = r.plan.chapters.findIndex(
+          (x) => x.path === c.chapter,
+        );
+        if (chapterIndex < 0)
+          throw new Error("This chapter is not part of the saved course plan.");
+        if (!c.labels.length) {
+          if (this.dom.scope())
+            throw new Error(
+              "Close the material and resume from its chapter list.",
+            );
+          const end = Date.now() + 30000;
+          while (!lessons(this.dom.doc).length && Date.now() < end) {
+            guard();
+            await delay(500, signal);
+          }
+          c.labels = lessons(this.dom.doc).map((l) => l.label);
+          if (!c.labels.length)
+            throw new Error(
+              "No required materials were found in this chapter.",
+            );
+          await this.persist();
+        }
+        if (c.phase === "opening-next") {
+          // Completion was already counted before the navigation. A restart
+          // cannot prove which material a still-open modal belongs to; never
+          // replay the click or treat that material as another completed one.
+          if (this.dom.scope())
+            throw new Error(
+              "A material transition was interrupted. Close the open material, then resume from the list. No answer will be resubmitted.",
+            );
+          c.phase = "advancing";
+        }
+        if (c.phase === "advancing") {
+          const nextIndex = c.index + 1;
+          let nextUrl = "";
+          if (this.dom.scope()) {
+            if (
+              c.materialUrl &&
+              this.dom.doc.location.pathname !== c.materialUrl
+            )
+              throw new Error(
+                "The open material changed after completion. Close it and resume from the list to reconcile the saved position.",
+              );
+            if (
+              nextIndex < c.labels.length &&
+              !lessons(this.dom.doc)[nextIndex]?.complete
+            ) {
+              const deadline = Date.now() + 30000;
+              while (
+                !lessonUnlocked(this.dom.doc, nextIndex) &&
+                Date.now() < deadline
+              ) {
+                guard();
+                await delay(500, signal);
+              }
+              if (!lessonUnlocked(this.dom.doc, nextIndex))
+                throw new Error(
+                  "Study has not unlocked the next material. The current view stays open; check the official message, then resume.",
+                );
+            }
+            await pace();
+            if (
+              nextIndex < c.labels.length &&
+              !lessons(this.dom.doc)[nextIndex]?.complete &&
+              this.dom.inlineNext(plan(), nextIndex)
+            ) {
+              const previousPath = this.dom.doc.location.pathname;
+              const previousView = this.dom.materialView();
+              c.phase = "opening-next";
+              await this.persist(
+                "Opening the next material from Study's visible side list…",
+              );
+              guard();
+              this.dom.openInline(plan(), nextIndex);
+              await until((o) => {
+                const path = this.dom.doc.location.pathname;
+                return (
+                  path !== previousPath &&
+                  new RegExp(`^${c.chapter}/(?:movie|exercise)/\\d+$`).test(
+                    path,
+                  ) &&
+                  !["list", "loading"].includes(o.kind) &&
+                  this.dom
+                    .materialView()
+                    .some((view) => !previousView.includes(view))
+                );
+              }, 30000);
+              nextUrl = this.dom.doc.location.pathname;
+            } else {
+              // If this layout has no reachable side list, use its ordinary
+              // Close control. Never activate hidden or locked background UI.
+              this.dom.close();
+              await until((o) => o.kind === "list");
+            }
+          }
+          c.index++;
+          c.materialUrl = nextUrl;
+          c.question = "";
+          c.answer = null;
+          c.phase = "ready";
+          await this.persist();
+        }
+        if (c.index >= c.labels.length) {
+          const pending = this.dom.reports();
+          c.reports = [
+            ...c.reports.filter((x) => x.chapter !== c.chapter),
+            ...pending,
+          ];
+          if (
+            r.plan.scope === "chapter" ||
+            chapterIndex === r.plan.chapters.length - 1
+          ) {
+            if (r.plan.scope === "course" && !this.dom.nextChapterDisabled())
+              throw new Error(
+                "The course list ended but the official Next button is still enabled. Refresh the course plan before continuing.",
+              );
+            r.status = "done";
+            c.phase = "done";
+            await this.persist(
+              `Videos and short quizzes finished. ${c.reports.length} reports remain for your review; this is not a claim of full course completion.`,
+            );
+            return;
+          }
+          const next = r.plan.chapters[chapterIndex + 1].path;
+          c.target = next;
+          c.phase = "navigating";
+          await this.persist(
+            `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} finished. Opening the next chapter…`,
+          );
+          await pace();
+          if (!this.dom.nextChapter()) {
+            c.phase = "ready";
+            c.target = "";
+            throw new Error(
+              "The next chapter is locked. Complete any official prerequisites, then resume.",
+            );
+          }
+          // SPA navigation stays in this runner; full navigation resumes from the checkpoint.
+          const end = Date.now() + 30000;
+          while (this.dom.doc.location.pathname !== next && Date.now() < end) {
+            guard();
+            await delay(500, signal);
+          }
+          if (this.dom.doc.location.pathname !== next)
+            throw new Error(
+              "The next chapter was not confirmed. No further navigation was attempted.",
+            );
+          c.chapter = next;
+          c.index = 0;
+          c.labels = [];
+          c.phase = "ready";
+          c.target = "";
+          await this.persist();
+          continue;
+        }
+        if (c.completed + c.skipped >= MAX_MATERIALS)
+          throw new Error("The 1,000-material run limit was reached.");
+        if (
+          c.phase === "closing" ||
+          c.phase === "passed" ||
+          c.phase === "video-ended"
+        ) {
+          const end = Date.now() + 90000;
+          if (c.phase === "video-ended") {
+            while (
+              (!lessons(this.dom.doc)[c.index]?.complete ||
+                (c.index + 1 < c.labels.length &&
+                  !lessonUnlocked(this.dom.doc, c.index + 1))) &&
+              Date.now() < end
+            ) {
+              guard();
+              await delay(1000, signal);
+            }
+            if (
+              !lessons(this.dom.doc)[c.index]?.complete ||
+              (c.index + 1 < c.labels.length &&
+                !lessonUnlocked(this.dom.doc, c.index + 1))
+            )
+              throw new Error(
+                "Study has not confirmed this video or unlocked the next material. The player stays open so it can save progress. Check its message, then resume.",
+              );
+          }
+          c.completed++;
+          c.phase = "advancing";
+          await this.persist("Official completion confirmed.");
+          continue;
+        }
+        if (!this.dom.scope()) {
+          if (c.phase === "submitting") {
+            // Reopen only to inspect the official result, never submit again automatically.
+            await pace();
+            this.dom.open(plan(), c.index);
+          } else if (lessons(this.dom.doc)[c.index]?.complete) {
+            c.skipped++;
+            c.phase = "advancing";
+            await this.persist(
+              "Already completed; skipped without replay or an AI request.",
+            );
+            continue;
+          } else {
+            c.phase = "opening";
+            await this.persist(
+              `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} · material ${c.index + 1}/${c.labels.length} · ${c.labels[c.index]}`,
+            );
+            await pace();
+            this.dom.open(plan(), c.index);
+          }
+        }
+        let o = await until((s) => !["loading", "list"].includes(s.kind));
+        const path = this.dom.doc.location.pathname;
+        if (c.materialUrl && c.materialUrl !== path)
+          throw new Error(
+            "The open material differs from the saved position. Close it and resume.",
+          );
+        c.materialUrl = path;
+        if (c.phase === "submitting") {
+          if (o.kind !== "result") o = await until((s) => s.kind === "result");
+          if (o.kind !== "result" || !o.passed)
+            throw new Error(
+              "The previous submission is not confirmed as passed. Review its official result manually; it will not be resubmitted.",
+            );
+          c.phase = "passed";
+          await this.persist();
+          continue;
+        }
+        if (o.kind === "result") {
+          if (!o.passed)
+            throw new Error(
+              "The official result was not a pass. Review it manually; no retry was made.",
+            );
+          c.phase = "passed";
+          await this.persist();
+          continue;
+        }
+        if (o.kind === "video") {
+          c.phase = "playing";
+          await this.persist("Waiting for the official player to begin…");
+          const video = o.video;
+          this.video = video;
+          let playTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              video.play(),
+              new Promise<never>((_, reject) => {
+                playTimer = setTimeout(
+                  () =>
+                    reject(
+                      new Error(
+                        "The official player has not started. Check its authentication or playback message, then resume.",
+                      ),
+                    ),
+                  30000,
+                );
+              }),
+            ]);
+          } finally {
+            clearTimeout(playTimer);
+          }
+          guard();
+          let time = video.currentTime,
+            changed = Date.now();
+          while (!video.ended) {
+            await delay(500, signal);
+            const current = observe();
+            if (current.kind !== "video" || current.video !== video)
+              throw new Error(
+                "The player changed. Resume after checking this material.",
+              );
+            if (video.error)
+              throw new Error("The video reported a playback error.");
+            if (video.paused && !video.ended)
+              throw new Error("Playback was paused. Resume when ready.");
+            if (video.currentTime !== time) {
+              const seconds = Math.floor(video.currentTime);
+              c.message = `Playing ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · normal playback. Stop pauses the video.`;
+              this.update(r, true);
+              time = video.currentTime;
+              changed = Date.now();
+            }
+            if (Date.now() - changed > 60000)
+              throw new Error(
+                "Playback stalled. Check the connection and resume.",
+              );
+          }
+          this.video = undefined;
+          c.phase = "video-ended";
+          await this.persist("Video ended. Waiting for official completion…");
+          continue;
+        }
+        if (o.kind !== "quiz")
+          throw new Error("This material format needs manual review.");
+        if (!r.plan.quizzes)
+          throw new Error("A short quiz is ready. Enable quiz AI to continue.");
+        const signature = JSON.stringify(o.quiz),
+          initial = JSON.stringify(
+            o.inputs.map((a) => a.map((f) => [f.checked, f.value])),
+          );
+        const hash = await questionHash(o.quiz);
+        if (c.question !== hash) {
+          c.answer = null;
+          c.retries = {};
+          c.question = hash;
+        }
+        c.phase = "solving";
+        await this.persist(
+          "Preparing the lecture and materials before answering…",
+        );
+        const answer = validateSolution(
+          await this.solve(o.quiz, r, signal),
+          o.quiz,
+        );
+        guard();
+        const fresh = observe();
+        if (
+          fresh.kind !== "quiz" ||
+          this.dom.doc.location.pathname !== path ||
+          JSON.stringify(fresh.quiz) !== signature ||
+          JSON.stringify(
+            fresh.inputs.map((a) => a.map((f) => [f.checked, f.value])),
+          ) !== initial
+        )
+          throw new Error(
+            "The question or selection changed during AI work. Nothing was submitted.",
+          );
+        c.answer = answer;
+        c.phase = "prepared";
+        await this.persist();
+        guard();
+        this.dom.apply(fresh, answer);
+        await this.persist(
+          `Answer prepared: ${answer.explanation} · submitting in 5 seconds`,
+        );
+        await delay(5000, signal);
+        await pace();
+        const final = observe();
+        if (
+          final.kind !== "quiz" ||
+          this.dom.doc.location.pathname !== path ||
+          JSON.stringify(final.quiz) !== signature ||
+          !this.dom.matches(final, answer)
+        )
+          throw new Error(
+            "The prepared answer changed. Nothing was submitted.",
+          );
+        c.phase = "submitting";
+        await this.persist("Submitting once; awaiting the official result…");
+        guard();
+        this.dom.submit(final.submit);
+        const result = await until((s) => s.kind === "result");
+        if (result.kind !== "result" || !result.passed)
+          throw new Error(
+            "The official result was not a pass. Review it manually; no retry was made.",
+          );
+        c.phase = "passed";
+        await this.persist();
+      }
+    } catch (error) {
+      if (!signal.aborted) {
+        r.status = "paused";
+        c.message =
+          error instanceof Error ? error.message : "Paused for review.";
+      }
+      this.video?.pause();
+      this.video = undefined;
+      try {
+        await this.persist();
+      } catch {
+        this.update(r, false);
+      }
+    } finally {
+      this.running = false;
+      this.update(r, false);
+    }
+  }
+}

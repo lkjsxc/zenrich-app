@@ -1,0 +1,11 @@
+{
+  "local-ai/LICENSE.OpenMDW-1.1": "https://raw.githubusercontent.com/OpenMDW/OpenMDW/main/1.1/LICENSE.OpenMDW-1.1",
+  "local-ai/llama.cpp-LICENSE": "https://github.com/ggml-org/llama.cpp/releases/download/b13361/llama-b13361-bin-ubuntu-x64.tar.gz",
+  "onnxruntime/LICENSE": "https://raw.githubusercontent.com/microsoft/onnxruntime/8d85527a010e294a26b274749f74294b2a32cec5/LICENSE",
+  "onnxruntime/ThirdPartyNotices.txt": "https://raw.githubusercontent.com/microsoft/onnxruntime/8d85527a010e294a26b274749f74294b2a32cec5/ThirdPartyNotices.txt",
+  "alloc-stdlib/LICENSE": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+  "objc2/LICENSE.md": "https://raw.githubusercontent.com/madsmtm/objc2/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+  "tauri-plugin/LICENSE-MIT": "https://raw.githubusercontent.com/tauri-apps/tauri/59b63ab500da9859f12d8888c3298bc29bba0b92/LICENSE-MIT",
+  "selectors/LICENSE-MPL-2.0": "https://www.mozilla.org/media/MPL/2.0/index.815ca599c9df.txt",
+  "tesseract-data/LICENSE": "https://raw.githubusercontent.com/naptha/tessdata/806cd9adc8c6e8abc11c782db1818c990576bebc/LICENSE"
+}

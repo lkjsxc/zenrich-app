@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-study-take"
+description = "Enables the study_take command without any pre-configured scope."
+commands.allow = ["study_take"]
+
+[[permission]]
+identifier = "deny-study-take"
+description = "Denies the study_take command without any pre-configured scope."
+commands.deny = ["study_take"]

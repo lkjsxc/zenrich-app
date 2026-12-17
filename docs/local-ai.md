@@ -1,0 +1,37 @@
+# Local AI engine
+
+New desktop and Edge profiles select a keyless local connection. Existing settings and web profiles are preserved. Students set it up in **Settings → AI and transcription**: choose **This computer** and **Download (5.1 GB)**. The progress, Cancel and errors also appear in the AI assistant, which offers the same Download before the first question, and in Study's connection card. **Online service** keeps the key-based editor; switching back and forth keeps saved keys. The UI reads the engine through `src/ai/useLocalAi.ts`, one shared state over the workspace API in `src/ai/local.ts`, so a download keeps going while the student moves between screens.
+
+1. Install the full Zenrich desktop build. For Edge, register the included helper using **Enable for Edge** and use the matching extension. The helper shares its cache across both clients on the same account.
+2. Check `localStatus()`. Show the download size, source and license before requesting setup. Call `prepareLocal(signal, onProgress)` once on explicit consent. The assistant waits up to 10 minutes for a local answer (2 for online services) and shows the elapsed time beside Cancel. This fetches llama.cpp b13361 and Unsloth’s NVIDIA Nemotron 3.5 Bolt E4B UD-Q4_K_XL from GitHub and Hugging Face. Allow 5.5 GB free disk space and roughly 6 GB of available memory in addition to the app and OS. No provider key, Python, GPU toolkit or persistent service is required.
+3. Use a copy of `localProvider` as the primary provider and save it via the existing settings path. Detect it with `isLocalProvider(provider)`. Keep the reserved URL, model and protocol together. The URL is an internal identifier. Skip key editing and do not delete saved external credentials when switching. Use the existing `generate` and `solveQuiz` functions. Local Study ignores cloud fallbacks and their quotas.
+
+| Platform | Downloaded runtime |
+| --- | --- |
+| Linux x86-64 | Ubuntu Vulkan build, 28.9 MB. Uses compatible devices when available and can run on CPU. |
+| macOS Apple silicon | Metal build, 17.6 MB. |
+| Windows x64 | CPU build, 27.4 MB. |
+| Other systems or ordinary web pages | Use an external provider. |
+
+The model is 5,060,482,240 bytes. Files live in `~/.zenrich/local-ai` (Windows `%USERPROFILE%\.zenrich\local-ai`). Remove that directory while Zenrich and Edge are closed to reclaim space. See [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+## Summary API
+
+Import `summaryContext` and `summarize` from `src/ai/summary.ts`. Pass the selected `settings.provider`, a list of notes with `id`, `title`, `body` and optional `sourceUrl`, and optional `{ language, maxChars }`. The default asks for the language of the material. The requested character count includes citations and is a model instruction. The engine returns the complete answer without cutting it to length.
+
+Use `summaryContext(provider, notes, options)` for the source list, exact user prompt and input error. Include `systemPrompt(provider)` when previewing both messages. Call `await summarize(provider, notes, signal, options)` after an explicit request. It resolves to a string. Missing text, an over-budget prompt or cancellation stops the request. The call uses only the selected provider and has no automatic retry. Flashcard deck generation has a separate provider choice.
+
+In the app, **AI assistant → Summarize** (selected sources) and **Library → page → Summarize** (the open page) call it through `src/ui/Summary.tsx`.
+
+## Setup contract
+
+- `localSupported()` checks the client transport only. `localStatus()` queries the helper without downloading. Missing, outdated or disconnected helpers may reject. An unsupported platform returns `unsupported`.
+- Each status has `{ state, model, asset, bytes, total }`. A missing asset yields `missing`. Progress reports `downloading` or `verifying` with byte counts per `runtime` or `model` asset. Counts restart on asset change. Fast stages can finish between polls. Success reports and resolves to `ready`.
+- Readiness checks file presence and size. Setup and generation verify the pinned SHA-256 digests. Invalid or incomplete files cannot run. Retry setup to repair the cache. Completed assets can be reused. Interrupted transfers restart from the beginning.
+- Pass an AbortSignal to stop setup or generation. The promise rejects on cancellation or failure. Show the error and allow explicit retry. Generation never initiates downloads, accepts partial answers or falls back to cloud services.
+
+The native host starts one temporary authenticated loopback server per request, bypasses HTTP proxies, then terminates the server to release memory. The helper rechecks both files and extracts a fresh runtime on each request, adding latency. A single 8,192-token context uses quantized K/V caches and disables weight repacking to limit resident memory. The 12,000-character input budget is an estimate. Token overflow stops generation without silently dropping source text. Desktop Study still pauses at quizzes. Automated quiz solving remains specific to Edge.
+
+## Transcription setup
+
+Lecture transcription runs through the same helper with Qwen3-ASR (about 940 MB). Its models still download on the first transcript; **Settings → AI and transcription → Lecture transcription → Download now** does it ahead of time. In the desktop app this is the `prepareSpeech` collector task; in Edge it calls the helper's `prepare` directly. A successful check is remembered in `localStorage` (`zenrich.speech-ready`) as a hint for the badge only; every transcript verifies the files again.

@@ -1,0 +1,472 @@
+import { useSyncExternalStore } from "react";
+import { db, getSettings, updateSettings } from "../core/db";
+import { browserViews } from "../core/desktop-browser";
+import { desktopTask, desktopTaskBusy } from "../archive/desktop-client";
+import { createFollower, useFollower } from "./follow";
+import { claimRun, createRun, mergeCheckpoint, pageRecord } from "./checkpoint";
+import {
+  coursePath,
+  runPlanSchema,
+  runRecordSchema,
+  type RunRecord,
+} from "./model";
+
+/**
+ * Study inside the desktop app's own university tab. The packaged runner
+ * (companion/tab-runner.ts) drives the page from Zenrich's isolated world;
+ * this controller is the workspace half that the Edge extension's broker is
+ * there: it owns the saved run, applies the same checkpoint rules
+ * (checkpoint.ts), and resumes after the page navigates.
+ *
+ * It lives at module level, so closing the Study panel or leaving the
+ * Browser does not stop a run. Short quizzes are not answered in the desktop
+ * app: a run pauses at a quiz, the student answers it on the page and
+ * resumes (the run then sees Study's own completion mark).
+ *
+ * With "Save transcripts as you go" on (the default), every finished lecture
+ * is collected and transcribed in the background (follow.ts).
+ */
+
+export type PageLesson = { label: string; index: number; complete: boolean };
+export type PageInfo = {
+  version: string;
+  path: string;
+  course: string | null;
+  chapter: string | null;
+  courseTitle?: string;
+  materialOpen: boolean;
+  items: PageLesson[];
+  running: boolean;
+};
+type Event =
+  | { type: "save"; id: string; record: unknown }
+  | { type: "solve"; id: string; quiz: unknown }
+  | { type: "progress"; record: unknown; running: boolean };
+type Take =
+  | { closed: true }
+  | { lost: true }
+  | { detached: true }
+  | { path: string; running: boolean; events: Event[] };
+
+export type DesktopStudyState = {
+  /** The tab whose runner this controller talks to. */
+  label?: string;
+  page?: PageInfo;
+  record?: RunRecord;
+  /** The page runner is working (playing, waiting between actions…). */
+  running: boolean;
+  /** A run is owned by this controller, including across a navigation. */
+  active: boolean;
+  error: string;
+  /** Save transcripts of finished lectures while the run plays. */
+  transcripts: boolean;
+};
+
+const SESSION_PREFIX = "desktop-";
+const session = SESSION_PREFIX + crypto.randomUUID();
+const POLL_MS = 400;
+const RELOAD_MS = 60000;
+export const QUIZ_MESSAGE =
+  "Quiz ahead. Answer it on the page yourself, then choose Resume.";
+
+const initial = (): DesktopStudyState => ({
+  running: false,
+  active: false,
+  error: "",
+  transcripts: true,
+});
+let state = initial();
+const listeners = new Set<() => void>();
+export const follower = createFollower({
+  task: (task, signal, progress) => desktopTask(task, signal, progress),
+  busy: desktopTaskBusy,
+});
+export const useTranscriptFollower = () => useFollower(follower);
+const patch = (update: Partial<DesktopStudyState>) => {
+  state = { ...state, ...update };
+  if (update.record) follower.observe(update.record, state.transcripts);
+  listeners.forEach((l) => l());
+};
+
+/** Remembered on this device; the next completion uses the new choice. */
+export async function setRunTranscripts(on: boolean) {
+  patch({ transcripts: on });
+  await updateSettings({ studyTranscripts: on });
+  if (!on) await follower.stop();
+}
+
+export function useDesktopStudy() {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => state,
+  );
+}
+export const desktopStudyState = () => state;
+
+async function invoke<T>(command: string, args?: Record<string, unknown>) {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(command, args);
+}
+const attach = (label: string) => invoke<PageInfo>("study_attach", { label });
+const send = <T = unknown>(message: Record<string, unknown>) =>
+  invoke<T>("study_send", { message });
+const take = () => invoke<Take>("study_take");
+const detach = () => invoke<void>("study_detach");
+
+const tabId = (label: string) => {
+  const id = Number(label.match(/^university-tab-(\d+)$/)?.[1]);
+  if (!Number.isSafeInteger(id)) throw new Error("Study runs in tabs only.");
+  return id;
+};
+const message = (e: unknown, fallback: string) =>
+  typeof e === "string" ? e : e instanceof Error ? e.message : fallback;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** A run left running by an earlier app session cannot still be driven. */
+let recovered: Promise<void> | undefined;
+export function recoverDesktopRuns() {
+  recovered ??= getSettings()
+    .then((s) => patch({ transcripts: s.studyTranscripts !== false }))
+    .catch(() => {})
+    .then(() => staleRuns());
+  return recovered;
+}
+function staleRuns() {
+  return db
+    .transaction("rw", db.studyRuns, async () => {
+      const stale = await db.studyRuns
+        .filter(
+          (r) =>
+            r.session.startsWith(SESSION_PREFIX) &&
+            r.session !== session &&
+            ["running", "waiting"].includes(r.status),
+        )
+        .toArray();
+      for (const r of stale) {
+        r.status = "paused";
+        r.checkpoint.resumeAt = 0;
+        r.checkpoint.message =
+          "Zenrich was closed during this run. Resume from the saved position.";
+        r.updatedAt = Date.now();
+        await db.studyRuns.put(r);
+      }
+    })
+    .catch(() => {});
+}
+
+/** Read the tab's chapter for the Study panel. Never interrupts a run. */
+export async function inspectTab(label: string) {
+  if (state.active && state.label !== label)
+    throw new Error(
+      "Study is running in another tab. Pause it there before starting here.",
+    );
+  const page =
+    state.label === label && state.active
+      ? await send<PageInfo>({ type: "inspect" })
+      : await attach(label);
+  patch({ label, page, error: "" });
+  return page;
+}
+
+/** The selected saved position for this course, else its latest run. */
+async function savedRunFor(page: PageInfo) {
+  if (!page.course) return undefined;
+  const [runs, settings] = await Promise.all([
+    db.studyRuns.where("plan.course").equals(page.course).toArray(),
+    getSettings(),
+  ]);
+  const open = runs.filter((r) => r.status !== "done");
+  return (
+    open.find((r) => r.id === settings.studyRunId) ??
+    open.sort((a, b) => b.updatedAt - a.updatedAt)[0]
+  );
+}
+
+export async function selectTab(label: string) {
+  await recoverDesktopRuns();
+  const page = await inspectTab(label);
+  if (!state.active) patch({ record: await savedRunFor(page) });
+  return page;
+}
+
+export async function startDesktopRun(
+  label: string,
+  options: { scope: "chapter" | "course"; start: number },
+) {
+  if (state.active) throw new Error("A Study run is already active.");
+  await recoverDesktopRuns();
+  await attach(label);
+  await idle();
+  const page = await send<PageInfo>({ type: "prepare" });
+  patch({ label, page });
+  if (!page.chapter || !page.course) throw new Error("Open a chapter first.");
+  if (!page.items.length)
+    throw new Error("Wait for the material list, then refresh it.");
+  const plan = runPlanSchema.parse({
+    course: page.course,
+    ...(page.courseTitle ? { courseTitle: page.courseTitle } : {}),
+    chapters: [],
+    originChapter: page.chapter,
+    start: options.start,
+    scope: options.scope,
+    quizzes: false,
+  });
+  const record = await claim(await createRun(plan), label);
+  await updateSettings({ studyRunId: record.id });
+  await begin(label, record, false);
+}
+
+export async function resumeDesktopRun(label: string, runId: string) {
+  if (state.active) throw new Error("A Study run is already active.");
+  await recoverDesktopRuns();
+  const page = await attach(label);
+  patch({ label, page });
+  await idle();
+  const saved = await db.studyRuns.get(runId);
+  if (!saved || saved.status === "done")
+    throw new Error("No unfinished run found.");
+  if (saved.plan.course !== page.course)
+    throw new Error("Open the saved course in this tab to resume.");
+  // Quizzes are answered on the page in the desktop app (see QUIZ_MESSAGE).
+  saved.plan.quizzes = false;
+  const record = await claim(saved, label);
+  await updateSettings({ studyRunId: record.id });
+  await begin(label, record, true);
+}
+
+/**
+ * A background transcript pass for this course yields to Study: it stops
+ * with its finished work saved and continues after the next completion.
+ */
+async function claim(record: RunRecord, label: string) {
+  try {
+    return await claimRun(record, session, tabId(label));
+  } catch (e) {
+    const course = record.plan.course.split("/").pop();
+    if (!follower.state().running || follower.state().course !== course)
+      throw e;
+    await follower.stop(course);
+    return claimRun(record, session, tabId(label));
+  }
+}
+
+/** One poll loop at a time, so checkpoints are saved in order. */
+let generation = 0;
+
+/**
+ * A paused runner finishes its last save before it is idle; the previous
+ * loop still answers it. Start or resume only once the page runner is idle.
+ */
+async function idle() {
+  const deadline = Date.now() + 10000;
+  while ((await send<PageInfo>({ type: "inspect" })).running) {
+    if (Date.now() > deadline)
+      throw new Error("Study is still finishing in this page. Try again.");
+    await sleep(250);
+  }
+}
+
+async function begin(label: string, record: RunRecord, reconcile: boolean) {
+  const mine = ++generation;
+  patch({ label, record, active: true, running: true, error: "" });
+  try {
+    await send({ type: "start", record: pageRecord(record), reconcile });
+  } catch (e) {
+    await cancel(message(e, "Could not start Study in this page."));
+    throw e;
+  }
+  void loop(label, record.id, mine);
+}
+
+/** Pause or stop the active run; the saved position is kept. */
+export async function haltDesktopRun(stopped: boolean) {
+  await cancel(
+    stopped
+      ? "Stopped. Resume explicitly when ready."
+      : "Paused. Resume when ready.",
+    stopped,
+  );
+}
+
+/** Stop a saved run; an active one is stopped in its page first. */
+export async function stopSavedRun(runId: string) {
+  if (state.active && state.record?.id === runId) return haltDesktopRun(true);
+  const record = await db.transaction("rw", db.studyRuns, async () => {
+    const r = await db.studyRuns.get(runId);
+    if (!r) throw new Error("Saved Study run not found.");
+    if (r.status === "done") return r;
+    r.status = "stopped";
+    r.checkpoint.resumeAt = 0;
+    r.checkpoint.message = "Stopped. Resume explicitly when ready.";
+    r.updatedAt = Date.now();
+    await db.studyRuns.put(r);
+    return r;
+  });
+  patch({ record });
+}
+
+async function cancel(reason: string, stopped = false) {
+  const id = state.record?.id;
+  patch({ active: false });
+  await send({ type: "pause", reason, stopped }).catch(() => {});
+  if (!id) return;
+  const record = await db.transaction("rw", db.studyRuns, async () => {
+    const r = await db.studyRuns.get(id);
+    if (!r || r.status === "done" || (r.status === "stopped" && !stopped))
+      return r;
+    r.status = stopped ? "stopped" : "paused";
+    r.checkpoint.resumeAt = 0;
+    r.checkpoint.message = reason;
+    r.updatedAt = Date.now();
+    await db.studyRuns.put(r);
+    return r;
+  });
+  patch({ record, error: "" });
+}
+
+async function save(raw: unknown, label: string, runId: string) {
+  const next = runRecordSchema.parse(raw);
+  if (next.id !== runId) throw new Error("Run mismatch.");
+  const record = await db.transaction("rw", db.studyRuns, async () => {
+    const old = await db.studyRuns.get(runId);
+    if (!old) throw new Error("Checkpoint missing.");
+    if (
+      next.plan.course !== old.plan.course ||
+      next.session !== session ||
+      old.session !== session ||
+      next.tabId !== tabId(label)
+    )
+      throw new Error("Run ownership mismatch.");
+    mergeCheckpoint(old, next);
+    if (next.checkpoint.message.startsWith("A short quiz is ready"))
+      next.checkpoint.message = QUIZ_MESSAGE;
+    await db.studyRuns.put(next);
+    return next;
+  });
+  patch({ record });
+  return pageRecord(record);
+}
+
+async function loop(label: string, runId: string, mine: number) {
+  let runnerRunning = true;
+  // Keep answering the runner's last saves after a pause or stop.
+  while (state.active || runnerRunning) {
+    await sleep(POLL_MS);
+    if (
+      mine !== generation ||
+      state.label !== label ||
+      state.record?.id !== runId
+    )
+      return;
+    let result: Take;
+    try {
+      result = await take();
+    } catch {
+      result = { lost: true };
+    }
+    if ("detached" in result) return;
+    if ("closed" in result) {
+      if (state.active)
+        await cancel("Study tab closed. Resume from the saved position.");
+      return;
+    }
+    if ("lost" in result) {
+      runnerRunning = false;
+      if (state.active && !(await reattach(label, runId))) return;
+      continue;
+    }
+    runnerRunning = result.running;
+    for (const event of result.events) {
+      if (event.type === "progress") {
+        patch({ running: event.running });
+        continue;
+      }
+      let reply: Record<string, unknown>;
+      try {
+        reply =
+          event.type === "save"
+            ? { data: await save(event.record, label, runId) }
+            : { error: QUIZ_MESSAGE };
+      } catch (e) {
+        reply = { error: message(e, "Invalid request.").slice(0, 1000) };
+      }
+      await send({ type: "reply", id: event.id, ...reply }).catch(() => {});
+    }
+    if (!runnerRunning) patch({ running: false });
+    // A run that ended in the page is no longer active here.
+    const saved = await db.studyRuns.get(runId);
+    if (
+      state.active &&
+      !runnerRunning &&
+      saved &&
+      !["running", "waiting"].includes(saved.status)
+    )
+      patch({ active: false, record: saved });
+  }
+  if (state.record?.id === runId) patch({ running: false });
+}
+
+/**
+ * The tab's document changed. During a planned navigation (discovering or
+ * opening a chapter) the runner is attached again at its target and resumes
+ * from the checkpoint; any other change pauses the run, as in the extension.
+ */
+async function reattach(label: string, runId: string) {
+  const record = await db.studyRuns.get(runId);
+  if (
+    !record ||
+    record.status !== "running" ||
+    !["discovering", "navigating"].includes(record.checkpoint.phase)
+  ) {
+    await cancel(
+      "The page reloaded or changed. Check the saved position and resume.",
+    );
+    return false;
+  }
+  const deadline = Date.now() + RELOAD_MS;
+  while (state.active && Date.now() < deadline) {
+    const tab = (await browserViews().catch(() => undefined))?.tabs.find(
+      (t) => t.label === label,
+    );
+    if (!tab) {
+      await cancel("Study tab closed. Resume from the saved position.");
+      return false;
+    }
+    if (!tab.loading) {
+      const page = await attach(label).catch(() => undefined);
+      if (page && page.path === record.checkpoint.target) {
+        patch({ page });
+        await send({
+          type: "start",
+          record: pageRecord(record),
+          reconcile: false,
+        });
+        return true;
+      }
+      if (page && coursePath(page.path) !== record.plan.course) {
+        await cancel(
+          "You left the running course. Resume from the saved course.",
+        );
+        return false;
+      }
+    }
+    await sleep(500);
+  }
+  if (state.active)
+    await cancel(
+      "The saved chapter did not open. Sign in if Study asks, then resume.",
+    );
+  return false;
+}
+
+/** For tests: forget the tab without touching the saved run. */
+export async function resetDesktopStudy() {
+  state = initial();
+  follower.reset();
+  recovered = undefined;
+  listeners.forEach((l) => l());
+  await detach().catch(() => {});
+}

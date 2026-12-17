@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Synthetic Study background test</title>
+    <style>
+      body {
+        font: 16px system-ui;
+        padding: 30px;
+      }
+      button {
+        padding: 12px;
+        margin: 10px;
+      }
+      iframe {
+        width: 700px;
+        height: 350px;
+      }
+      #layout {
+        display: flex;
+        gap: 25px;
+      }
+      video {
+        width: 400px;
+        height: 180px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Synthetic Study — no university traffic</h1>
+    <p id="counts">Submissions: 0</p>
+    <div id="layout">
+      <main id="chapter">
+        <h2>Synthetic chapter</h2>
+        <ul aria-label="必修教材リスト">
+          <li><button>First lecture</button><span id="watched0"></span></li>
+          <li><button>Short exercise</button><span id="passed"></span></li>
+          <li><button>Next lecture</button><span id="watched2"></span></li>
+        </ul>
+      </main>
+      <div id="material"></div>
+    </div>
+    <script src="/background-study.js"></script>
+  </body>
+</html>

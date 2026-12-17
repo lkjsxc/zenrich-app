@@ -1,0 +1,248 @@
+// Development-only synthetic data. This entry is never part of the production build.
+import "./desktop-stub";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "../../src/ui/App";
+import { db, newNote } from "../../src/core/db";
+import { defaultSettings } from "../../src/core/schema";
+import { localProvider } from "../../src/ai/local-provider";
+import { newRun } from "../../src/study/model";
+import "../../src/ui/styles.css";
+import { seedCards } from "./cards-seed";
+if (location.hostname !== "127.0.0.1" || location.port !== "4174")
+  throw new Error("Use the isolated QA server on port 4174.");
+if (!(await db.settings.get("main"))) {
+  const plan = {
+    course: "/courses/100",
+    courseTitle:
+      "Environmental Anthropology — Fieldwork, Communities and the Changing World",
+    chapters: Array.from({ length: 15 }, (_, i) => ({
+      path: `/courses/100/chapters/${i + 1}`,
+      title: `${i + 1}. ${i === 4 ? "Listening, observation and the ethics of fieldwork" : "Course chapter"}`,
+    })),
+    originChapter: "/courses/100/chapters/4",
+    start: 0,
+    scope: "course" as const,
+    quizzes: true,
+  };
+  const real = newRun(plan);
+  real.checkpoint.chapter = plan.chapters[4].path;
+  real.checkpoint.labels = ["How to record a field interview"];
+  real.checkpoint.completed = 7;
+  real.checkpoint.attempts = 5;
+  real.checkpoint.message =
+    "Paused. Your position is saved; resume explicitly on Study.";
+  real.checkpoint.reports = [
+    {
+      chapter: plan.originChapter,
+      title: "Fieldwork methods: reflection report",
+    },
+  ];
+  const diagnostic = newRun(plan);
+  diagnostic.checkpoint.chapter = plan.chapters[0].path;
+  diagnostic.updatedAt += 1000;
+  diagnostic.checkpoint.message =
+    "Synthetic diagnostic run, not the selected position.";
+  await db.studyRuns.bulkAdd([real, diagnostic]);
+  await db.settings.put({
+    ...defaultSettings,
+    modules: ["study", ...defaultSettings.modules],
+    studyRunId: real.id,
+    // `&ai=missing|ready` starts on local AI (see desktop-stub.ts).
+    provider: new URLSearchParams(location.search).has("ai")
+      ? { ...localProvider }
+      : {
+          ...defaultSettings.provider,
+          baseUrl: "https://openrouter.ai/api/v1",
+          model: "nvidia/nemotron-3-ultra-550b-a55b:free",
+          freeOnly: true,
+        },
+  });
+  await db.notes.bulkAdd(
+    Array.from({ length: 45 }, (_, i) =>
+      newNote({
+        title:
+          i === 0
+            ? "Week 5 · Interview notes and questions for the next seminar"
+            : `Reading ${i} · Observations from the field`,
+        body: "Synthetic local QA material. No university content.",
+        course: i % 2 ? "Learning science" : "Environmental anthropology",
+        updatedAt: Date.now() - i * 1000,
+      }),
+    ),
+  );
+  await db.tasks.bulkAdd(
+    [
+      "Submit fieldwork reflection",
+      "Read the next seminar paper",
+      "Prepare questions for the tutor",
+    ].map((title, i) => ({
+      id: crypto.randomUUID(),
+      title,
+      course: "Environmental anthropology",
+      due: new Date(Date.now() + i * 86400000).toISOString().slice(0, 10),
+      done: false,
+      createdAt: Date.now(),
+    })),
+  );
+  if (new URLSearchParams(location.search).has("cards")) await seedCards();
+}
+if (!(await db.courseArchives.count())) {
+  // Synthetic collected course: two chapters, audio, a document and a report.
+  const chapters = [
+    { id: "1", title: "1. Why fieldwork matters", order: 1 },
+    { id: "2", title: "2. Listening and observation", order: 2 },
+  ];
+  const item = (
+    chapter: number,
+    n: number,
+    kind: "audio" | "document" | "report",
+    title: string,
+    status: "done" | "pending" | "missing" | "error",
+    text = "",
+  ) => ({
+    id: `100-${chapter}-${kind}-${n}`,
+    courseId: "100",
+    chapterId: String(chapter),
+    materialId: String(n),
+    chapterTitle: chapters[chapter - 1].title,
+    title,
+    order: chapter * 10 + n,
+    kind,
+    sourceUrl: "",
+    selected: status !== "missing",
+    status,
+    text,
+    files: [],
+    ...(status === "error"
+      ? { error: "The download was refused. Retry later." }
+      : {}),
+  });
+  await db.courseArchives.add({
+    id: "100",
+    courseId: "100",
+    title:
+      "Environmental Anthropology — Fieldwork, Communities and the Changing World",
+    sourceUrl: "https://www.nnn.ed.nico/courses/100",
+    chapters,
+    items: [
+      item(
+        1,
+        1,
+        "audio",
+        "Lecture: what is fieldwork?",
+        "done",
+        "Synthetic transcript text for QA.",
+      ),
+      item(
+        1,
+        2,
+        "document",
+        "Slides: fieldwork history",
+        "done",
+        "Synthetic extracted slides.",
+      ),
+      item(
+        1,
+        3,
+        "report",
+        "Report instructions: fieldwork reflection",
+        "done",
+        "Write 1,200 characters about your own observation. (Synthetic.)",
+      ),
+      item(2, 1, "audio", "Lecture: how to listen", "pending"),
+      item(2, 2, "document", "Reading: ethics of observation", "error"),
+      item(2, 3, "document", "Appendix (not available)", "missing"),
+    ],
+    createdAt: Date.now() - 86400000,
+    updatedAt: Date.now() - 3600000,
+    keepVideo: false,
+  });
+}
+const scenario = new URLSearchParams(location.search).get("state");
+const selected = (await db.settings.get("main"))?.studyRunId;
+if (selected && scenario) {
+  const r = await db.studyRuns.get(selected);
+  if (r) {
+    if (scenario === "waiting") {
+      r.status = "waiting";
+      r.checkpoint.message =
+        "The free provider has reached its daily limit. No paid connection will be used.";
+      r.checkpoint.resumeAt = Date.now() + 3600000;
+    }
+    if (scenario === "authentication") {
+      r.status = "paused";
+      r.checkpoint.message =
+        "Official face authentication is required. Complete it on Study to continue.";
+      r.checkpoint.resumeAt = 0;
+    }
+    if (scenario === "stopped") {
+      r.status = "stopped";
+      r.checkpoint.message = "Stopped. Resume explicitly when ready.";
+      r.checkpoint.resumeAt = 0;
+    }
+    if (scenario === "done") {
+      r.status = "done";
+      r.checkpoint.message =
+        "Videos and quizzes processed. Reports remain unsubmitted.";
+      r.checkpoint.resumeAt = 0;
+    }
+    if (scenario === "paused") {
+      r.status = "paused";
+      r.checkpoint.message =
+        "Paused. Your position is saved; resume explicitly on Study.";
+      r.checkpoint.resumeAt = 0;
+    }
+    if (["preparing", "sources", "context-error"].includes(scenario)) {
+      r.status = scenario === "context-error" ? "paused" : "running";
+      r.checkpoint.phase = "solving";
+      r.checkpoint.resumeAt = 0;
+      r.checkpoint.context = {
+        status:
+          scenario === "context-error"
+            ? "error"
+            : scenario === "preparing"
+              ? "preparing"
+              : "ready",
+        sources:
+          scenario === "preparing"
+            ? []
+            : [
+                {
+                  id: "100-5-lecture-1",
+                  title:
+                    "Lecture: listening, observation and the ethics of fieldwork",
+                  url: "https://www.nnn.ed.nico/courses/100/chapters/5",
+                },
+                {
+                  id: "100-5-lecture-1-ref0",
+                  title:
+                    "Complete fieldwork reading — slides, image regions and final appendix",
+                  url: "",
+                },
+              ],
+        fingerprint: "synthetic-qa",
+        prompt:
+          scenario === "sources"
+            ? "Synthetic question and complete sources.\n" +
+              "Full lecture and document text. ".repeat(1000) +
+              "\nFINAL MATERIAL REGION"
+            : "",
+        ...(scenario === "context-error"
+          ? {
+              error:
+                "The complete lecture materials exceed the source budget. Increase it for every Study connection, then resume. No text was omitted or sent.",
+            }
+          : {}),
+      };
+      r.checkpoint.message =
+        scenario === "preparing"
+          ? "Preparing the preceding lecture and its attached materials…"
+          : scenario === "sources"
+            ? "Lecture and materials ready. Preparing an answer…"
+            : r.checkpoint.context.error!;
+    }
+    await db.studyRuns.put(r);
+  }
+}
+createRoot(document.getElementById("root")!).render(<App />);

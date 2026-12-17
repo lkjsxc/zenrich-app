@@ -1,0 +1,289 @@
+// Shared pieces of an explicit AI request: where it goes, the complete
+// request, Cancel with a visible timer, and the answer with Copy and Save.
+// The Assistant (questions and summaries) and the Library editor's
+// summary use the same flow.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Copy, NotebookPen, Square } from "lucide-react";
+import { useApp } from "./context";
+import { endpoint, systemPrompt } from "../ai/providers";
+import { db, newNote } from "../core/db";
+import type { Provider } from "../core/schema";
+import { isLocalProvider } from "../ai/local";
+import { localAiReady, useLocalAi } from "../ai/useLocalAi";
+import { LOCAL_MODEL_NAME, LocalAiPanel } from "./AiSetup";
+
+// An online provider answers in seconds; the local model can need minutes on
+// a CPU, so it gets a longer limit with a visible timer and Cancel.
+const LIMIT = { online: 120_000, local: 600_000 };
+
+export type AiRun = ReturnType<typeof useAiRun>;
+
+/** A request on the provider chosen in Settings, or on `chosen`. */
+export function useAiRun(chosen?: Provider) {
+  const { settings, run } = useApp();
+  const provider = chosen ?? settings.provider;
+  const local = isLocalProvider(provider);
+  const ready = !local || localAiReady(useLocalAi(local));
+  const [busy, setBusy] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
+  let host = "Not configured";
+  try {
+    host = new URL(provider.baseUrl).host;
+  } catch {}
+  const model = local ? LOCAL_MODEL_NAME : provider.model;
+  // Why a request cannot be sent yet, before any input checks.
+  const blocked = !ready
+    ? "Set up AI on this computer first, or choose an online service in Settings."
+    : !provider.model.trim()
+      ? "Choose a model in Settings first."
+      : "";
+
+  async function start(
+    work: (signal: AbortSignal) => Promise<void>,
+    tooSlow: string,
+  ) {
+    if (busy || blocked) return;
+    setBusy(true);
+    setElapsed(0);
+    const c = new AbortController();
+    controller.current = c;
+    const limit = local ? LIMIT.local : LIMIT.online;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      c.abort();
+    }, limit);
+    const started = Date.now();
+    const tick = setInterval(
+      () => setElapsed(Math.floor((Date.now() - started) / 1000)),
+      1000,
+    );
+    await run(async () => {
+      if (!local) endpoint(provider.baseUrl);
+      try {
+        await work(c.signal);
+      } catch (e) {
+        if (timedOut)
+          throw new Error(
+            `No answer after ${limit / 60000} minutes. ${tooSlow}`,
+          );
+        if (c.signal.aborted) throw new Error("Stopped. Nothing was saved.");
+        throw e;
+      }
+    });
+    clearTimeout(timer);
+    clearInterval(tick);
+    setBusy(false);
+  }
+
+  const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+  return {
+    provider,
+    local,
+    ready,
+    host,
+    model,
+    blocked,
+    busy,
+    clock,
+    start,
+    cancel: () => controller.current?.abort(),
+  };
+}
+
+/** The complete request, both messages, behind a disclosure. */
+export function RequestPreview({
+  provider,
+  prompt,
+  instruction,
+}: {
+  provider: Provider;
+  prompt: string;
+  /** Replaces the study system prompt, as generate() does. */
+  instruction?: string;
+}) {
+  const system = instruction ?? systemPrompt(provider);
+  return (
+    <details className="request-preview">
+      <summary>
+        Review the instructions and sources (
+        {(prompt.length + system.length).toLocaleString()} characters)
+      </summary>
+      <pre
+        className="request-text"
+        tabIndex={0}
+        role="region"
+        aria-label="Complete AI request"
+      >
+        {system + "\n\n" + prompt}
+      </pre>
+    </details>
+  );
+}
+
+/** Where the request goes, or the local setup when it is not ready yet. */
+export function AiDestination({ ai, shares }: { ai: AiRun; shares: string }) {
+  const p = ai.provider;
+  if (ai.local && !ai.ready)
+    return (
+      <div className="assistant-setup">
+        <LocalAiPanel compact />
+      </div>
+    );
+  return (
+    <>
+      <div className="request-destination">
+        <span className="status-dot" />
+        <span>
+          {ai.local
+            ? LOCAL_MODEL_NAME
+            : p.model || "Choose a model in Settings"}
+          <small>
+            {ai.local ? "On this computer" : ai.host} · up to {p.maxTokens}{" "}
+            output tokens
+          </small>
+        </span>
+      </div>
+      <p className="footnote">
+        {ai.local
+          ? "Runs on this computer: nothing leaves it. Long answers can take a few minutes."
+          : `Sending shares ${shares} with the provider above. Its API charges and data policy apply. No automatic retries or background calls.`}
+      </p>
+    </>
+  );
+}
+
+/** The send button, then Cancel with the elapsed time while it runs. */
+export function AiActions({
+  ai,
+  label,
+  icon,
+  disabled,
+  hint,
+  onSend,
+}: {
+  ai: AiRun;
+  label: string;
+  icon: ReactNode;
+  disabled: boolean;
+  hint: string;
+  onSend: () => void;
+}) {
+  return (
+    <div className="button-row">
+      <button
+        className="button primary"
+        disabled={ai.busy || !!ai.blocked || disabled}
+        onClick={onSend}
+      >
+        {icon}
+        {ai.busy ? "Thinking…" : label}
+      </button>
+      {ai.busy ? (
+        <>
+          <button className="button secondary" onClick={ai.cancel}>
+            <Square size={14} />
+            Cancel
+          </button>
+          <span className="muted small" role="timer" aria-live="off">
+            {ai.local ? "Thinking on this computer" : "Waiting for the answer"}{" "}
+            · {ai.clock}
+          </span>
+        </>
+      ) : (
+        <span className="muted small" role="status">
+          {ai.blocked || hint}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export type AiAnswer = {
+  heading: string;
+  text: string;
+  /** "[S1] Title" for each source sent. */
+  sources: { id: string; title: string }[];
+  model: string;
+  save: { title: string; course?: string };
+};
+
+/**
+ * The answer with its sources, Copy and Save as a page. A panel puts the
+ * actions beside the heading; inline (inside another panel) puts them under
+ * the text, so a narrow tile keeps them on one line.
+ */
+export function AiResult({
+  answer,
+  inline = false,
+  extra,
+}: {
+  answer: AiAnswer;
+  inline?: boolean;
+  extra?: ReactNode;
+}) {
+  const { run } = useApp();
+  // A new answer can land below the fold (the Assistant's grid is tall).
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [answer]);
+  const actions = (
+    <div className="button-row">
+      <button
+        className="button quiet"
+        onClick={() =>
+          run(() => navigator.clipboard.writeText(answer.text), "Copied.")
+        }
+      >
+        <Copy size={16} />
+        Copy
+      </button>
+      <button
+        className="button secondary"
+        onClick={() =>
+          run(
+            () =>
+              db.notes.add(
+                newNote({
+                  title: answer.save.title.slice(0, 120),
+                  course: answer.save.course ?? "",
+                  body: `${answer.text}\n\nSources:\n${answer.sources.map((s) => s.title).join("\n")}\n\nGenerated with ${answer.model}. Verify against the originals.`,
+                }),
+              ),
+            "Saved to Library.",
+          )
+        }
+      >
+        <NotebookPen size={16} />
+        Save as a page
+      </button>
+      {extra}
+    </div>
+  );
+  return (
+    <section
+      ref={ref}
+      className={inline ? "answer-inline" : "panel answer-panel"}
+      aria-label={answer.heading}
+    >
+      <div className="panel-heading">
+        <h2>{answer.heading}</h2>
+        {!inline && actions}
+      </div>
+      <div className="answer-text">{answer.text}</div>
+      <div className="answer-sources">
+        {answer.sources.map((s) => (
+          <span key={s.id}>{s.title}</span>
+        ))}
+      </div>
+      {inline && actions}
+      <p className="footnote">
+        AI can make mistakes. Citations are suggestions to check against your
+        original material.
+      </p>
+    </section>
+  );
+}

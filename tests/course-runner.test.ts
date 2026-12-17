@@ -1,0 +1,973 @@
+import { JSDOM } from "jsdom";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { setTimeout as realDelay } from "node:timers/promises";
+import { CourseRunner, questionHash } from "../companion/course-runner";
+import { StudyDOM, type Observation } from "../companion/study-dom";
+import {
+  newRun,
+  runRecordSchema,
+  MIN_ACTION_INTERVAL_MS,
+  type RunRecord,
+} from "../src/study/model";
+import { claimCompanion } from "../companion/mount";
+import type { Quiz, Solution } from "../src/ai/study";
+const quiz: Quiz = {
+  title: "Practice",
+  statement: "2 + 2?",
+  questions: [
+    { id: "q1", text: "Choose", kind: "single", options: ["3", "4"] },
+  ],
+};
+const answer: Solution = {
+  certain: true,
+  explanation: "2 + 2 = 4",
+  answers: [{ id: "q1", choices: [2], text: "" }],
+};
+function fixture(
+  count = 1,
+  options: {
+    completed?: boolean;
+    locked?: boolean;
+    failed?: boolean;
+    delayed?: boolean;
+  } = {},
+) {
+  const d = new JSDOM("", {
+    url: "https://www.nnn.ed.nico/courses/1/chapters/1",
+    pretendToBeVisual: true,
+  });
+  Object.defineProperty(d.window.HTMLElement.prototype, "innerText", {
+    get() {
+      return this.textContent;
+    },
+  });
+  d.window.Element.prototype.getClientRects = () =>
+    [{ width: 20, height: 20 }] as unknown as DOMRectList;
+  let chapter = 1,
+    observation: Observation = { kind: "list" };
+  const list = () => {
+    d.window.document.body.innerHTML = `<ul aria-label="必修教材リスト"><li><button>Practice</button>${options.completed ? "合格" : ""}</li></ul><ul aria-label="レポートリスト"><li><button>Report ${chapter}</button></li></ul>`;
+  };
+  list();
+  const inputs = [
+    [
+      { checked: false, value: "a" },
+      { checked: false, value: "b" },
+    ],
+  ] as HTMLInputElement[][];
+  const dom = new StudyDOM(d.window.document);
+  vi.spyOn(dom, "nextChapterDisabled").mockImplementation(
+    () => chapter === count,
+  );
+  const open = vi.spyOn(dom, "open").mockImplementation(() => {
+    if (options.locked) throw new Error("Official material is locked.");
+    d.reconfigure({
+      url: `https://www.nnn.ed.nico/courses/1/chapters/${chapter}/exercise/1`,
+    });
+    const ready = () => {
+      observation = { kind: "quiz", quiz, inputs, submit: {} as HTMLElement };
+    };
+    if (options.delayed) {
+      observation = { kind: "loading" };
+      setTimeout(ready, 2000);
+    } else ready();
+  });
+  vi.spyOn(dom, "scope").mockImplementation(() =>
+    observation.kind === "list" ? null : (d.window.document.body as any),
+  );
+  vi.spyOn(dom, "observe").mockImplementation(() => observation);
+  vi.spyOn(dom, "apply").mockImplementation(() => {});
+  vi.spyOn(dom, "matches").mockReturnValue(true);
+  const submit = vi.spyOn(dom, "submit").mockImplementation(() => {
+    observation = { kind: "result", passed: !options.failed };
+  });
+  const close = vi.spyOn(dom, "close").mockImplementation(() => {
+    observation = { kind: "list" };
+    d.reconfigure({
+      url: `https://www.nnn.ed.nico/courses/1/chapters/${chapter}`,
+    });
+  });
+  const next = vi.spyOn(dom, "nextChapter").mockImplementation(() => {
+    chapter++;
+    d.reconfigure({
+      url: `https://www.nnn.ed.nico/courses/1/chapters/${chapter}`,
+    });
+    list();
+    return true;
+  });
+  let saved: RunRecord;
+  const solve = vi.fn(async () => answer);
+  const runner = new CourseRunner(
+    dom,
+    solve,
+    async (r) => {
+      saved = structuredClone(r);
+      return r;
+    },
+    () => {},
+  );
+  const record = newRun({
+    course: "/courses/1",
+    chapters: Array.from({ length: count }, (_, i) => ({
+      path: `/courses/1/chapters/${i + 1}`,
+      title: `Chapter ${i + 1}`,
+    })),
+    originChapter: "/courses/1/chapters/1",
+    start: 0,
+    scope: "course",
+    quizzes: true,
+  });
+  record.checkpoint.phase = "ready";
+  return {
+    d,
+    dom,
+    runner,
+    record,
+    submit,
+    close,
+    next,
+    open,
+    solve,
+    saved: () => saved,
+    setObservation: (o: Observation) => {
+      observation = o;
+    },
+  };
+}
+async function finish(runner: CourseRunner, run: Promise<void>) {
+  // WebCrypto hashes run outside the fake clock. Give the real event loop time
+  // to finish them before advancing each simulated page wait.
+  for (let i = 0; i < 2000 && runner.running; i++) {
+    await realDelay(1);
+    await vi.advanceTimersByTimeAsync(5000);
+  }
+  if (runner.running) {
+    runner.pause("Test driver exhausted its bounded clock advances.");
+    await run;
+    throw new Error(
+      "Course runner did not settle within the test driver bound.",
+    );
+  }
+  await run;
+}
+afterEach(() => vi.useRealTimers());
+describe("course continuation and checkpoints", () => {
+  it("reconciles a stale checkpoint with the current reordered list and official completion", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Old name", "Practice"];
+    f.record.checkpoint.index = 0;
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "afterbegin",
+        "<li><button>Previously finished</button>合格</li>",
+      );
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ labels: ["Previously finished", "Practice"] }),
+      1,
+    );
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("preserves the retry budget when resuming the same question", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "solving";
+    f.record.checkpoint.labels = ["Practice"];
+    f.record.checkpoint.question = await questionHash(quiz);
+    const retries = {
+      primary: { failures: 2, until: 123456, exhausted: false },
+    };
+    f.record.checkpoint.retries = structuredClone(retries);
+    let retryAtSolve: RunRecord["checkpoint"]["retries"] | undefined;
+    f.solve.mockImplementation(async () => {
+      retryAtSolve = structuredClone(f.runner.record!.checkpoint.retries);
+      throw new Error("Stop after observing retries.");
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(retryAtSolve).toEqual(retries);
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("keeps the user-selected start when the list is reordered", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.plan.start = 1;
+    f.record.checkpoint.labels = ["Excluded", "Practice"];
+    f.record.checkpoint.index = 1;
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button>Excluded</button>合格</li>",
+      );
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(expect.anything(), 0);
+    expect(f.saved().plan.start).toBe(0);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("returns to the saved chapter after progress elsewhere, preserving the reconciliation across navigation", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { completed: true });
+    f.record.checkpoint.labels = ["Practice"];
+    f.d.reconfigure({ url: "https://www.nnn.ed.nico/courses/1/chapters/3" });
+    const navigate = vi.spyOn(f.dom, "navigate").mockImplementation(() => {});
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
+    expect(f.saved().checkpoint).toMatchObject({
+      phase: "navigating",
+      reconciling: true,
+      reconcilePhase: "ready",
+    });
+    expect(f.open).not.toHaveBeenCalled();
+    f.d.reconfigure({ url: "https://www.nnn.ed.nico/courses/1/chapters/1" });
+    await finish(f.runner, f.runner.run(f.saved()));
+    expect(f.saved().status).toBe("done");
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.next).toHaveBeenCalledTimes(2);
+    f.d.window.close();
+  });
+  it("reconciles an uncertain submission after reordering without submitting it again", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Other", "Practice"];
+    f.record.checkpoint.index = 1;
+    f.record.checkpoint.materialUrl = "/courses/1/chapters/1/exercise/1";
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+    });
+    f.setObservation({ kind: "result", passed: true });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.solve).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("preserves a pending submission through a navigation and schema reload", async () => {
+    vi.useFakeTimers();
+    const f = fixture(2);
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    f.record.checkpoint.materialUrl = "/courses/1/chapters/1/exercise/1";
+    f.d.reconfigure({ url: "https://www.nnn.ed.nico/courses/1/chapters/2" });
+    vi.spyOn(f.dom, "navigate").mockImplementation(() => {});
+    await finish(f.runner, f.runner.run(f.record, true));
+    const restored = runRecordSchema.parse(
+      JSON.parse(JSON.stringify(f.saved())),
+    );
+    expect(restored.checkpoint).toMatchObject({
+      phase: "navigating",
+      reconciling: true,
+      reconcilePhase: "submitting",
+    });
+    f.d.reconfigure({ url: "https://www.nnn.ed.nico/courses/1/chapters/1" });
+    f.open.mockImplementationOnce(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+      f.setObservation({ kind: "result", passed: true });
+    });
+    await finish(f.runner, f.runner.run(restored));
+    // One later chapter may submit; the uncertain original submission must not.
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.saved().checkpoint.attempts).toBeGreaterThanOrEqual(0);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("closes a different material opened during the pause and continues from the official list", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "playing";
+    f.record.checkpoint.labels = ["Practice"];
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "afterbegin",
+        "<li><button>Finished elsewhere</button>視聴済み</li>",
+      );
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/42",
+    });
+    f.setObservation({
+      kind: "video",
+      video: { pause: vi.fn() } as unknown as HTMLVideoElement,
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.close).toHaveBeenCalled();
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ labels: ["Finished elsewhere", "Practice"] }),
+      1,
+    );
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("closes a material in another chapter before returning to the saved chapter", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { completed: true });
+    f.record.checkpoint.labels = ["Practice"];
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/3/movie/42",
+    });
+    f.setObservation({
+      kind: "video",
+      video: { pause: vi.fn() } as unknown as HTMLVideoElement,
+    });
+    f.close.mockImplementation(() => {
+      f.setObservation({ kind: "list" });
+      f.d.reconfigure({ url: "https://www.nnn.ed.nico/courses/1/chapters/3" });
+    });
+    const navigate = vi.spyOn(f.dom, "navigate").mockImplementation(() => {});
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.close).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
+    expect(f.saved().checkpoint).toMatchObject({
+      reconciling: true,
+      phase: "navigating",
+    });
+    expect(f.open).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("accepts an official completion of a pending submission made elsewhere without reopening it", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { completed: true });
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    f.record.checkpoint.materialUrl = "/courses/1/chapters/1/exercise/1";
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/42",
+    });
+    f.setObservation({
+      kind: "video",
+      video: { pause: vi.fn() } as unknown as HTMLVideoElement,
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.close).toHaveBeenCalledOnce();
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("never treats a different open result as the pending submission", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    f.record.checkpoint.materialUrl = "/courses/1/chapters/1/exercise/1";
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/99",
+    });
+    f.setObservation({ kind: "result", passed: true });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.close).toHaveBeenCalledOnce();
+    expect(f.open).toHaveBeenCalledOnce();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("paused");
+    f.d.window.close();
+  });
+  it("reaches the first unfinished material after completed chapters", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { completed: true });
+    f.record.checkpoint.labels = ["Practice"];
+    const next = f.next.getMockImplementation()!;
+    let transitions = 0;
+    f.next.mockImplementation(() => {
+      const result = next();
+      if (++transitions === 2)
+        f.d.window.document.querySelector("li")!.lastChild!.remove();
+      return result;
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.next).toHaveBeenCalledTimes(2);
+    expect(f.open).toHaveBeenCalledOnce();
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("pauses if a pending submission is no longer uniquely identifiable", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML("beforeend", "<li><button>Practice</button></li>");
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.reconcilePhase).toBe("submitting");
+    expect(f.saved().checkpoint.message).toContain("cannot be identified");
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("does not replay an uncertain completion when the official marker is absent", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "opening-next";
+    f.record.checkpoint.labels = ["Practice"];
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toContain("not confirmed");
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("checks a saved quiz result with duplicate titles and continues without resubmitting it", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>Practice</button>視聴済み</li><li><button>Practice</button></li><li><button>Practice</button></li>";
+    Object.assign(f.record.checkpoint, {
+      phase: "opening-next",
+      labels: ["Practice", "Practice", "Practice"],
+      index: 1,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+      completed: 1,
+    });
+    f.open.mockImplementationOnce(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+      f.setObservation({ kind: "result", passed: true });
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([1, 2]);
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.saved().checkpoint.completed).toBe(2);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("stops when the saved quiz result does not match its URL or pass", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    Object.assign(f.record.checkpoint, {
+      phase: "advancing",
+      labels: ["Practice"],
+      index: 0,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+    });
+    f.open.mockImplementationOnce(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/99",
+      });
+      f.setObservation({ kind: "result", passed: true });
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.saved().status).toBe("paused");
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.solve).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("does not rewind before an unchanged saved position when older quizzes lack list markers", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>Earlier quiz</button></li><li><button>Practice</button></li>";
+    f.record.checkpoint.labels = ["Earlier quiz", "Practice"];
+    f.record.checkpoint.index = 1;
+    f.record.checkpoint.phase = "ready";
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([1]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it.each([0, 1])(
+    "does not skip newly added work at or before an old end (%i)",
+    async (index) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      f.record.checkpoint.labels = ["Practice"];
+      f.record.checkpoint.index = index;
+      f.d.window.document.querySelector("ul")!.innerHTML =
+        "<li><button>New material</button></li><li><button>Practice</button>合格</li>";
+      await finish(f.runner, f.runner.run(f.record, true));
+      expect(f.open.mock.calls.map((call) => call[1])).toEqual([0]);
+      expect(f.saved().status).toBe("done");
+      f.d.window.close();
+    },
+  );
+  it("checks newly inserted work before an already confirmed saved material", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    Object.assign(f.record.checkpoint, {
+      labels: ["Practice"],
+      phase: "advancing",
+      completed: 1,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+    });
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>New material</button></li><li><button>Practice</button>合格</li>";
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([0]);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it.each(["submitting", "advancing"] as const)(
+    "does not map a removed duplicate onto its remaining sibling (%s)",
+    async (phase) => {
+      vi.useFakeTimers();
+      const f = fixture(1, { completed: true });
+      Object.assign(f.record.checkpoint, {
+        phase,
+        labels: ["Practice", "Practice"],
+        index: 1,
+        materialUrl: "/courses/1/chapters/1/exercise/2",
+      });
+      await finish(f.runner, f.runner.run(f.record, true));
+      expect(f.saved().status).toBe("paused");
+      expect(f.saved().checkpoint.reconciling).toBe(true);
+      expect(f.submit).not.toHaveBeenCalled();
+      expect(f.open).not.toHaveBeenCalled();
+      f.d.window.close();
+    },
+  );
+  it.each(["submitting", "advancing", "ready"] as const)(
+    "does not borrow a same-named sibling's completion marker (%s)",
+    async (phase) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      f.d.window.document.querySelector("ul")!.innerHTML =
+        "<li><button>Practice</button>合格</li><li><button>Practice</button></li>";
+      Object.assign(f.record.checkpoint, {
+        phase,
+        labels: ["Practice", "Practice"],
+        index: 0,
+        materialUrl: "/courses/1/chapters/1/exercise/2",
+      });
+      f.open.mockImplementation(() => {
+        f.d.reconfigure({
+          url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+        });
+        f.setObservation({ kind: "result", passed: true });
+      });
+      await finish(f.runner, f.runner.run(f.record, true));
+      expect(f.saved().status).toBe("paused");
+      expect(f.saved().checkpoint.message).toContain("differs from the saved");
+      expect(f.saved().checkpoint.completed).toBe(0);
+      expect(f.solve).not.toHaveBeenCalled();
+      expect(f.submit).not.toHaveBeenCalled();
+      f.d.window.close();
+    },
+  );
+  it("preserves the URL and retry budget of the same duplicate quiz on resume", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>Practice</button></li><li><button>Practice</button></li>";
+    const retries = { primary: { failures: 2, until: 0, exhausted: false } };
+    Object.assign(f.record.checkpoint, {
+      phase: "solving",
+      labels: ["Practice", "Practice"],
+      index: 1,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+      question: await questionHash(quiz),
+      retries,
+    });
+    f.solve.mockImplementation(async () => {
+      expect(f.runner.record!.checkpoint.retries).toEqual(retries);
+      throw new Error("Reached the same quiz.");
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([1]);
+    expect(f.solve).toHaveBeenCalledOnce();
+    expect(f.saved().checkpoint.materialUrl).toBe(
+      "/courses/1/chapters/1/exercise/1",
+    );
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("does not resubmit an uncertain duplicate quiz after multiple resumes", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>Practice</button></li><li><button>Practice</button></li>";
+    Object.assign(f.record.checkpoint, {
+      phase: "submitting",
+      labels: ["Practice", "Practice"],
+      index: 1,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    const restored = runRecordSchema.parse(
+      JSON.parse(JSON.stringify(f.saved())),
+    );
+    await finish(f.runner, f.runner.run(restored, true));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.phase).toBe("submitting");
+    expect(f.solve).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("continues past a confirmed duplicate without rescanning older unmarked quizzes", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document.querySelector("ul")!.innerHTML =
+      "<li><button>Practice</button></li><li><button>Practice</button>合格</li><li><button>Next</button></li>";
+    Object.assign(f.record.checkpoint, {
+      phase: "advancing",
+      labels: ["Practice", "Practice", "Next"],
+      index: 1,
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+      completed: 1,
+    });
+    f.open.mockImplementationOnce(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+      f.setObservation({ kind: "result", passed: true });
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([1, 2]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("moves directly to the next material and waits for its content rather than rereading the previous result", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button>Next practice</button></li>",
+      );
+    f.record.checkpoint.labels = ["Practice", "Next practice"];
+    const originalView = f.d.window.document.body;
+    let view: Element = originalView;
+    vi.spyOn(f.dom, "materialView").mockImplementation(() => [view]);
+    vi.spyOn(f.dom, "inlineNext").mockImplementation((_plan, index) =>
+      index === 1 ? f.d.window.document.querySelectorAll("button")[1] : null,
+    );
+    const inline = vi.spyOn(f.dom, "openInline").mockImplementation(() => {
+      expect(f.saved().checkpoint).toMatchObject({
+        completed: 1,
+        phase: "opening-next",
+        index: 0,
+      });
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/2",
+      });
+      // The outer route changes before the previous result iframe disappears.
+      setTimeout(() => {
+        view = f.d.window.document.createElement("section");
+        f.setObservation({
+          kind: "quiz",
+          quiz: { ...quiz, title: "Next practice" },
+          inputs: [
+            [
+              { checked: false, value: "a" },
+              { checked: false, value: "b" },
+            ],
+          ] as HTMLInputElement[][],
+          submit: {} as HTMLElement,
+        });
+      }, 4000);
+    });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(inline).toHaveBeenCalledOnce();
+    expect(f.open).toHaveBeenCalledOnce();
+    expect(f.close).toHaveBeenCalledOnce(); // Only at the end of the chapter.
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.saved().checkpoint.completed).toBe(2);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("does not repeat an interrupted direct transition or double-count completion", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice", "Next practice"];
+    f.record.checkpoint.phase = "opening-next";
+    f.record.checkpoint.completed = 1;
+    f.record.checkpoint.materialUrl = "/courses/1/chapters/1/exercise/1";
+    f.setObservation({ kind: "result", passed: true });
+    const inline = vi.spyOn(f.dom, "openInline");
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.completed).toBe(1);
+    expect(f.saved().checkpoint.phase).toBe("opening-next");
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.close).not.toHaveBeenCalled();
+    expect(inline).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("keeps the result open when the next material remains officially locked", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice", "Locked practice"];
+    f.record.checkpoint.phase = "passed";
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button disabled>Locked practice</button></li>",
+      );
+    f.setObservation({ kind: "result", passed: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.completed).toBe(1);
+    expect(f.saved().checkpoint.message).toContain("not unlocked");
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("reconciles an interrupted direct transition from the list without replaying the completed material", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice", "Next practice"];
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button>Next practice</button></li>",
+      );
+    f.record.checkpoint.phase = "opening-next";
+    f.record.checkpoint.completed = 1;
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.open).toHaveBeenCalledExactlyOnceWith(expect.anything(), 1);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().checkpoint.completed).toBe(2);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("spaces material opens, submissions and chapter navigation without bursts", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3),
+      times: number[] = [];
+    for (const spy of [f.open, f.submit, f.close, f.next]) {
+      const original = spy.getMockImplementation()!;
+      spy.mockImplementation((...args: any[]) => {
+        times.push(Date.now());
+        return (original as (...args: any[]) => any)(...args);
+      });
+    }
+    await finish(f.runner, f.runner.run(f.record));
+    expect(times).toHaveLength(11);
+    for (let i = 1; i < times.length; i++)
+      expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(
+        MIN_ACTION_INTERVAL_MS,
+      );
+    expect(f.saved().checkpoint.nextActionAt).toBe(
+      times.at(-1)! + MIN_ACTION_INTERVAL_MS,
+    );
+    f.d.window.close();
+  });
+  it("keeps the saved pacing deadline and cancels its wait on Stop", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const deadline = Date.now() + 20000;
+    f.record.checkpoint.nextActionAt = deadline;
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.open).not.toHaveBeenCalled();
+    f.runner.pause("Stopped.", true);
+    await finish(f.runner, run);
+    expect(f.saved().checkpoint.nextActionAt).toBe(deadline);
+    expect(f.saved().status).toBe("stopped");
+    expect(f.open).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
+  it("continues 15 chapters with 14 official Next actions and leaves every report", async () => {
+    vi.useFakeTimers();
+    const f = fixture(15);
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.submit).toHaveBeenCalledTimes(15);
+    expect(f.next).toHaveBeenCalledTimes(14);
+    expect(f.saved().checkpoint).toMatchObject({
+      phase: "done",
+      completed: 15,
+    });
+    expect(f.saved().checkpoint.reports).toHaveLength(15);
+    expect(f.saved().checkpoint.message).toContain(
+      "not a claim of full course completion",
+    );
+    f.d.window.close();
+  });
+  it("skips completed materials without AI or resubmission", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { completed: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.solve).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().checkpoint.skipped).toBe(3);
+    f.d.window.close();
+  });
+  it.each([{ locked: true }, { failed: true }])(
+    "pauses at official locks or a failed result: %j",
+    async (options) => {
+      vi.useFakeTimers();
+      const f = fixture(3, options);
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.saved().status).toBe("paused");
+      expect(f.next).not.toHaveBeenCalled();
+      expect(f.submit.mock.calls.length).toBeLessThanOrEqual(1);
+      f.d.window.close();
+    },
+  );
+  it("waits for delayed loading", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { delayed: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("reconciles a submission checkpoint with the official result without resubmitting", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    f.record.checkpoint.attempts = 9;
+    f.setObservation({ kind: "result", passed: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.solve).not.toHaveBeenCalled();
+    expect(f.saved().checkpoint.attempts).toBe(9);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("requires the official watched marker after a video ends", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice"];
+    const video = {
+      ended: false,
+      paused: false,
+      currentTime: 0,
+      error: null,
+      play: vi.fn(async () => {}),
+      pause: vi.fn(),
+    };
+    f.setObservation({
+      kind: "video",
+      video: video as unknown as HTMLVideoElement,
+    });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(500);
+    video.ended = true;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.saved().checkpoint.completed).toBe(0);
+    expect(f.close).not.toHaveBeenCalled();
+    f.d.window.document.querySelector("li")!.append("視聴済み");
+    await finish(f.runner, run);
+    expect(f.saved().checkpoint.completed).toBe(1);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("keeps the finished player open until the next quiz is officially unlocked", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice", "Next quiz"];
+    f.record.checkpoint.phase = "video-ended";
+    f.d.window.document.querySelector("li")!.append("視聴済み");
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button disabled>Next quiz</button></li>",
+      );
+    f.setObservation({
+      kind: "video",
+      video: { ended: true, pause: vi.fn() } as unknown as HTMLVideoElement,
+    });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.close).not.toHaveBeenCalled();
+    f.d.window.document.querySelector<HTMLButtonElement>(
+      "button:disabled",
+    )!.disabled = false;
+    await finish(f.runner, run);
+    expect(f.saved().checkpoint.completed).toBe(2);
+    expect(f.submit).toHaveBeenCalledOnce();
+    f.d.window.close();
+  });
+  it("does not complete a course when the official Next control disagrees", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { completed: true });
+    vi.mocked(f.dom.nextChapterDisabled).mockReturnValue(false);
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toContain("Next button");
+    f.d.window.close();
+  });
+  it("continues answering and advancing while the document is hidden", async () => {
+    vi.useFakeTimers();
+    const f = fixture(2);
+    Object.defineProperty(f.d.window.document, "hidden", { value: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("done");
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    f.d.window.close();
+  });
+  it("inspects an uncertain submission while hidden without resubmitting", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.phase = "submitting";
+    f.record.checkpoint.labels = ["Practice"];
+    Object.defineProperty(f.d.window.document, "hidden", { value: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().checkpoint.phase).toBe("submitting");
+    expect(f.saved().status).toBe("paused");
+    f.d.window.close();
+  });
+  it("stops during the answer countdown and cancels submission", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const run = f.runner.run(f.record);
+    for (
+      let i = 0;
+      i < 30 && f.runner.record?.checkpoint.phase !== "prepared";
+      i++
+    ) {
+      await realDelay(1);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    f.runner.pause("Stopped.", true);
+    await finish(f.runner, run);
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("stopped");
+    f.d.window.close();
+  });
+});
+describe("companion ownership", () => {
+  it.each([true, false])(
+    "keeps exactly one extension panel regardless of script ordering (%s)",
+    (extensionFirst) => {
+      const d = new JSDOM("");
+      const mount = (extension: boolean) => {
+        const host = claimCompanion(d.window.document, extension);
+        if (host) {
+          host.attachShadow({ mode: "open" }).innerHTML =
+            '<section class="panel" aria-label="Zenrich companion"></section>';
+          d.window.document.body.append(host);
+        }
+      };
+      mount(extensionFirst);
+      mount(!extensionFirst);
+      mount(true);
+      expect(
+        d.window.document.querySelectorAll("#zenrich-companion"),
+      ).toHaveLength(1);
+      expect(
+        d.window.document.querySelector<HTMLElement>("#zenrich-companion")!
+          .dataset.zenrichOwner,
+      ).toBe("extension");
+      d.window.close();
+    },
+  );
+  it("replaces a recognizable legacy panel", () => {
+    const d = new JSDOM('<div id="zenrich-companion"></div>');
+    d.window.document
+      .querySelector("div")!
+      .attachShadow({ mode: "open" }).innerHTML =
+      '<section class="panel" aria-label="Zenrich companion"></section>';
+    expect(claimCompanion(d.window.document, true)).not.toBeNull();
+    d.window.close();
+  });
+});

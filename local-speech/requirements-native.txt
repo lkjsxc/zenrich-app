@@ -1,0 +1,14 @@
+-r requirements.txt
+pyinstaller==6.16.0
+numpy==2.2.2
+pillow==12.1.1
+lxml==5.4.0
+networkx==3.3
+ordered-set==4.1.0
+PyYAML==6.0.1
+tqdm==4.66.4
+reportlab==4.2.5
+pypdfium2==4.30.0
+pypdf==6.4.0
+onnxruntime==1.23.2; sys_platform == 'darwin'
+onnxruntime==1.26.0; sys_platform != 'darwin'

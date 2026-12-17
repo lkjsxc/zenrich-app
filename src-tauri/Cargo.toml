@@ -1,0 +1,42 @@
+[package]
+name = "zenrich"
+version = "0.6.7"
+description = "A private workspace for university life"
+authors = ["Zenrich contributors"]
+license = "Apache-2.0"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["unstable"] }
+tauri-plugin-http = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2.0.2", features = ["v2_40"] }
+gtk = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSError", "NSObject", "NSURLResponse"] }
+objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-app-kit", "WKWebView", "WKContentWorld", "WKFrameInfo", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKPreferences", "WKWebViewConfiguration", "block2"] }
+block2 = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[features]
+browser-fixture = []
+
+# macOS 27 dyld refuses proc-macro dylibs that the Command Line Tools 27.2 `strip` rewrites when a deployment
+# target is set ("mis-aligned LINKEDIT string pool"); `tauri build` sets one from minimumSystemVersion.
+# Build scripts and proc macros never ship, so leave them unstripped.
+[profile.release.build-override]
+strip = false

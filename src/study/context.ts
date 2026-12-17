@@ -1,0 +1,216 @@
+import { db, getSettings } from "../core/db";
+import { movieSources, precedingLecture } from "../archive/source";
+import { runCollection } from "../archive/runner";
+import {
+  documentSourceIdentity,
+  refreshDocumentExtraction,
+} from "../archive/documents";
+import type { ArchiveItem, CourseArchive } from "../archive/model";
+import type { Quiz } from "../ai/study";
+import type { RunRecord, StudyContext } from "./model";
+
+export async function contextFingerprint(text: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
+}
+export function assertContextBudget(
+  quiz: Quiz,
+  notes: string,
+  budgets: number[],
+) {
+  const prompt = JSON.stringify({ quiz, notes });
+  if (
+    prompt.length > 4_000_000 ||
+    budgets.some((budget) => prompt.length > budget)
+  )
+    throw new Error(
+      `The complete question and lecture materials need ${prompt.length.toLocaleString()} source characters. Increase the source budget for every Study connection; no text was omitted or sent.`,
+    );
+  return prompt;
+}
+
+/** The collection lock covers discovery, merging and extraction, not just downloads. */
+export async function prepareQuizContext(
+  record: RunRecord,
+  quiz: Quiz,
+  budgets: number[],
+  signal: AbortSignal,
+  progress: (message: string) => Promise<void>,
+): Promise<{ notes: string; context: StudyContext }> {
+  return navigator.locks.request(
+    "zenrich-collection",
+    { ifAvailable: true },
+    async (lock) => {
+      if (!lock)
+        throw new Error(
+          "Another collection is running. Wait for it to finish, then resume Study.",
+        );
+      signal.throwIfAborted();
+      await progress(
+        "Preparing the preceding lecture and its attached materials…",
+      );
+      const lecture = await precedingLecture(
+        record.checkpoint.materialUrl,
+        signal,
+      );
+      if (
+        `/courses/${lecture.courseId}` !== record.plan.course ||
+        `/courses/${lecture.courseId}/chapters/${lecture.chapterId}` !==
+          record.checkpoint.chapter
+      )
+        throw new Error(
+          "The lecture does not belong to this quiz's course and chapter.",
+        );
+      // Recheck access/completion and the current reference list even when text is cached.
+      const media = await movieSources(lecture, signal);
+      const archives = await db.courseArchives
+        .where("courseId")
+        .equals(lecture.courseId)
+        .toArray();
+      archives.sort((a, b) => b.updatedAt - a.updatedAt);
+      let archive: CourseArchive = archives.find((a) =>
+        a.items.some((i) => i.id === lecture.id && i.status === "done"),
+      ) ??
+        archives.find((a) => a.items.some((i) => i.id === lecture.id)) ??
+        archives[0] ?? {
+          id: crypto.randomUUID(),
+          courseId: lecture.courseId,
+          title: record.plan.courseTitle ?? lecture.chapterTitle,
+          sourceUrl: `https://www.nnn.ed.nico${record.plan.course}`,
+          chapters: record.plan.chapters.map((chapter, order) => ({
+            id: chapter.path.split("/").pop()!,
+            title: chapter.title,
+            order,
+          })),
+          items: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          keepVideo: false,
+        };
+      if (!archive.chapters.some((chapter) => chapter.id === lecture.chapterId))
+        archive.chapters.push({
+          id: lecture.chapterId,
+          title: lecture.chapterTitle,
+          order: archive.chapters.length,
+        });
+      lecture.order +=
+        archive.chapters.findIndex(
+          (chapter) => chapter.id === lecture.chapterId,
+        ) * 10000;
+      if (!archive.items.some((i) => i.id === lecture.id))
+        archive.items.push(lecture);
+      const roots = [lecture.id];
+      for (const [index, url] of media.references.entries()) {
+        const id = `${lecture.id}-ref${index}`;
+        roots.push(id);
+        const old = archive.items.find((i) => i.id === id);
+        const sourceUrl = url.split("?")[0];
+        const sourceIdentity = await documentSourceIdentity(url);
+        // A changed attachment at the same index must not reuse the old extracted text.
+        if (
+          old &&
+          (old.sourceUrl !== sourceUrl || old.sourceIdentity !== sourceIdentity)
+        ) {
+          archive.items = archive.items.filter(
+            (i) => i.id !== id && !i.id.startsWith(id + "-a"),
+          );
+        }
+        if (!archive.items.some((i) => i.id === id))
+          archive.items.push({
+            ...lecture,
+            id,
+            materialId: `${lecture.materialId}-ref${index}`,
+            kind: "document",
+            title: `${lecture.title} · Materials ${index + 1}`,
+            sourceUrl,
+            sourceIdentity,
+            order:
+              archive.items.find((i) => i.id === lecture.id)!.order + index + 1,
+            files: [],
+            ...(old ? { noteId: crypto.randomUUID() } : {}),
+          });
+      }
+      const included = (item: ArchiveItem) =>
+        roots.some((id) => item.id === id || item.id.startsWith(id + "-a"));
+      refreshDocumentExtraction(archive, included);
+      if (archive.items.length > 10000)
+        throw new Error(
+          "The collection exceeds 10,000 sources. Review it before resuming.",
+        );
+      archive.updatedAt = Date.now();
+      await db.courseArchives.put(archive);
+      if (archive.items.some((i) => included(i) && i.status !== "done")) {
+        // Use each exact root, not the lecture prefix: obsolete references are excluded.
+        await runCollection(archive.id, {
+          itemIds: roots,
+          ownerRunId: record.id,
+          signal,
+          progress,
+          locked: true,
+        });
+        archive = (await db.courseArchives.get(archive.id))!;
+        const job = await db.archiveJobs.get(archive.id);
+        if (job?.status === "paused" && !signal.aborted)
+          throw new Error(
+            job.message +
+              (job.resumeAt
+                ? ` Resume after ${new Date(job.resumeAt).toLocaleString()}.`
+                : ""),
+          );
+      }
+      signal.throwIfAborted();
+      const items = archive.items
+        .filter(included)
+        .sort((a, b) => a.order - b.order);
+      const missing = items.filter(
+        (i) => i.status !== "done" || !i.text.trim(),
+      );
+      if (missing.length)
+        throw new Error(
+          `Lecture context is incomplete: ${missing.map((i) => `${i.title}: ${i.error || "no text"}`).join("; ")}`,
+        );
+      const sources: StudyContext["sources"] = [];
+      const parts: string[] = [];
+      for (const item of items) {
+        const edited = item.noteId
+          ? await db.notes.get(item.noteId)
+          : undefined;
+        const text = edited ? edited.body : item.text;
+        if (!text.trim())
+          throw new Error(
+            `The saved text for ${item.title} is empty. Review it before resuming.`,
+          );
+        sources.push({ id: item.id, title: item.title, url: item.sourceUrl });
+        parts.push(
+          `[S${sources.length}] ${item.title}\nSource: ${item.sourceUrl}\n\n${text}`,
+        );
+      }
+      const settings = await getSettings();
+      for (const id of new Set(settings.studyExtraNoteIds ?? [])) {
+        const note = await db.notes.get(id);
+        if (!note || note.archivedAt || items.some((i) => i.noteId === id))
+          continue;
+        sources.push({ id: note.id, title: note.title, url: note.sourceUrl });
+        parts.push(
+          `[S${sources.length}] Additional note: ${note.title}\n\n${note.body}`,
+        );
+      }
+      const notes = parts.join("\n\n---\n\n");
+      const prompt = assertContextBudget(quiz, notes, budgets);
+      return {
+        notes,
+        context: {
+          status: "ready",
+          sources,
+          fingerprint: await contextFingerprint(prompt),
+          prompt,
+        },
+      };
+    },
+  );
+}

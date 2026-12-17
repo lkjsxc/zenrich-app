@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSCameraUsageDescription</key>
+	<string>ZEN Study and ZEN Portal pages opened in Zenrich use the camera when you set one up for a class or an exam.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ZEN Study and ZEN Portal pages opened in Zenrich use the microphone when you set one up for a class or an exam.</string>
+</dict>
+</plist>

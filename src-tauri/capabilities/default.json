@@ -1,0 +1,56 @@
+{
+  "identifier": "default",
+  "description": "Local window and user-configured AI endpoints",
+  "permissions": [
+    "allow-desktop-collection-supported",
+    "allow-desktop-collection-start",
+    "allow-desktop-collection-status",
+    "allow-desktop-collection-stop",
+    "allow-install-local-helper",
+    "allow-desktop-local-ai",
+    "allow-browser-open",
+    "allow-browser-views",
+    "allow-browser-action",
+    "allow-browser-layout",
+    "allow-browser-download-read",
+    "allow-browser-capture",
+    "allow-study-attach",
+    "allow-study-send",
+    "allow-study-take",
+    "allow-study-detach",
+    "core:default",
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://**"
+        },
+        {
+          "url": "http://localhost:*"
+        },
+        {
+          "url": "http://127.0.0.1:*"
+        }
+      ]
+    },
+    "dialog:allow-save",
+    "fs:allow-write-file",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://localhost:*"
+        },
+        {
+          "url": "http://127.0.0.1:*"
+        }
+      ]
+    }
+  ],
+  "webviews": [
+    "main"
+  ]
+}

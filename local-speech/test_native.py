@@ -1,0 +1,112 @@
+import base64
+import io
+import tempfile
+import threading
+import unittest
+import wave
+from pathlib import Path
+from unittest.mock import Mock, patch
+from native_host import Host
+
+class NativeBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.host=Host(Path(self.temp.name))
+    def tearDown(self): self.temp.cleanup()
+    def test_speech_preparation_does_not_wait_for_document_models(self):
+        hub = Mock()
+        state = {'cancel': threading.Event()}
+        with patch.dict('sys.modules', {'huggingface_hub': hub}), \
+             patch.object(self.host, 'ffmpeg', return_value='ffmpeg'), \
+             patch.object(self.host, 'prepare_ocr') as prepare_ocr, \
+             patch('native_host.shutil.disk_usage') as disk:
+            disk.return_value.free = 2_000_000_000
+            self.assertEqual(self.host.prepare(state), {'ready': True})
+            prepare_ocr.assert_not_called()
+            hub.snapshot_download.assert_called_once()
+            self.assertIs(hub.snapshot_download.call_args.kwargs['token'], False)
+
+            # A missing OCR model still gets its own setup attempt and fallback.
+            self.assertEqual(self.host.ocr('job', {'file': 'page.png'}, state), {'fallback': True})
+            prepare_ocr.assert_called_once_with(state)
+
+    def test_unavailable_ocr_update_does_not_run_an_old_script(self):
+        script = self.host.root / 'ndlocr-lite' / 'src' / 'ocr.py'
+        script.parent.mkdir(parents=True)
+        script.touch()
+        with patch('native_host.urllib.request.urlopen', side_effect=OSError), \
+             patch.object(self.host, 'spawn') as spawn:
+            result = self.host.ocr('job', {'file': 'page.png'}, {'cancel': threading.Event()})
+            self.assertEqual(result, {'fallback': True})
+            spawn.assert_not_called()
+
+    def test_only_archive_paths_are_accepted(self):
+        for job,file in [('../outside','file.bin'),('job','../file.bin'),('job','/etc/passwd')]:
+            with self.assertRaises(ValueError): self.host.call('begin-file',{'job':job,'file':file})
+        with self.assertRaises(ValueError): self.host.call('fetch',{'url':'https://api.nnn.ed.nico'})
+    def test_committed_files_survive_restart_and_incomplete_uploads_are_excluded(self):
+        params={'job':'job','file':'segment-1.bin'}
+        self.host.call('begin-file',params)
+        self.host.call('append-file',{**params,'offset':0,'data':base64.b64encode(b'part one').decode()})
+        with self.assertRaises(ValueError): self.host.call('append-file',{**params,'offset':0,'data':'eA=='})
+        self.assertNotIn('segment-1.bin',self.host.call('files',{'job':'job'})['files'])
+        result=self.host.call('commit-file',params)
+        self.assertEqual(result['bytes'],8)
+        restored=Host(Path(self.temp.name))
+        self.assertIn('segment-1.bin',restored.call('files',{'job':'job'})['files'])
+    def test_low_disk_prevents_writing(self):
+        with patch('native_host.shutil.disk_usage') as usage:
+            usage.return_value.free=1
+            with self.assertRaisesRegex(ValueError,'disk space'): self.host.call('begin-file',{'job':'job','file':'file.bin'})
+    def test_transcript_pagination_is_lossless(self):
+        text=('文字😀\n'*30000)
+        self.host.file('job','transcript.md').write_text(text,encoding='utf-8')
+        restored='';offset=0
+        while True:
+            result=self.host.call('read-text',{'job':'job','file':'transcript.md','offset':offset})
+            restored+=result['text'];offset=result['next']
+            if result['done']:break
+        self.assertEqual(restored,text)
+
+
+class RecognitionResumeTests(unittest.TestCase):
+    def test_completed_audio_resumes_without_original_video_or_duplicate_segments(self):
+        import json, threading
+        import native_host
+        with tempfile.TemporaryDirectory() as root:
+            host=Host(Path(root)); folder=host.directory('resume')
+            with wave.open(str(folder/'audio.wav'),'wb') as out:
+                out.setnchannels(1);out.setsampwidth(2);out.setframerate(16000);out.writeframes(b'\0\0'*16000)
+            (folder/'transcript.json').write_text(json.dumps({'seconds':1,'segments':[{'start':0,'end':1,'text':'Saved speech'}]}))
+            with patch.object(native_host,'ENGINE') as engine:
+                result=host.transcribe('resume',{'files':[]}, {'cancel':threading.Event()})
+                engine.transcribe.assert_not_called()
+            self.assertEqual((folder/result['file']).read_text().count('Saved speech'),1)
+
+    def test_stop_retains_last_recognition_checkpoint(self):
+        import json, threading
+        import native_host
+        with tempfile.TemporaryDirectory() as root:
+            host=Host(Path(root)); folder=host.directory('stop')
+            with wave.open(str(folder/'audio.wav'),'wb') as out:
+                out.setnchannels(1);out.setsampwidth(2);out.setframerate(16000);out.writeframes(b'\0\0'*16000*121)
+            class Engine:
+                def transcribe(self,raw,cancel):
+                    host.cancelled.set()
+                    return {'segments':[{'start':0,'end':1,'text':'Checkpoint'}]}
+            with patch.object(native_host,'ENGINE',Engine()):
+                with self.assertRaises(InterruptedError):host.transcribe('stop',{'files':[]},{'cancel':threading.Event()})
+            saved=json.loads((folder/'transcript.json').read_text());self.assertEqual(saved['seconds'],120);self.assertEqual(len(saved['segments']),1)
+
+
+class FrozenEntryTests(unittest.TestCase):
+    def test_freeze_support_runs_before_the_host(self):
+        # A frozen helper re-runs itself for multiprocessing's resource tracker
+        # (macOS/Windows spawn). Without freeze_support first, that copy would
+        # start a second host on the same stdin.
+        source = (Path(__file__).parent / 'native_host.py').read_text(encoding='utf-8')
+        entry = source[source.index("if __name__=='__main__':"):]
+        self.assertLess(entry.index('multiprocessing.freeze_support()'), entry.index("'--install'"))
+        self.assertLess(entry.index('multiprocessing.freeze_support()'), entry.index('main()'))
+
+
+if __name__=='__main__':unittest.main()
