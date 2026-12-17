@@ -58,6 +58,26 @@ def matches_system_examples(name, data, pattern):
     return False
 
 
+def matches_compressed_gtk_example(name, data, pattern):
+    # SquashFS compression leaves the first 26 bytes of a GTK example
+    # readable. Restrict this match to the compressed payload. check-package
+    # independently inspects all extracted files against installed libraries.
+    if not name.endswith(".AppImage") or not data.startswith(b"\x7fELF") or data[8:11] != b"AI\x02":
+        return False
+    offset = data.find(b"hsqs")
+    while offset != -1 and data[offset + 28:offset + 32] != b"\x04\0\0\0":
+        offset = data.find(b"hsqs", offset + 4)
+    if offset == -1:
+        return False
+    end = offset + int.from_bytes(data[offset + 40:offset + 48], "little")
+    digest = "5df357445af23b8fe698d7e86cf6dfe69fb146b2395002a729ea65c200694fd5"
+    return end <= len(data) and all(
+        offset + 96 <= m.start() and m.end() + 16 <= end
+        and sha256(data[m.start():m.end() + 16]).hexdigest() == digest
+        for m in pattern.finditer(data)
+    )
+
+
 def home_path_category(name, data):
     # Return only fixed categories. A raw filename can itself identify a user.
     leaf = Path(name).name
@@ -90,7 +110,7 @@ def inspect(name, data, depth=0, upstream=False):
             if any(Path(name).as_posix().endswith(suffix) and sha256(data).hexdigest() == digest
                    for suffix, digest in upstream_examples.items()):
                 continue
-            if matches_system_examples(name, data, pattern):
+            if matches_system_examples(name, data, pattern) or matches_compressed_gtk_example(name, data, pattern):
                 continue
             issues.add("path category " + home_path_category(name, data))
         issues.add(label)
