@@ -55,7 +55,7 @@ jobs:
           trap 'rm -f "$log"' EXIT
           result=0
           python3 tests/desktop-fixture/macos-speech.py >"$log" 2>&1 || result=$?
-          grep -Ex 'Verified file presence [0-6] of 6|Release launch passed|Offline cache verification passed|Fixture (matched [34] of 4 words without Study|first speech setup passed|cached speech setup passed and courses rejected|speech setup failed|fixture wait timeout|local transcription failed|synthetic speech mismatch|unexpected university view)' "$log" || true
+          grep -Ex 'Verified file presence [0-6] of 6|Release launch passed|Offline cache verification passed|Fixture (diagnostic [a-z0-9 ]+|matched [34] of 4 words without Study|first speech setup passed|cached speech setup passed and courses rejected|speech setup failed|fixture wait timeout|local transcription failed|synthetic speech mismatch|unexpected university view)' "$log" || true
           grep -Eo 'AssertionError|CalledProcessError|TimeoutExpired|FileNotFoundError|PermissionError|line [0-9]+, in (exercise|offline_recheck|prepare|call|<module>)' "$log" || true
           python3 scripts/check-distribution.py "$log"
           exit "$result"

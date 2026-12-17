@@ -13,7 +13,7 @@
       if (cached && status.progress?.includes("Downloading pinned"))
         throw new Error("unexpected model download");
       if (!status.running) {
-        if (status.error) throw new Error("speech preparation failed");
+        if (status.error) throw new Error(status.error);
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 250));

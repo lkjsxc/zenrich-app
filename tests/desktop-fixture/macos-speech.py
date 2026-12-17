@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import platform
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -47,15 +46,58 @@ def offline_recheck(helper, env):
             process.wait(timeout=10)
 
 
+def diagnose_download(helper, env, work):
+    """Check the frozen host separately and report only fixed error categories."""
+    for mode in ('default', 'http'):
+        with tempfile.TemporaryFile() as errors:
+            child = dict(env, ZENRICH_DATA_DIR=str(work / mode), HF_HUB_VERBOSITY='debug')
+            if mode == 'http':
+                child['HF_HUB_DISABLE_XET'] = '1'
+            with subprocess.Popen([helper], env=child, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=errors) as proc:
+                def call(method, **params):
+                    data = json.dumps(dict(id='test', method=method, params=params)).encode()
+                    proc.stdin.write(struct.pack('<I', len(data)) + data)
+                    proc.stdin.flush()
+                    length, = struct.unpack('<I', proc.stdout.read(4))
+                    return json.loads(proc.stdout.read(length))['result']
+                try:
+                    call('prepare')
+                    for _ in range(600):
+                        reply = call('status', job='prepare')
+                        if reply['state'] != 'running':
+                            break
+                        time.sleep(1)
+                finally:
+                    proc.stdin.close()
+            errors.seek(0)
+            diagnostics = errors.read().lower()
+            for key in ('certificate', 'timeout', 'http 429', '403 forbidden', '401 unauthorized',
+                        'importerror', 'no module', 'failed to import', 'http 200', 'xet', 'request'):
+                if key.encode() in diagnostics:
+                    print('Fixture diagnostic ' + key, flush=True)
+            if reply['state'] == 'done':
+                print('Fixture diagnostic ' + mode + ' download passed', flush=True)
+                return
+            print('Fixture diagnostic ' + mode + ' download failed', flush=True)
+
+
 def exercise(app, work):
     contents = app / 'Contents'
     subprocess.run(['codesign', '--verify', '--strict', '--deep', app], check=True)
-    # Give the debug collector the original, read-only Resources tree.
+    # Run from a normal writable copy, as on first launch after installation.
+    installed = work / 'Zenrich.app'
+    subprocess.run(['ditto', app, installed], check=True)
+    subprocess.run(['codesign', '--verify', '--strict', '--deep', installed], check=True)
+    contents = installed / 'Contents'
     helper = contents / 'Resources/local-helper'
-    fixture = work / 'fixture/Contents/MacOS/zenrich'
-    fixture.parent.mkdir(parents=True)
-    shutil.copy2(DEBUG / 'zenrich', fixture)
-    (fixture.parent.parent / 'Resources').symlink_to(contents / 'Resources', target_is_directory=True)
+    fixture = DEBUG / 'zenrich'
+    # Cargo's application resources live next to the executable.
+    target = DEBUG / 'local-helper'
+    if target.is_dir():
+        (target / 'fixture-placeholder').unlink(missing_ok=True)
+        target.rmdir()
+    target.symlink_to(helper, target_is_directory=True)
     speech = work / 'speech.wav'
     subprocess.run(['say', '-o', speech, '--data-format=LEI16@16000',
                     'Hello, this is a test of lecture transcription. Today we study mathematics.'],
@@ -63,7 +105,7 @@ def exercise(app, work):
     home = work / 'home'
     home.mkdir()
     env = dict(HOME=str(home), PATH='/usr/bin:/bin:/usr/sbin:/sbin',
-               TMPDIR=str(work) + '/', ZENRICH_DATA_DIR=str(work / 'data'))
+               TMPDIR=str(work) + '/', LANG='en_US.UTF-8', ZENRICH_DATA_DIR=str(work / 'data'))
     # Launch the actual release binary separately from the instrumented fixture.
     with subprocess.Popen([contents / 'MacOS/zenrich'], env=env,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
@@ -86,6 +128,30 @@ def exercise(app, work):
     required = ('conv_frontend.onnx', 'encoder.int8.onnx', 'decoder.int8.onnx',
                 'tokenizer/vocab.json', 'tokenizer/merges.txt', 'tokenizer/tokenizer_config.json')
     print('Verified file presence', sum((model / name).is_file() for name in required), 'of 6', flush=True)
+    if run.returncode != 0:
+        labels = {
+            'Install the full Zenrich': 'missing helper',
+            'Local helper unavailable': 'resource path',
+            'Local helper could not start': 'spawn helper',
+            'Local helper disconnected': 'helper disconnected',
+            'Local processing failed': 'processing error',
+            'Collector runtime did not start': 'runtime timeout',
+            'Collector runtime could not open': 'runtime creation',
+            'Open ZEN Study': 'study required',
+            'no readiness timestamp': 'readiness storage',
+            'unexpected model download': 'repeated download',
+            'incomplete or damaged': 'model verification',
+            '1.5 GB': 'disk space',
+            'Another collection': 'busy',
+            'Collector closed': 'collector closed',
+            'private collection': 'collector',
+            'speech setup failed': 'setup',
+        }
+        for text, label in labels.items():
+            if text in run.stdout:
+                print('Fixture diagnostic ' + label, flush=True)
+        print('Fixture diagnostic ' + ('model directory' if model.is_dir() else 'no model directory'), flush=True)
+        diagnose_download(helper / 'zenrich-host', env, work)
     assert run.returncode == 0 and 'FIXTURE PASS' in run.stdout
     offline_recheck(helper / 'zenrich-host', env)
     print('Offline cache verification passed', flush=True)
