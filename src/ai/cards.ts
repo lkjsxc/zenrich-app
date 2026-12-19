@@ -15,7 +15,7 @@ type Source = Pick<Note, "id" | "title" | "body"> &
   Partial<Pick<Note, "course" | "sourceUrl">>;
 export type DeckOptions = { count?: number; language?: string };
 
-/** A suggestion for preview only. Local AI always requires an explicit choice. */
+/** The online service Make cards offers: the Settings one, else the last online one or a saved fallback. */
 export function deckProvider(settings: Settings): ProviderProfile | undefined {
   const primary = isLocalProvider(settings.provider)
     ? settings.lastOnlineProvider
@@ -39,24 +39,35 @@ export function deckProvider(settings: Settings): ProviderProfile | undefined {
 export type CardWhere = "online" | "local";
 
 /**
- * Where Make cards runs for the student's last choice: online is the default,
- * this computer only when chosen. Settings shows the same answer.
+ * Who makes the cards before checking what is set up: a choice made on this
+ * visit to Make cards, else the Settings choice. A remembered Make cards
+ * choice applies only while Settings names an online service, so pages never
+ * go online after the student chose This computer in Settings unless they
+ * pick the online service again on Make cards.
  */
+export function cardChoice(
+  settings: Settings,
+  remembered?: CardWhere,
+  picked?: CardWhere,
+): CardWhere {
+  if (picked) return picked;
+  if (isLocalProvider(settings.provider)) return "local";
+  return remembered ?? "online";
+}
+
+/** Where Make cards runs for that choice, or undefined when it is not set up. */
 export function cardWhere(
-  choice: CardWhere | undefined,
+  choice: CardWhere,
   online: boolean,
   localOk: boolean,
 ): CardWhere | undefined {
-  return choice === "local" && localOk
-    ? "local"
-    : online && choice !== "local"
-      ? "online"
-      : undefined;
+  if (choice === "local") return localOk ? "local" : undefined;
+  return online ? "online" : undefined;
 }
 
 export function cardProfile(
   settings: Settings,
-  choice: CardWhere | undefined,
+  choice: CardWhere,
   localOk: boolean,
 ): ProviderProfile | undefined {
   const online = deckProvider(settings);

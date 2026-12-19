@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ArrowLeft, BookOpen, Search, Sparkles } from "lucide-react";
 import { useApp } from "../context";
 import {
+  cardChoice,
   cardProfile,
   cardWhere,
   deckContext,
@@ -13,7 +14,7 @@ import {
   generateCards,
   type CardWhere,
 } from "../../ai/cards";
-import { localSupported } from "../../ai/local-provider";
+import { isLocalProvider, localSupported } from "../../ai/local-provider";
 import { addCards } from "../../core/review";
 import { AiActions, AiDestination, RequestPreview, useAiRun } from "../AiRun";
 import { Segmented, languages } from "../Summary";
@@ -38,7 +39,10 @@ type Language = (typeof languages)[number]["id"];
 const MAX_SOURCES = 6;
 const KEY = "zenrich-card-maker";
 
-/** The last Make cards choices; Settings reads `where` to show the route. */
+/**
+ * The last Make cards choices; Settings reads `where` to show the route.
+ * `where` is remembered only while Settings names an online service.
+ */
 export function loadCardChoice(): {
   count: Count;
   language: Language;
@@ -68,18 +72,29 @@ export function Generate({
   const { notes, settings, decks, openInLibrary, go } = useApp();
   const drafts = useDrafts();
   const [choice, setChoice] = useState(loadCardChoice);
+  // A choice made on this visit. With This computer chosen in Settings, an
+  // online pick lasts only for this visit, so the next one cannot send pages
+  // online without the student choosing that again.
+  const [picked, setPicked] = useState<CardWhere>();
+  const settingsLocal = isLocalProvider(settings.provider);
   const update = (next: Partial<typeof choice>) => {
     const value = { ...choice, ...next };
+    if (settingsLocal) value.where = choice.where;
     setChoice(value);
     try {
       localStorage.setItem(KEY, JSON.stringify(value));
     } catch {}
   };
+  const pick = (where: CardWhere) => {
+    setPicked(where);
+    update({ where });
+  };
   const online = deckProvider(settings);
   const local = localSupported();
-  // Online is the default; this computer is used only when chosen.
-  const where = cardWhere(choice.where, !!online, local);
-  const profile = cardProfile(settings, choice.where, local);
+  // The Settings choice unless the student picks the other one here.
+  const chosen = cardChoice(settings, choice.where, picked);
+  const where = cardWhere(chosen, !!online, local);
+  const profile = cardProfile(settings, chosen, local);
   const ai = useAiRun(profile?.provider);
   const [selected, setSelected] = useState(() => pages.slice(0, MAX_SOURCES));
   const [filter, setFilter] = useState("");
@@ -156,14 +171,16 @@ export function Generate({
                 name="where"
                 checked={where === "online"}
                 disabled={!online}
-                onChange={() => update({ where: "online" })}
+                onChange={() => pick("online")}
               />
               <span>
                 {online ? online.provider.model : "Online service"}
                 <small>
-                  {online
-                    ? "The online service from Settings. Fast; its charges and data policy apply."
-                    : "Not set up. Add one in Settings → AI and transcription."}
+                  {!online
+                    ? "Not set up. Add one in Settings → AI and transcription."
+                    : settingsLocal
+                      ? "Sends the chosen pages online for this visit only. Fast; its charges and data policy apply."
+                      : "The online service from Settings. Fast; its charges and data policy apply."}
                 </small>
               </span>
             </label>
@@ -173,13 +190,13 @@ export function Generate({
                   type="radio"
                   name="where"
                   checked={where === "local"}
-                  onChange={() => update({ where: "local" })}
+                  onChange={() => pick("local")}
                 />
                 <span>
                   This computer
                   <small>
-                    Private and free, but slow: 10 cards can take several
-                    minutes.
+                    {settingsLocal ? "As chosen in Settings. " : ""}Private and
+                    free, but slow: 10 cards can take several minutes.
                   </small>
                 </span>
               </label>

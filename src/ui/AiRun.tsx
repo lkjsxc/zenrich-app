@@ -23,7 +23,9 @@ export function useAiRun(chosen?: Provider) {
   const { settings, run } = useApp();
   const provider = chosen ?? settings.provider;
   const local = isLocalProvider(provider);
-  const ready = !local || localAiReady(useLocalAi(local));
+  // Always called: Make cards can switch between online and local.
+  const localAi = useLocalAi(local);
+  const ready = !local || localAiReady(localAi);
   const [busy, setBusy] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const controller = useRef<AbortController | null>(null);

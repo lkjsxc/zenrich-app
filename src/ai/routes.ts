@@ -5,7 +5,7 @@
 import type { Provider, Settings } from "../core/schema";
 import { isAutomaticFreeProfile } from "../study/model";
 import { studyProfiles } from "../study/connections";
-import { cardProfile, type CardWhere } from "./cards";
+import { cardChoice, cardProfile, deckProvider, type CardWhere } from "./cards";
 import { isLocalProvider } from "./local-provider";
 import type { LocalStatus } from "./local";
 import { DEFAULT_SPEECH } from "./transcription";
@@ -40,7 +40,7 @@ export type RouteInput = {
   localSpeech: boolean;
   /** The local engine's last state; undefined while the first check runs. */
   local?: LocalStatus["state"];
-  /** The student's last choice on Make cards. */
+  /** The choice Make cards remembers (it applies only to an online Settings choice). */
   cardWhere?: CardWhere;
   /** The local speech models last checked out (a hint). */
   speechReady: boolean;
@@ -108,10 +108,19 @@ export function featureRoutes(input: RouteInput): FeatureRoute[] {
     .map((r) => r.service);
   const notFree = study.find((p) => !isAutomaticFreeProfile(p));
 
-  const card = cardProfile(settings, input.cardWhere, input.localAi);
+  const cardChosen = cardChoice(settings, input.cardWhere);
+  const card = cardProfile(settings, cardChosen, input.localAi);
   const cardRoute: Route = card
     ? providerRoute(card.provider)
-    : { kind: "none" };
+    : cardChosen === "local"
+      ? { kind: "local" }
+      : { kind: "none" };
+  // The online service Make cards also offers for one run, if any.
+  const cardOnline = deckProvider(settings);
+  const cardOther =
+    cardRoute.kind === "local" && cardOnline
+      ? providerRoute(cardOnline.provider)
+      : undefined;
 
   // As Transcripts and Settings read it; the bundled helper is the loopback
   // default, so on the desktop app that is this computer.
@@ -153,14 +162,19 @@ export function featureRoutes(input: RouteInput): FeatureRoute[] {
       name: "Making cards",
       route: cardRoute,
       sends: "The pages you make cards from",
-      issue: card
-        ? issueFor(cardRoute, input)
-        : "Add an online service below, or choose This computer when making cards.",
-      // The local choice lives on Make cards, so say where to change it.
+      issue:
+        cardRoute.kind === "none"
+          ? "Add an online service below, or choose This computer when making cards."
+          : issueFor(cardRoute, input),
+      // Make cards can pick the other route for a run, so say so here.
       note:
         cardRoute.kind === "online" && input.localAi
-          ? "Chosen on Make cards, where This computer is also offered."
-          : "",
+          ? "Make cards also offers This computer."
+          : cardOther?.kind !== "online"
+            ? ""
+            : primary.kind === "local"
+              ? `Make cards sends pages to ${cardOther.service} only when you choose it there for that visit.`
+              : `Chosen on Make cards, which also offers ${cardOther.service}.`,
       fix: "ai",
     },
     {
@@ -169,10 +183,16 @@ export function featureRoutes(input: RouteInput): FeatureRoute[] {
       route: speechRoute,
       sends: "Lecture audio",
       issue: speechRoute.kind === "none" ? "No speech service is set up." : "",
+      // Course collection and Study call the bundled helper directly and never
+      // read this connection; only imported recordings follow it.
       note:
-        speechRoute.kind === "local" && !input.speechReady
-          ? "The speech model downloads on the first transcript (about 940 MB)."
-          : "",
+        speechRoute.kind === "local"
+          ? input.speechReady
+            ? ""
+            : "The speech model downloads on the first transcript (about 940 MB)."
+          : input.localSpeech
+            ? "For imported recordings. Course collection and Study transcribe on this computer."
+            : "",
       fix: "speech",
     },
   ];
