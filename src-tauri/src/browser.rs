@@ -960,6 +960,25 @@ pub struct Place {
     height: f64,
 }
 
+/// Where the workspace page starts inside the window, `{ left, top }` in
+/// logical pixels, so a native menu can open under a workspace control.
+/// Non-zero only on macOS, where the page starts below the title bar.
+#[tauri::command]
+pub async fn workspace_inset(webview: Webview) -> Result<Inset, String> {
+    require_workspace(&webview)?;
+    #[cfg(target_os = "macos")]
+    let (left, top) = macos::inset(&webview)?;
+    #[cfg(not(target_os = "macos"))]
+    let (left, top) = (0.0, 0.0);
+    Ok(Inset { left, top })
+}
+
+#[derive(Serialize)]
+pub struct Inset {
+    left: f64,
+    top: f64,
+}
+
 /// The workspace reports where each shown page goes. Tabs not listed are
 /// hidden (another tool in front, an open dialog or menu, a New tab page).
 #[tauri::command]

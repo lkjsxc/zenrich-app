@@ -152,6 +152,17 @@ pub(crate) fn install(view: &Webview) {
     });
 }
 
+/// The workspace WKWebView's safe-area inset: where its page starts inside
+/// the window's content view.
+fn safe_area(platform: tauri::webview::PlatformWebview) -> NSEdgeInsets {
+    // SAFETY: Tauri hands over the live workspace WKWebView (an NSView,
+    // macOS 11+ for safeAreaInsets) on the main thread.
+    unsafe {
+        let workspace = &*platform.inner().cast::<AnyObject>();
+        objc2::msg_send![workspace, safeAreaInsets]
+    }
+}
+
 /// Move tab `view` to the workspace rectangle `bounds`, then show it. Both
 /// happen on the main thread after the inset is read, so a tab never shows
 /// for a frame at its old place.
@@ -159,12 +170,7 @@ pub(crate) fn show_at(app: &AppHandle, view: &Webview, bounds: Bounds) {
     let tab = view.clone();
     let shown = app.get_webview("main").map(|main| {
         main.with_webview(move |platform| {
-            // SAFETY: Tauri hands over the live workspace WKWebView (an
-            // NSView, macOS 11+ for safeAreaInsets) on the main thread.
-            let inset: NSEdgeInsets = unsafe {
-                let workspace = &*platform.inner().cast::<AnyObject>();
-                objc2::msg_send![workspace, safeAreaInsets]
-            };
+            let inset = safe_area(platform);
             let inside = Bounds {
                 x: bounds.x + inset.left,
                 y: bounds.y + inset.top,
@@ -178,6 +184,20 @@ pub(crate) fn show_at(app: &AppHandle, view: &Webview, bounds: Bounds) {
         super::set_bounds(view, bounds);
         let _ = view.show();
     }
+}
+
+/// The workspace page's offset in the window, as `(left, top)`. Native menus
+/// are placed in the same content-view coordinates as tabs.
+pub(crate) fn inset(workspace: &Webview) -> Result<(f64, f64), String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    workspace
+        .with_webview(move |platform| {
+            let inset = safe_area(platform);
+            let _ = tx.send((inset.left, inset.top));
+        })
+        .map_err(|_| "Workspace unavailable.")?;
+    rx.recv_timeout(std::time::Duration::from_secs(2))
+        .map_err(|_| "Workspace unavailable.".into())
 }
 
 #[cfg(test)]

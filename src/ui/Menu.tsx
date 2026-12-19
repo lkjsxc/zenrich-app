@@ -1,9 +1,11 @@
-// A small action menu under an icon button. It uses the tile menu's look
-// (.menu-popover) and keyboard: arrows move, Escape closes, Tab leaves.
-// The native page cannot be overlapped, so it hides while the menu is open.
+// A small action menu under an icon button. On the desktop it is a native
+// menu (native-menu.ts), so university pages stay visible. In the browser it
+// uses the tile menu's look (.menu-popover) and keyboard: arrows move, Escape
+// closes, Tab leaves.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
-import { useCoversBrowser } from "./browser-state";
+import { isDesktop } from "../core/desktop-browser";
+import { popupMenu } from "./native-menu";
 
 export type MenuItem = {
   label: string;
@@ -23,7 +25,6 @@ export function MenuButton({
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  useCoversBrowser(open);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -51,7 +52,11 @@ export function MenuButton({
         title={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        onClick={() =>
+          isDesktop()
+            ? void popupMenu(button.current!, items).catch(() => {})
+            : setOpen(!open)
+        }
       >
         <Ellipsis size={18} />
       </button>

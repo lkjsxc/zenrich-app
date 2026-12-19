@@ -72,6 +72,7 @@ import {
   type BrowserState,
 } from "./browser-state";
 import { TabIcon } from "./BrowserTabs";
+import { popupMenu } from "./native-menu";
 import { NewTabPage, PageTile } from "./Browser";
 import { isPlace, placeIcon, placeNames } from "./places";
 import { useApp } from "./context";
@@ -586,8 +587,6 @@ function TileMenu({ node, many }: { node: PaneNode; many: boolean }) {
   const button = useRef<HTMLButtonElement>(null);
   const maxed = node.zoom === "max";
   const menu = useRef<HTMLDivElement>(null);
-  // The native page cannot be overlapped: it hides while the menu is open.
-  useCoversBrowser(open);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -696,7 +695,12 @@ function TileMenu({ node, many }: { node: PaneNode; many: boolean }) {
         title="Tile menu"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        // Native on the desktop, so the tile's page stays visible under it.
+        onClick={() =>
+          isDesktop()
+            ? void popupMenu(button.current!, items).catch(() => {})
+            : setOpen(!open)
+        }
       >
         <Ellipsis size={18} />
       </button>

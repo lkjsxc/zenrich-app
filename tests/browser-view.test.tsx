@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: any) => {
     calls.push({ command, args });
     if (command === "browser_views") return { tabs, active };
+    if (command === "workspace_inset") return { left: 0, top: 32 };
     if (command === "browser_open") {
       const label = "university-tab-9";
       tabs = [...tabs, view(args.url, { label })];
@@ -50,6 +51,29 @@ vi.mock("@tauri-apps/api/event", () => ({
     };
   }),
 }));
+
+// Native menus (src/ui/native-menu.ts): the items and place of the last one.
+let nativeMenu: { text: string; action: () => void }[] | null = null;
+let nativeMenuAt: { x: number; y: number } | null = null;
+vi.mock("@tauri-apps/api/menu", () => ({
+  Menu: {
+    new: vi.fn(async ({ items }: { items: any[] }) => ({
+      popup: vi.fn(async (at: { x: number; y: number }) => {
+        nativeMenu = items;
+        nativeMenuAt = at;
+      }),
+      close: vi.fn(async () => {}),
+    })),
+  },
+}));
+const menuItems = () => nativeMenu?.map((i) => i.text) ?? [];
+/** Choose `text` in the native menu shown last. */
+async function choose(text: string) {
+  const item = nativeMenu?.find((i) => i.text === text);
+  if (!item) throw new Error(`no menu item ${text}: ${menuItems()}`);
+  nativeMenu = null;
+  await act(async () => item.action());
+}
 
 import { Workspace } from "../src/ui/Tiles";
 import { Dialog } from "../src/ui/shared";
@@ -132,6 +156,8 @@ let root: Root, host: HTMLElement;
 beforeEach(() => {
   (window as any).__TAURI_INTERNALS__ = {};
   calls.length = 0;
+  nativeMenu = null;
+  nativeMenuAt = null;
   tabs = [];
   active = null;
   page = null;
@@ -143,7 +169,7 @@ beforeEach(() => {
     return 0;
   });
   HTMLElement.prototype.getBoundingClientRect = function () {
-    return { left: 232, top: 160, width: 1048, height: 690 } as DOMRect;
+    return new DOMRect(232, 160, 1048, 690);
   };
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
@@ -326,7 +352,7 @@ it("shows tabs with titles, selects with the keyboard and hides the page under a
   await settle(() => expect(shownPages()).toEqual(["university-tab-2"]));
 });
 
-it("shows a page in each tile and hides them while a tile menu is open", async () => {
+it("shows a page in each tile and keeps them shown while a tile menu is open", async () => {
   tabs = [
     view("https://www.nnn.ed.nico/home", { label: "a" }),
     view("https://portal.zen.ac.jp/uprx/", { label: "b" }),
@@ -342,23 +368,30 @@ it("shows a page in each tile and hides them while a tile menu is open", async (
   const menu = host.querySelector<HTMLButtonElement>(
     '[data-tile="t1"] [aria-label="Tile menu"]',
   )!;
+  const before = layouts().length;
   await act(async () => menu.click());
-  await settle(() => expect(shownPages()).toEqual([]));
-  expect(
-    [...host.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
-  ).toEqual([
-    "New tab",
-    "New tile on the right",
-    "New tile below",
-    "Maximize tile",
-    "Fold tile",
-    "Close tile and its page",
-  ]);
-  await act(async () =>
-    [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-      .find((b) => b.textContent === "Maximize tile")!
-      .click(),
+  // A native menu opens under the button (below the macOS title bar inset)
+  // and draws above the pages, so no page hides for it.
+  await settle(() =>
+    expect(menuItems()).toEqual([
+      "New tab",
+      "New tile on the right",
+      "New tile below",
+      "Maximize tile",
+      "Fold tile",
+      "Close tile and its page",
+    ]),
   );
+  expect(nativeMenuAt).toMatchObject({ x: 232, y: 160 + 690 + 32 });
+  expect(host.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => new Promise((r) => setTimeout(r, 50)));
+  expect(
+    layouts()
+      .slice(before)
+      .map((c) => c.args.places.length),
+  ).not.toContain(0);
+  expect(shownPages()).toEqual(["a"]);
+  await choose("Maximize tile");
   // Maximized, the tile fills the workspace alone; Restore is one press.
   await settle(() =>
     expect(host.querySelectorAll("[data-tile]")).toHaveLength(1),
@@ -382,16 +415,13 @@ it("folds a tile to its strip, hiding its page, and opens it again", async () =>
   seed({ tabs: ["page:a", "library"] }, { tabs: ["page:b"] });
   await act(async () => root.render(<Browser />));
   await settle(() => expect(shownPages()).toEqual(["a", "b"]));
-  const item = (label: string) =>
-    [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-      (b) => b.textContent === label,
-    );
   const menu = (tile: string) =>
     host.querySelector<HTMLButtonElement>(
       `[data-tile="${tile}"] [aria-label="Tile menu"]`,
     )!;
   await act(async () => menu("t1").click());
-  await act(async () => item("Fold tile")!.click());
+  await settle(() => expect(menuItems()).toContain("Fold tile"));
+  await choose("Fold tile");
   // Folded, the tile is an upright strip with no body; its page hides and
   // the other tile keeps the keys.
   const strip = host.querySelector('[data-tile="t1"]')!;
@@ -402,8 +432,8 @@ it("folds a tile to its strip, hiding its page, and opens it again", async () =>
   expect(tileState().focus).toBe("t2");
   // The last open tile cannot fold too.
   await act(async () => menu("t2").click());
-  expect(item("Fold tile")).toBeUndefined();
-  await act(async () => menu("t2").click());
+  await settle(() => expect(menuItems()).toContain("Close tile and its page"));
+  expect(menuItems()).not.toContain("Fold tile");
   // Choosing one of its tabs opens the tile with that tab in front.
   await act(async () =>
     host.querySelector<HTMLButtonElement>("#tab-library")!.click(),
@@ -414,7 +444,8 @@ it("folds a tile to its strip, hiding its page, and opens it again", async () =>
   expect(tileState().focus).toBe("t1");
   // Folding again and pressing Unfold shows its page again.
   await act(async () => menu("t1").click());
-  await act(async () => item("Fold tile")!.click());
+  await settle(() => expect(menuItems()).toContain("Fold tile"));
+  await choose("Fold tile");
   await act(async () =>
     host
       .querySelector<HTMLButtonElement>('[aria-label="Unfold tile"]')!

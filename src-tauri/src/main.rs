@@ -68,6 +68,7 @@ fn main() {
             browser::browser_layout,
             browser::browser_download_read,
             browser::browser_capture,
+            browser::workspace_inset,
             browser::study::study_attach,
             browser::study::study_send,
             browser::study::study_take,

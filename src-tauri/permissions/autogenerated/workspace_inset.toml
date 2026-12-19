@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-workspace-inset"
+description = "Enables the workspace_inset command without any pre-configured scope."
+commands.allow = ["workspace_inset"]
+
+[[permission]]
+identifier = "deny-workspace-inset"
+description = "Denies the workspace_inset command without any pre-configured scope."
+commands.deny = ["workspace_inset"]
