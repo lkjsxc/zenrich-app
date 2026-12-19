@@ -5,10 +5,16 @@
 import { useState } from "react";
 import { ArrowLeft, BookOpen, Search, Sparkles } from "lucide-react";
 import { useApp } from "../context";
-import { deckContext, deckProvider, generateCards } from "../../ai/cards";
-import { localProvider, localSupported } from "../../ai/local-provider";
+import {
+  cardProfile,
+  cardWhere,
+  deckContext,
+  deckProvider,
+  generateCards,
+  type CardWhere,
+} from "../../ai/cards";
+import { localSupported } from "../../ai/local-provider";
 import { addCards } from "../../core/review";
-import type { ProviderProfile } from "../../study/model";
 import { AiActions, AiDestination, RequestPreview, useAiRun } from "../AiRun";
 import { Segmented, languages } from "../Summary";
 import { Field, PageTitle } from "../shared";
@@ -29,11 +35,15 @@ const counts = [
 ] as const;
 type Count = (typeof counts)[number]["id"];
 type Language = (typeof languages)[number]["id"];
-type Where = "online" | "local";
 const MAX_SOURCES = 6;
 const KEY = "zenrich-card-maker";
 
-function loadChoice(): { count: Count; language: Language; where?: Where } {
+/** The last Make cards choices; Settings reads `where` to show the route. */
+export function loadCardChoice(): {
+  count: Count;
+  language: Language;
+  where?: CardWhere;
+} {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "{}");
     return {
@@ -57,7 +67,7 @@ export function Generate({
 }) {
   const { notes, settings, decks, openInLibrary, go } = useApp();
   const drafts = useDrafts();
-  const [choice, setChoice] = useState(loadChoice);
+  const [choice, setChoice] = useState(loadCardChoice);
   const update = (next: Partial<typeof choice>) => {
     const value = { ...choice, ...next };
     setChoice(value);
@@ -68,18 +78,8 @@ export function Generate({
   const online = deckProvider(settings);
   const local = localSupported();
   // Online is the default; this computer is used only when chosen.
-  const where: Where | undefined =
-    choice.where === "local" && local
-      ? "local"
-      : online && choice.where !== "local"
-        ? "online"
-        : undefined;
-  const profile: ProviderProfile | undefined =
-    where === "online"
-      ? online
-      : where === "local"
-        ? { id: "primary", label: "This computer", provider: localProvider }
-        : undefined;
+  const where = cardWhere(choice.where, !!online, local);
+  const profile = cardProfile(settings, choice.where, local);
   const ai = useAiRun(profile?.provider);
   const [selected, setSelected] = useState(() => pages.slice(0, MAX_SOURCES));
   const [filter, setFilter] = useState("");

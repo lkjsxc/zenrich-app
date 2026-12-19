@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AudioLines, Check, Cloud, Cpu, Download, Square } from "lucide-react";
 import { localSupported } from "../ai/local";
 import {
@@ -12,7 +12,12 @@ import {
 import { isDesktop } from "../core/desktop-browser";
 import { hasNativeArchive } from "../archive/native";
 import { desktopTask } from "../archive/desktop-client";
-import { prepareSpeech, speechReadyAt } from "../archive/audio";
+import {
+  markSpeechReady,
+  onSpeechReady,
+  prepareSpeech,
+  speechReadyAt,
+} from "../archive/audio";
 import { DEFAULT_SPEECH } from "../ai/transcription";
 import { useApp } from "./context";
 
@@ -247,6 +252,10 @@ export function AiChoice({
   );
 }
 
+/** When the local speech models last checked out (a hint). */
+export const useSpeechReadyAt = () =>
+  useSyncExternalStore(onSpeechReady, speechReadyAt);
+
 /**
  * Lecture transcription runs through the bundled helper (the desktop app, or
  * Edge with the helper). Its models download on first use; this lets the
@@ -257,7 +266,7 @@ export function SpeechSetup() {
   const [busy, setBusy] = useState(false),
     [stage, setStage] = useState(""),
     [error, setError] = useState(""),
-    [readyAt, setReadyAt] = useState(speechReadyAt);
+    readyAt = useSpeechReadyAt();
   const control = useRef<AbortController | null>(null);
   useEffect(() => () => control.current?.abort(), []);
   const native = isDesktop() || hasNativeArchive();
@@ -274,10 +283,10 @@ export function SpeechSetup() {
     setError("");
     setStage("Starting…");
     try {
-      if (isDesktop())
+      if (isDesktop()) {
         await desktopTask({ kind: "prepareSpeech" }, c.signal, setStage);
-      else await prepareSpeech(c.signal, setStage);
-      setReadyAt(Date.now());
+        markSpeechReady();
+      } else await prepareSpeech(c.signal, setStage);
     } catch (e) {
       setError(
         c.signal.aborted

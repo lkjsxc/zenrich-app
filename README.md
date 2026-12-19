@@ -41,7 +41,7 @@ Use **Import document or image** for PDF text and Japanese/English OCR. Saved re
 
 ## Choosing AI for Zenrich
 
-On desktop, Zenrich handles everyday tasks like chat, lecture summaries, and supported Study questions with local AI after a one-time model and runtime download of about 5.1 GB. It keeps source text on your device, uses no API key, and never automatically falls back to the cloud. You can choose an external provider anytime, including on web, which sends selected content to that provider. Flashcard deck generation is the planned exception, designed to default to a strong external provider.
+On desktop, Zenrich handles everyday tasks like chat, lecture summaries, and supported Study questions with local AI after a one-time model and runtime download of about 5.1 GB. It keeps source text on your device, uses no API key, and never automatically falls back to the cloud. You can choose an external provider anytime, including on web, which sends selected content to that provider. Making cards is the exception: it uses your online service unless you choose **This computer** on Make cards. **Settings → AI and transcription** opens with **Where each feature runs**: one line per feature (AI assistant and summaries, Study quiz answers, making cards, lecture transcripts) naming this computer or the online service, what it sends online, and what still needs setting up.
 
 ## Local AI
 

@@ -43,9 +43,20 @@ async function prepareSpeechModels(
 ) {
   await local.call("prepare", {});
   await waitLocal(local, "prepare", signal, async (s) => progress(s));
+  markSpeechReady();
+}
+/** Records a passed speech setup (desktop helper or Edge helper). */
+export function markSpeechReady() {
   try {
     localStorage.setItem(SPEECH_READY, String(Date.now()));
   } catch {}
+  for (const listener of speechListeners) listener();
+}
+const speechListeners = new Set<() => void>();
+/** For `useSyncExternalStore`: Settings shows the hint in two places. */
+export function onSpeechReady(listener: () => void) {
+  speechListeners.add(listener);
+  return () => void speechListeners.delete(listener);
 }
 /** Downloads (once) and verifies the speech models without transcribing. */
 export async function prepareSpeech(

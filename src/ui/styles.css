@@ -3032,6 +3032,81 @@ kbd {
   width: 100%;
 }
 
+/* Where each feature runs: a sentence, then one row per feature (read-only). */
+.ai-routes {
+  margin: 4px 0 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.ai-routes h3 {
+  font-size: 15px;
+}
+.ai-routes-summary {
+  margin: 6px 0 12px;
+}
+.ai-routes-list {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.ai-routes-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  column-gap: 12px;
+  row-gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.ai-routes-list li:first-child {
+  border-top: 0;
+}
+.ai-route-name {
+  font-weight: 600;
+}
+.ai-route-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-route-where svg {
+  flex: none;
+}
+.ai-route-sent,
+.ai-route-issue,
+.ai-route-note {
+  grid-column: 2;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ai-route-issue {
+  color: var(--danger);
+}
+.ai-route-issue svg {
+  margin-right: 5px;
+  vertical-align: -2px;
+}
+.ai-route-issue .text-link {
+  display: inline;
+  min-height: 0;
+  margin-left: 4px;
+  font-size: 13px;
+}
+/* A narrow tile: each row stacks. */
+@container tile (max-width: 560px) {
+  .ai-routes-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ai-route-sent,
+  .ai-route-issue,
+  .ai-route-note {
+    grid-column: 1;
+  }
+}
+
 /* Where AI runs: two radio cards, then the chosen side's setup. */
 .ai-choice {
   display: grid;

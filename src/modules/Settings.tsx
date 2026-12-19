@@ -4,10 +4,10 @@ import { useApp } from "../ui/context";
 import { PageTitle, Field, Dialog, useDialogAction } from "../ui/shared";
 import { Connections } from "../ui/Connections";
 import { SpeechSetup } from "../ui/AiSetup";
+import { AiRoutes, ROUTE_TARGETS } from "../ui/AiRoutes";
 import { LayoutSettings } from "../ui/LayoutSettings";
 import { updateSettings, resetWorkspaceData } from "../core/db";
 import { exportWorkspace, importWorkspace } from "../core/portable";
-import { isDesktop } from "../core/desktop-browser";
 export function Settings() {
   const { settings, run, notify } = useApp();
   const { run: erase, error, clearError } = useDialogAction();
@@ -15,19 +15,16 @@ export function Settings() {
     [resetting, setResetting] = useState(false),
     [phrase, setPhrase] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  // The desktop app's Study does not use AI, so there it serves the
-  // assistant only.
-  const desktop = isDesktop();
   const ai = (
     <section className="panel settings-section" aria-labelledby="set-ai">
       <h2 id="set-ai">AI and transcription</h2>
-      <p className="muted">
-        {desktop
-          ? "For the AI assistant in More tools and for lecture transcripts. Nothing is sent or downloaded until you choose to."
-          : "For Study quiz answers, the AI assistant and lecture transcripts. Nothing is sent or downloaded until you choose to."}
-      </p>
-      <Connections />
-      <SpeechSetup />
+      <AiRoutes />
+      <div id={ROUTE_TARGETS.ai}>
+        <Connections />
+      </div>
+      <div id={ROUTE_TARGETS.speech}>
+        <SpeechSetup />
+      </div>
     </section>
   );
   return (
