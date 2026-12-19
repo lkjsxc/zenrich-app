@@ -47,7 +47,13 @@ def unpack(package: Path, work: Path) -> Path:
 def check(package: Path) -> None:
     with tempfile.TemporaryDirectory(prefix='zenrich-package-check-') as directory:
         tree = unpack(package, Path(directory))
-        subprocess.run([sys.executable, str(root / 'scripts/check-distribution.py'), str(tree)], check=True)
+        try:
+            subprocess.run([sys.executable, str(root / 'scripts/check-distribution.py'), str(tree)], check=True)
+        except subprocess.CalledProcessError as error:
+            if package.suffix in ('.deb', '.AppImage'):
+                # A negative return code identifies the terminating signal.
+                print(f'Distribution scan status {error.returncode}', file=sys.stderr)
+            raise
         for notice in NOTICES:
             expected = (root / notice).read_bytes().replace(b'\r\n', b'\n')
             found = [p for p in tree.rglob(notice) if p.is_file() and 'local-helper' not in p.parts]
