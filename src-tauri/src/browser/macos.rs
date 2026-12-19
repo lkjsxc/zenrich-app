@@ -1,5 +1,13 @@
-//! macOS navigation policies for university views, patched onto wry's
-//! navigation delegate class.
+//! macOS tab placement, and navigation policies for university views patched
+//! onto wry's navigation delegate class.
+//!
+//! Placement: Tauri gives every macOS window a full-size content view (its
+//! `TitleBarStyle::Visible` workaround for tauri#3914), so the workspace
+//! WKWebView spans the title bar and WebKit starts the page below it, by the
+//! view's safe-area inset. Tabs are framed in content-view coordinates, so the
+//! workspace's CSS rectangles need that inset added (measured on macOS 27.3: 32 pt,
+//! equal to `obscuredContentInsets` and to window height minus `innerHeight`).
+//! Without it every tab sat one title bar too high, over the browser toolbar.
 //!
 //! Frames: wry asks the navigation handler about every frame, so an allowlist
 //! meant for the address bar also cancelled sign-in captchas, embedded players
@@ -12,18 +20,19 @@
 //! and wry 0.57 only downloads what WebKit cannot display, so a PDF or text
 //! handout opened in the view instead of reaching `on_download`. Remove this
 //! part with the move to wry 0.58.2, which downloads attachments itself.
+use super::Bounds;
 use block2::Block;
 use objc2::{
     runtime::{AnyObject, Imp, Sel},
     sel,
 };
-use objc2_foundation::{ns_string, NSHTTPURLResponse};
+use objc2_foundation::{ns_string, NSEdgeInsets, NSHTTPURLResponse};
 use objc2_web_kit::{
     WKNavigationAction, WKNavigationActionPolicy, WKNavigationResponse, WKNavigationResponsePolicy,
     WKWebView,
 };
 use std::sync::OnceLock;
-use tauri::Webview;
+use tauri::{AppHandle, Manager, Webview};
 
 type DecideAction = unsafe extern "C-unwind" fn(
     &AnyObject,
@@ -141,6 +150,34 @@ pub(crate) fn install(view: &Webview) {
             Some(Wry { action, response })
         });
     });
+}
+
+/// Move tab `view` to the workspace rectangle `bounds`, then show it. Both
+/// happen on the main thread after the inset is read, so a tab never shows
+/// for a frame at its old place.
+pub(crate) fn show_at(app: &AppHandle, view: &Webview, bounds: Bounds) {
+    let tab = view.clone();
+    let shown = app.get_webview("main").map(|main| {
+        main.with_webview(move |platform| {
+            // SAFETY: Tauri hands over the live workspace WKWebView (an
+            // NSView, macOS 11+ for safeAreaInsets) on the main thread.
+            let inset: NSEdgeInsets = unsafe {
+                let workspace = &*platform.inner().cast::<AnyObject>();
+                objc2::msg_send![workspace, safeAreaInsets]
+            };
+            let inside = Bounds {
+                x: bounds.x + inset.left,
+                y: bounds.y + inset.top,
+                ..bounds
+            };
+            super::set_bounds(&tab, inside);
+            let _ = tab.show();
+        })
+    });
+    if !matches!(shown, Some(Ok(()))) {
+        super::set_bounds(view, bounds);
+        let _ = view.show();
+    }
 }
 
 #[cfg(test)]

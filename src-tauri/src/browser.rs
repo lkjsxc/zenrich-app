@@ -92,7 +92,7 @@ struct Download {
     path: std::path::PathBuf,
 }
 
-/// Viewport rectangle in logical pixels of the main window.
+/// Viewport rectangle in CSS (logical) pixels of the workspace page.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Bounds {
     pub x: f64,
@@ -732,16 +732,31 @@ pub(crate) fn apply_layout(app: &AppHandle) {
     }
     for (label, bounds) in places.iter().filter(|(l, _)| order.contains(l)) {
         if let Some(view) = app.get_webview(label) {
-            place(&view, *bounds);
-            let _ = view.show();
+            show_at(app, &view, *bounds);
         }
     }
 }
 
-fn place(view: &Webview, bounds: Bounds) {
+/// Move a tab to `bounds` (workspace CSS pixels), then show it.
+fn show_at(app: &AppHandle, view: &Webview, bounds: Bounds) {
     #[cfg(target_os = "linux")]
-    linux::place(view, bounds);
-    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        linux::place(view, bounds);
+        let _ = view.show();
+    }
+    #[cfg(target_os = "macos")]
+    macos::show_at(app, view, bounds);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = app;
+        set_bounds(view, bounds);
+        let _ = view.show();
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_bounds(view: &Webview, bounds: Bounds) {
     let _ = view.set_bounds(tauri::Rect {
         position: LogicalPosition::new(bounds.x, bounds.y).into(),
         size: LogicalSize::new(bounds.width, bounds.height).into(),

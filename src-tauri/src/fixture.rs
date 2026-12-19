@@ -513,6 +513,24 @@ pub fn start(app: AppHandle) {
             if resized["w"] != 640 || resized["h"] != 400 {
                 return Err(format!("embedded tab resize: {resized}"));
             }
+            // macOS only: there the workspace view spans the title bar and
+            // WebKit starts the page below it, so a tab framed at the page's
+            // CSS y must land that inset lower.
+            #[cfg(target_os = "macos")]
+            {
+                let scale = main.window().scale_factor().map_err(|e| e.to_string())?;
+                let page = evaluate(&main, "JSON.stringify(innerHeight)")?
+                    .as_f64()
+                    .ok_or("workspace height")?;
+                let window = main.bounds().map_err(|e| e.to_string())?;
+                let tab = remote.bounds().map_err(|e| e.to_string())?;
+                let inset = window.size.to_logical::<f64>(scale).height - page;
+                let top = tab.position.to_logical::<f64>(scale).y;
+                if inset < 1.0 || (top - (170.0 + inset)).abs() > 1.0 {
+                    return Err(format!("embedded tab top {top}, page inset {inset}"));
+                }
+                report(&format!("embedded tab below title bar inset {inset}"));
+            }
             browser::layout(&app, vec![])?;
             thread::sleep(Duration::from_millis(500));
             let hidden = size(&remote)?;
