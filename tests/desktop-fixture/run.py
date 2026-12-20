@@ -65,12 +65,15 @@ def main():
                 cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
             )
             try:
-                for attempt in range(50):
+                # Starting both loopback origins on macOS can take over five
+                # seconds (Actions run 50605285257). Keep the app timeout separate.
+                deadline = time.monotonic() + 30
+                while True:
                     try:
                         with urllib.request.urlopen(f"http://127.0.0.1:{port}/home", timeout=1):
                             break
                     except OSError:
-                        if attempt == 49:
+                        if server.poll() is not None or time.monotonic() >= deadline:
                             raise
                         time.sleep(.1)
                 result = subprocess.run(cmd, cwd=ROOT, env=env, timeout=1800 if lecture else 240,
