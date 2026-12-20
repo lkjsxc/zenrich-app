@@ -57,6 +57,10 @@ def chapter():
     assert page in html, "synthetic Study page changed"
     return html.encode()
 class Server(BaseHTTPRequestHandler):
+    lecture_files = {"mp4": {
+        "url": "https://cdn-private.nnn.ed.nico/lecture.mp4?signature=FIXTURE_SIGNED_MARKER"
+    }} if LECTURE else {}
+
     def log_message(self, *_): pass
     def do_GET(self):
         path=urlsplit(self.path).path
@@ -91,14 +95,12 @@ class Server(BaseHTTPRequestHandler):
                 # attachment on the CDN, as real Study references do.
                 data={"progress_status":"passed","permissions":{"section_use":{"active":True}},"videos":[],"references":[{"content_urls":["https://www.nnn.ed.nico/reference.html?signature=FIXTURE_SIGNED_MARKER"]}]}
             elif path=="/v2/material/courses/42/chapters/7":
-                data={"chapter":{"id":7,"title":"Chapter one","outline":"Synthetic outline","sections":[{"id":8,"title":"Completed lecture","resource_type":"movie","passed":True,"content_available":bool(LECTURE)},{"id":9,"title":"Synthetic handout","resource_type":"text","content_available":True,"content_url":"https://www.nnn.ed.nico/fixture.txt?signature=FIXTURE_SIGNED_MARKER"}]}}
-            elif LECTURE and path == "/v2/material/courses/42/chapters/7/movies/8":
+                data={"chapter":{"id":7,"title":"Chapter one","outline":"Synthetic outline","sections":[{"id":8,"title":"Completed lecture","resource_type":"movie","passed":True,"content_available":bool(self.lecture_files)},{"id":9,"title":"Synthetic handout","resource_type":"text","content_available":True,"content_url":"https://www.nnn.ed.nico/fixture.txt?signature=FIXTURE_SIGNED_MARKER"}]}}
+            elif self.lecture_files and path == "/v2/material/courses/42/chapters/7/movies/8":
                 data = {
                     "progress_status": "passed",
                     "permissions": {"section_use": {"active": True}},
-                    "videos": [{"files": {"mp4": {
-                        "url": "https://cdn-private.nnn.ed.nico/lecture.mp4?signature=FIXTURE_SIGNED_MARKER"
-                    }}}],
+                    "videos": [{"files": self.lecture_files}],
                 }
             elif path == "/reference.html":
                 data = None
@@ -142,7 +144,10 @@ class Cdn(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
         self.end_headers(); self.wfile.write(body)
-cdn = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Cdn)
-threading.Thread(target=cdn.serve_forever, daemon=True).start()
-server=ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),Server)
-server.serve_forever()
+
+
+if __name__ == "__main__":
+    cdn = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Cdn)
+    threading.Thread(target=cdn.serve_forever, daemon=True).start()
+    server=ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),Server)
+    server.serve_forever()
