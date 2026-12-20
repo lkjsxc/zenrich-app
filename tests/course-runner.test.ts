@@ -628,56 +628,72 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().status).toBe("done");
     f.d.window.close();
   });
-  it("moves directly to the next material and waits for its content rather than rereading the previous result", async () => {
-    vi.useFakeTimers();
-    const f = fixture();
-    f.d.window.document
-      .querySelector("ul")!
-      .insertAdjacentHTML(
-        "beforeend",
-        "<li><button>Next practice</button></li>",
+  it.each(["content", "route"])(
+    "waits for delayed %s during a direct material transition",
+    async (delayed) => {
+      vi.useFakeTimers();
+      const f = fixture();
+      f.d.window.document
+        .querySelector("ul")!
+        .insertAdjacentHTML(
+          "beforeend",
+          "<li><button>Next practice</button></li>",
+        );
+      f.record.checkpoint.labels = ["Practice", "Next practice"];
+      const originalView = f.d.window.document.body;
+      let view: Element = originalView;
+      vi.spyOn(f.dom, "materialView").mockImplementation(() => [view]);
+      vi.spyOn(f.dom, "inlineNext").mockImplementation((_plan, index) =>
+        index === 1 ? f.d.window.document.querySelectorAll("button")[1] : null,
       );
-    f.record.checkpoint.labels = ["Practice", "Next practice"];
-    const originalView = f.d.window.document.body;
-    let view: Element = originalView;
-    vi.spyOn(f.dom, "materialView").mockImplementation(() => [view]);
-    vi.spyOn(f.dom, "inlineNext").mockImplementation((_plan, index) =>
-      index === 1 ? f.d.window.document.querySelectorAll("button")[1] : null,
-    );
-    const inline = vi.spyOn(f.dom, "openInline").mockImplementation(() => {
-      expect(f.saved().checkpoint).toMatchObject({
-        completed: 1,
-        phase: "opening-next",
-        index: 0,
-      });
-      f.d.reconfigure({
-        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/2",
-      });
-      // The outer route changes before the previous result iframe disappears.
-      setTimeout(() => {
-        view = f.d.window.document.createElement("section");
-        f.setObservation({
-          kind: "quiz",
-          quiz: { ...quiz, title: "Next practice" },
-          inputs: [
-            [
-              { checked: false, value: "a" },
-              { checked: false, value: "b" },
-            ],
-          ] as HTMLInputElement[][],
-          submit: {} as HTMLElement,
+      const inline = vi.spyOn(f.dom, "openInline").mockImplementation(() => {
+        expect(f.saved().checkpoint).toMatchObject({
+          completed: 1,
+          phase: "opening-next",
+          index: 0,
         });
-      }, 4000);
-    });
-    await finish(f.runner, f.runner.run(f.record));
-    expect(inline).toHaveBeenCalledOnce();
-    expect(f.open).toHaveBeenCalledOnce();
-    expect(f.close).toHaveBeenCalledOnce(); // Only at the end of the chapter.
-    expect(f.submit).toHaveBeenCalledTimes(2);
-    expect(f.saved().checkpoint.completed).toBe(2);
-    expect(f.saved().status).toBe("done");
-    f.d.window.close();
-  });
+        const navigate = () =>
+          f.d.reconfigure({
+            url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/2",
+          });
+        const render = () => {
+          view = f.d.window.document.createElement("section");
+          f.setObservation({
+            kind: "quiz",
+            quiz: { ...quiz, title: "Next practice" },
+            inputs: [
+              [
+                { checked: false, value: "a" },
+                { checked: false, value: "b" },
+              ],
+            ] as HTMLInputElement[][],
+            submit: {} as HTMLElement,
+          });
+        };
+        // Study can replace the iframe and update the outer URL independently.
+        const [first, last] =
+          delayed === "content" ? [navigate, render] : [render, navigate];
+        first();
+        setTimeout(() => {
+          expect(f.saved().checkpoint).toMatchObject({
+            completed: 1,
+            phase: "opening-next",
+            index: 0,
+          });
+          expect(f.solve).toHaveBeenCalledOnce();
+          last();
+        }, MIN_ACTION_INTERVAL_MS + 2000);
+      });
+      await finish(f.runner, f.runner.run(f.record));
+      expect(inline).toHaveBeenCalledOnce();
+      expect(f.open).toHaveBeenCalledOnce();
+      expect(f.close).toHaveBeenCalledOnce(); // Only at the end of the chapter.
+      expect(f.submit).toHaveBeenCalledTimes(2);
+      expect(f.saved().checkpoint.completed).toBe(2);
+      expect(f.saved().status).toBe("done");
+      f.d.window.close();
+    },
+  );
   it("does not repeat an interrupted direct transition or double-count completion", async () => {
     vi.useFakeTimers();
     const f = fixture();
