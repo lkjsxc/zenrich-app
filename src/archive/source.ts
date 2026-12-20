@@ -1,6 +1,7 @@
 import {
   desktopRead,
   isPrivateCollector,
+  mediaRangeError,
   privateText,
 } from "./desktop-runtime";
 import { readDocumentHtml } from "../core/document-html";
@@ -110,8 +111,7 @@ export async function readStudy(
     );
   if (!response.ok)
     throw new Error(`Source could not be read (${response.status}).`);
-  if (range && response.status !== 206)
-    throw new Error("The server did not honor the requested media range.");
+  if (range && response.status !== 206) throw mediaRangeError();
   return response;
 }
 async function json(url: string, signal: AbortSignal) {

@@ -54,15 +54,27 @@ class Media(Cdn):
             status, body = 200, PLAYLIST
         elif url.path == "/ignored.m4s":
             status, body = 200, MEDIA
-        elif url.path == "/short.m4s":
-            status, body = 206, b"INI"
+        elif url.path == "/redirect.m4s":
+            status, body = 302, b""
+        elif url.path in ("/short.m4s", "/long.m4s"):
+            status, body = 206, b"INI" if url.path == "/short.m4s" else b"INITy"
             content_range = f"bytes 2-5/{len(MEDIA)}"
+        elif url.path == "/shifted.m4s":
+            status, body = 206, MEDIA[3:7]
+            content_range = f"bytes 3-6/{len(MEDIA)}"
+        elif url.path == "/invalid.m4s":
+            status, body = 206, b"INIT"
+            content_range = "bytes 2-5/5"
+        elif url.path == "/malformed.m4s":
+            status, body = 206, b"INIT"
+            content_range = "bytes 2-5"
         elif url.path == "/lecture.m4s":
             match = re.fullmatch(r"bytes=(\d+)-(\d+)", interval or "")
             if match and 0 <= int(match[1]) <= int(match[2]) < len(MEDIA):
                 start, end = map(int, match.groups())
                 status, body = 206, MEDIA[start:end + 1]
-                content_range = f"bytes {start}-{end}/{len(MEDIA)}"
+                total = "*" if start == 8 else len(MEDIA)
+                content_range = f"bytes {start}-{end}/{total}"
             else:
                 status, body = 416, b"InvalidRange"
                 content_range = f"bytes */{len(MEDIA)}"
@@ -70,8 +82,14 @@ class Media(Cdn):
             status, body = 404, b"NoSuchKey"
         self.send_response(status)
         self.send_header("Access-Control-Allow-Origin", "*")
+        if status == 302:
+            self.send_header("Location", "/redirect-target")
         if content_range:
             self.send_header("Content-Range", content_range)
+            # Leave the initialization map and short body CORS-filtered.
+            if not (url.path == "/short.m4s" or
+                    (url.path == "/lecture.m4s" and interval == "bytes=2-5")):
+                self.send_header("Access-Control-Expose-Headers", "Content-Range")
         self.send_header("Content-Length", str(len(body)))
         kind = "application/vnd.apple.mpegurl" if url.path == "/lecture.m3u8" else "video/mp4"
         self.send_header("Content-Type", kind)
@@ -152,16 +170,18 @@ class SignedHls(unittest.TestCase):
             ("/lecture.m4s", "bytes=2-5"),
             ("/ignored.m4s", "bytes=2-5"),
             ("/lecture.m4s", "bytes=200000-200003"),
+            ("/redirect.m4s", "bytes=2-5"),
             ("/short.m4s", "bytes=2-5"),
+            ("/long.m4s", "bytes=2-5"),
+            ("/shifted.m4s", "bytes=2-5"),
+            ("/invalid.m4s", "bytes=2-5"),
+            ("/malformed.m4s", "bytes=2-5"),
         ])
-        self.assertIn("shortLength", self.report)
-        self.assertIn(self.report["shortLength"], (None, 3))
 
-    # On a4d4060 a 206 can still commit three of four requested bytes.
-    # Remove the expected failure once the collector checks bytes before commit.
-    @unittest.expectedFailure
-    def test_short_206_never_commits(self):
-        self.assertIsNone(self.report["shortLength"])
+    def test_invalid_206_never_commits(self):
+        self.assertEqual(self.report["invalidCommits"], [])
+        self.assertEqual(self.report["rangeErrors"],
+                         ["short", "long", "shifted", "invalid", "malformed"])
 
 
 if __name__ == "__main__":

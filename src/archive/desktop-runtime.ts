@@ -79,12 +79,32 @@ export function installDesktopRuntime(
   queue.push({ op: "ready" });
 }
 
+export function mediaRangeError() {
+  return new Error("The server did not honor the requested media range.");
+}
+
+function matchesRange(
+  header: string,
+  range: { start: number; length: number },
+): boolean {
+  const match = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec(header);
+  if (!match) return false;
+  const end = range.start + range.length - 1;
+  return (
+    Number(match[1]) === range.start &&
+    Number(match[2]) === end &&
+    (match[3] === "*" || Number(match[3]) > end)
+  );
+}
+
 export async function desktopRead(
   url: string,
   signal: AbortSignal,
   range?: { start: number; length: number },
 ): Promise<Response> {
   signal.throwIfAborted();
+  if (range && !Number.isSafeInteger(range.start + range.length))
+    throw mediaRangeError();
   const meta = await rpc<{
     id: number;
     status: number;
@@ -98,6 +118,19 @@ export async function desktopRead(
     close();
     signal.throwIfAborted();
   }
+  // CORS can hide Content-Range. Even when visible and correct, it
+  // doesn't guarantee the body delivers all of the requested bytes.
+  const contentRange = meta.headers["content-range"];
+  if (
+    range &&
+    meta.status === 206 &&
+    contentRange !== undefined &&
+    !matchesRange(contentRange, range)
+  ) {
+    close();
+    throw mediaRangeError();
+  }
+  let remaining = range?.length;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   const abort = () => {
     try {
@@ -124,14 +157,18 @@ export async function desktopRead(
               });
               signal.throwIfAborted();
               if (part.done) {
+                if (remaining !== undefined && remaining !== 0)
+                  throw mediaRangeError();
                 clear();
                 c.close();
-              } else
-                c.enqueue(
-                  Uint8Array.from(atob(part.data ?? ""), (s) =>
-                    s.charCodeAt(0),
-                  ),
-                );
+                return;
+              }
+              const data = atob(part.data ?? "");
+              if (remaining !== undefined) {
+                remaining -= data.length;
+                if (remaining < 0) throw mediaRangeError();
+              }
+              c.enqueue(Uint8Array.from(data, (s) => s.charCodeAt(0)));
             } catch (error) {
               clear();
               close();

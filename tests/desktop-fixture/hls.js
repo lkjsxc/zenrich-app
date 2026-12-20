@@ -12,6 +12,7 @@ import {
 const cdn = "https://cdn-private.nnn.ed.nico/";
 const signed = "?Signature=FIXTURE_SIGNED_MARKER";
 const signal = new AbortController().signal;
+const rangeErrors = [];
 
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -38,6 +39,7 @@ async function collect() {
     ["lecture.m4s?Signature=expired", 2, CollectionPause],
     ["ignored.m4s" + signed, 2, /requested media range/],
     ["lecture.m4s" + signed, 200000, /416/],
+    ["redirect.m4s" + signed, 2, /^blocked$/],
   ]) {
     try {
       await readStudy(cdn + path, signal, { start, length: 4 });
@@ -51,16 +53,20 @@ async function collect() {
     }
     throw new Error("accepted invalid response");
   }
-  // The body is internally consistent with Content-Length but shorter
-  // than the requested range. Check the actual commit at the helper.
-  try {
-    const short = await readStudy(cdn + "short.m4s" + signed, signal, {
-      start: 2,
-      length: 4,
-    });
-    await helper.upload("lecture", "short", short, signal);
-  } catch (e) {
-    checkPrivate(e.message);
+  // A 206 may have a self-consistent Content-Length and still contain
+  // the wrong bytes. Exercise the actual stream through the helper commit.
+  for (const name of ["short", "long", "shifted", "invalid", "malformed"]) {
+    try {
+      const part = await readStudy(cdn + name + ".m4s" + signed, signal, {
+        start: 2,
+        length: 4,
+      });
+      await helper.upload("lecture", name, part, signal);
+    } catch (e) {
+      checkPrivate(e.message);
+      check(/requested media range/.test(e.message), "wrong 206 error");
+      rangeErrors.push(name);
+    }
   }
   helper.close();
 }
@@ -79,8 +85,8 @@ export async function run(broker) {
   const bridge = window.__zenrichArchive;
   bridge.start({ kind: "collect", id: "lecture" });
   const files = [];
-  let data = "",
-    shortLength = null;
+  const invalidCommits = [];
+  let data = "";
   const rejected = new Set();
   for (;;) {
     const request = bridge.take();
@@ -97,8 +103,19 @@ export async function run(broker) {
     let value;
     if (["get", "read", "close"].includes(op)) {
       value = JSON.parse(await broker(op, args));
-      check(!value?.error, "broker failed: " + value?.error);
-      if (op === "get" && args.range && value.status !== 206)
+      if (value?.error) {
+        checkPrivate(value.error);
+        bridge.resolve(id, { error: value.error });
+        continue;
+      }
+      if (
+        op === "get" &&
+        args.range &&
+        (value.status !== 206 ||
+          /^\/(shifted|invalid|malformed)\.m4s$/.test(
+            new URL(args.url).pathname,
+          ))
+      )
         rejected.add(value.id);
       if (op === "read") check(!rejected.has(args.id), "read rejected body");
       if (op === "close") rejected.delete(args.id);
@@ -111,8 +128,8 @@ export async function run(broker) {
         data += atob(args.params.data);
       }
       if (args.method === "commit-file") {
-        if (args.params.file === "short") shortLength = data.length;
-        else files.push(data);
+        if (args.params.file.startsWith("segment-")) files.push(data);
+        else invalidCommits.push([args.params.file, data.length]);
       }
     }
     bridge.resolve(id, { value });
@@ -128,5 +145,5 @@ export async function run(broker) {
     "incorrect segment bytes",
   );
   check(rejected.size === 0, "rejected response left open");
-  return JSON.stringify({ shortLength });
+  return JSON.stringify({ invalidCommits, rangeErrors });
 }

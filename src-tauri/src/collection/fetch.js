@@ -26,7 +26,7 @@ try {
     transfer.reader = response.body?.getReader();
     return JSON.stringify({
       id, status: response.status, url: fixtureOrigin ? args.url : response.url,
-      headers: Object.fromEntries(["content-type", "content-disposition", "retry-after"].flatMap(name => {
+      headers: Object.fromEntries(["content-type", "content-disposition", "content-range", "retry-after"].flatMap(name => {
         const value = response.headers.get(name); return value === null ? [] : [[name, value]];
       })),
     });
