@@ -8,14 +8,13 @@ import re
 import subprocess
 import threading
 import unittest
-from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import gi
 gi.require_version("WebKit2", "4.1")
 from gi.repository import GLib, WebKit2
 
-from server import Cdn, ROOT, Server
+from server import Cdn, LoopbackServer, ROOT, Server
 
 # Guard bytes surround both the map and the media. The first segment is
 # longer than a broker chunk, the second uses an implicit offset.
@@ -147,8 +146,7 @@ def run(study, cdn):
 class SignedHls(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        with ThreadingHTTPServer(("127.0.0.1", 0), Study) as study, \
-                ThreadingHTTPServer(("127.0.0.1", 0), Media) as cdn:
+        with LoopbackServer(0, Study) as study, LoopbackServer(0, Media) as cdn:
             cdn.reads, cdn.leaked = [], False
             for server in (study, cdn):
                 threading.Thread(target=server.serve_forever, daemon=True).start()

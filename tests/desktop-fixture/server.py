@@ -5,9 +5,22 @@ import sys
 import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import urlsplit
 
 LECTURE = os.environ.get('ZENRICH_FIXTURE_LECTURE')
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    def __init__(self, port, handler):
+        super().__init__(("127.0.0.1", port), handler)
+
+    def server_bind(self):
+        # HTTPServer looks up the address before listening. That took 35 s
+        # on hosted macOS (run 50608928130). Both origins use numeric URLs.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
 
 HTML = '''<!doctype html><meta charset=utf-8><title>Synthetic Study sign-in</title>
 <h1>Synthetic Study fixture</h1><p>Test session, no real account</p><a href="/page2">Next</a>
@@ -147,7 +160,7 @@ class Cdn(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    cdn = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Cdn)
+    cdn = LoopbackServer(int(sys.argv[2]), Cdn)
     threading.Thread(target=cdn.serve_forever, daemon=True).start()
-    server=ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),Server)
+    server = LoopbackServer(int(sys.argv[1]), Server)
     server.serve_forever()
