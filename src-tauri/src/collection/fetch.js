@@ -11,9 +11,16 @@ try {
     const transfer = { id, controller, reader: null, remaining: null };
     globalThis.__zenrichTransfer = transfer;
     const logical = new URL(args.url);
-    const target = fixtureOrigin ? fixtureOrigin + logical.pathname + logical.search : args.url;
+    // Only Study's pages and API sign in with the session cookie and allow
+    // credentialed CORS. Its CloudFront media and attachment hosts authorize
+    // by the signed query and answer `Access-Control-Allow-Origin: *`, which
+    // the engine refuses for credentialed reads (measured 2026-12-20), so
+    // they are read without cookies.
+    const session = ["www.nnn.ed.nico", "nnn.ed.nico", "api.nnn.ed.nico"].includes(logical.hostname);
+    const origin = fixtureOrigin && (session ? fixtureOrigin : fixtureCdnOrigin);
+    const target = origin ? origin + logical.pathname + logical.search : args.url;
     const response = await fetch(target, {
-      method: "GET", credentials: "include", cache: "no-store",
+      method: "GET", credentials: session ? "include" : "omit", cache: "no-store",
       redirect: "error", headers, signal: controller.signal,
     });
     transfer.reader = response.body?.getReader();
@@ -45,6 +52,10 @@ try {
     return JSON.stringify({done:false,data:btoa(binary)});
   }
   return JSON.stringify({error:"unsupported"});
-} catch {
-  return JSON.stringify({error:"read"});
+} catch (error) {
+  // Fixed codes only: engine messages can carry a signed address. A refused
+  // request (CORS, redirect, offline) rejects the fetch with a TypeError.
+  return JSON.stringify({
+    error: error?.name === "AbortError" ? "aborted" : op === "get" && error?.name === "TypeError" ? "blocked" : "read",
+  });
 }

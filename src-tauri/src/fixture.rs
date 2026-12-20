@@ -8,6 +8,15 @@ pub fn origin() -> Option<String> {
     let port: u16 = std::env::var("ZENRICH_FIXTURE_PORT").ok()?.parse().ok()?;
     Some(format!("http://127.0.0.1:{port}"))
 }
+/// A second origin standing in for Study's CloudFront hosts, which answer
+/// `Access-Control-Allow-Origin: *` and authorize by the signed query.
+pub fn cdn_origin() -> Option<String> {
+    let port: u16 = std::env::var("ZENRICH_FIXTURE_CDN_PORT")
+        .ok()?
+        .parse()
+        .ok()?;
+    Some(format!("http://127.0.0.1:{port}"))
+}
 pub fn allowed(url: &Url) -> bool {
     origin().is_some_and(|origin| url.origin().ascii_serialization() == origin)
         && url.username().is_empty()
@@ -139,7 +148,7 @@ fn press(app: &AppHandle, view: &Webview, letter: char) {
     }
 }
 /// Saved Study runs, read from the workspace database.
-const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')}}))})().catch(e=>window.__runs={error:String(e)})";
+const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')&&r.checkpoint.context.prompt.includes('Synthetic CDN attachment text.')}}))})().catch(e=>window.__runs={error:String(e)})";
 fn study_runs(main: &Webview) -> Result<Value, String> {
     main.eval(STUDY_RUNS).map_err(|_| "read runs")?;
     wait(main, "JSON.stringify(window.__runs)")
@@ -217,7 +226,11 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         || run["quizzes"] != true
         || run["chapters"] != serde_json::json!(["/courses/1/chapters/2"])
         || run["context"]
-            != serde_json::json!({"status": "ready", "sources": ["Short video"], "sent": true})
+            != serde_json::json!({"status": "ready", "sources": [
+                "Short video",
+                "Short video · Materials 1",
+                "Short video · Materials 1 · Page or attachment 1"
+            ], "sent": true})
         || !run["session"]
             .as_str()
             .is_some_and(|s| s.starts_with("desktop-"))

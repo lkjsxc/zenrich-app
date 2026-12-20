@@ -51,6 +51,7 @@ fn local_runtime(url: &Url, main: &Url) -> bool {
 fn request_fetch(world: &mut Isolated, op: &str, args: &Value) -> Result<Value, String> {
     // Validate every target before passing it to the browser, even though the
     // local collector already validates the same URLs.
+    let mut host = None;
     if op == "get" {
         let url = args
             .get("url")
@@ -58,7 +59,8 @@ fn request_fetch(world: &mut Isolated, op: &str, args: &Value) -> Result<Value, 
             .and_then(|s| Url::parse(s).ok())
             .filter(study_url)
             .ok_or("Unsupported Study source.")?;
-        let _ = url;
+        // Only the validated Study host is named in errors, never a path or query.
+        host = url.host_str().map(str::to_owned);
         if let Some(range) = args.get("range").filter(|v| !v.is_null()) {
             let start = range
                 .get("start")
@@ -79,24 +81,33 @@ fn request_fetch(world: &mut Isolated, op: &str, args: &Value) -> Result<Value, 
     // The code is packaged, not supplied by remote content. The engine
     // enforces normal CORS and CSP; unsupported redirects fail closed.
     #[cfg(not(all(debug_assertions, feature = "browser-fixture")))]
-    let fixture_origin: Option<String> = None;
+    let fixture_origins: [Option<String>; 2] = [None, None];
     #[cfg(all(debug_assertions, feature = "browser-fixture"))]
-    let fixture_origin = crate::fixture::origin();
-    let fixture = serde_json::to_string(&fixture_origin).unwrap();
+    let fixture_origins = [crate::fixture::origin(), crate::fixture::cdn_origin()];
+    let fixture = serde_json::to_string(&fixture_origins[0]).unwrap();
+    let cdn = serde_json::to_string(&fixture_origins[1]).unwrap();
     let body = format!(
-        "const op = {operation}; const args = {input}; const fixtureOrigin = {fixture};\n{}",
+        "const op = {operation}; const args = {input}; const fixtureOrigin = {fixture}; const fixtureCdnOrigin = {cdn};\n{}",
         include_str!("fetch.js")
     );
     let value = world.evaluate(body)?;
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         // Only fixed error codes are returned from the isolated world.
-        return Err(match error {
-            "authentication" => "Open ZEN Study in Zenrich and sign in, then retry.",
-            "expired" => "Download expired. Choose Resume.",
-            _ => "Study refused this read. Open ZEN Study in Zenrich, check that you are signed in, then retry.",
-        }.into());
+        return Err(read_error(error, host.as_deref()));
     }
     Ok(value)
+}
+
+fn read_error(code: &str, host: Option<&str>) -> String {
+    match (code, host) {
+        ("authentication", _) => "Open ZEN Study in Zenrich and sign in, then retry.".into(),
+        ("expired", _) => "Download expired. Choose Resume.".into(),
+        ("aborted", _) => "The read was interrupted. Choose Resume.".into(),
+        ("blocked", Some(host)) => format!(
+            "The Study server {host} did not allow this read (a redirect, a cross-origin rule or no network). Check your connection, then choose Resume."
+        ),
+        _ => "Study refused this read. Open ZEN Study in Zenrich, check that you are signed in, then retry.".into(),
+    }
 }
 
 fn clean_message(value: &str) -> String {
@@ -402,6 +413,17 @@ pub fn stop(app: &AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refused_reads_name_only_the_study_host() {
+        let message = read_error("blocked", Some("cdn-private.nnn.ed.nico"));
+        assert!(message.contains("cdn-private.nnn.ed.nico") && !message.contains("://"));
+        assert!(!message.contains("signed in"));
+        assert!(read_error("blocked", None).contains("signed in"));
+        assert_eq!(
+            read_error("aborted", None),
+            "The read was interrupted. Choose Resume."
+        );
+    }
     #[test]
     fn only_local_speech_tasks_run_without_study() {
         assert!(!needs_study(&Task::PrepareSpeech));

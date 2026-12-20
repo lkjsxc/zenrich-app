@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -86,7 +87,9 @@ class Server(BaseHTTPRequestHandler):
                 # The synthetic chapter page: a watched lecture, then its quiz.
                 data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},{"id":2,"title":"Four-choice practice","resource_type":"exercise"}]}}
             elif path=="/v2/material/courses/1/chapters/2/movies/1":
-                data={"progress_status":"passed","permissions":{"section_use":{"active":True}},"videos":[],"references":[]}
+                # The lecture's materials page lives on www and embeds an
+                # attachment on the CDN, as real Study references do.
+                data={"progress_status":"passed","permissions":{"section_use":{"active":True}},"videos":[],"references":[{"content_urls":["https://www.nnn.ed.nico/reference.html?signature=FIXTURE_SIGNED_MARKER"]}]}
             elif path=="/v2/material/courses/42/chapters/7":
                 data={"chapter":{"id":7,"title":"Chapter one","outline":"Synthetic outline","sections":[{"id":8,"title":"Completed lecture","resource_type":"movie","passed":True,"content_available":bool(LECTURE)},{"id":9,"title":"Synthetic handout","resource_type":"text","content_available":True,"content_url":"https://www.nnn.ed.nico/fixture.txt?signature=FIXTURE_SIGNED_MARKER"}]}}
             elif LECTURE and path == "/v2/material/courses/42/chapters/7/movies/8":
@@ -97,11 +100,12 @@ class Server(BaseHTTPRequestHandler):
                         "url": "https://cdn-private.nnn.ed.nico/lecture.mp4?signature=FIXTURE_SIGNED_MARKER"
                     }}}],
                 }
-            elif LECTURE and path == "/lecture.mp4":
-                print("FIXTURE_LECTURE_DOWNLOAD", flush=True)
+            elif path == "/reference.html":
                 data = None
-                kind = "video/mp4"
-                body = Path(LECTURE).read_bytes()
+                kind = "text/html; charset=utf-8"
+                body = ('<!doctype html><meta charset=utf-8><title>Lecture materials</title>'
+                        '<p>Synthetic reference page.</p>'
+                        '<iframe src="https://cdn-private.nnn.ed.nico/attachment.txt?Signature=FIXTURE_SIGNED_MARKER"></iframe>').encode()
             elif path=="/handout-download":
                 body=b"Synthetic downloaded handout."
                 self.send_response(200)
@@ -115,5 +119,30 @@ class Server(BaseHTTPRequestHandler):
             if data is not None:body=json.dumps(data).encode()
             self.send_response(status)
         self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body)
+class Cdn(BaseHTTPRequestHandler):
+    """Study's CloudFront hosts: the signed query authorizes the read and
+    every response answers `Access-Control-Allow-Origin: *` without
+    credentials (measured on cdn-private.nnn.ed.nico, 2026-12-20)."""
+    def log_message(self, *_): pass
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if self.headers.get("Cookie"):
+            print("FIXTURE_CDN_COOKIE", flush=True)
+        if "ignature=FIXTURE_SIGNED_MARKER" not in url.query:
+            body, status, kind = b"AccessDenied", 403, "application/xml"
+        elif url.path == "/attachment.txt":
+            print("FIXTURE_CDN_READ", flush=True)
+            body, status, kind = b"Synthetic CDN attachment text.", 200, "text/plain"
+        elif LECTURE and url.path == "/lecture.mp4":
+            print("FIXTURE_LECTURE_DOWNLOAD", flush=True)
+            body, status, kind = Path(LECTURE).read_bytes(), 200, "video/mp4"
+        else:
+            body, status, kind = b"NoSuchKey", 404, "application/xml"
+        self.send_response(status)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+cdn = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Cdn)
+threading.Thread(target=cdn.serve_forever, daemon=True).start()
 server=ThreadingHTTPServer(("127.0.0.1",int(sys.argv[1])),Server)
 server.serve_forever()

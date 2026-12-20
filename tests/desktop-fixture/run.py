@@ -41,12 +41,14 @@ def main():
         legacy = archive / "legacy" / "legacy.txt"
         legacy.parent.mkdir(parents=True)
         legacy.write_text("0.6.3 archive\n", encoding="utf-8")
-        with socket.socket() as sock:
+        with socket.socket() as sock, socket.socket() as cdn_sock:
             sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+            cdn_sock.bind(("127.0.0.1", 0))
+            port, cdn_port = sock.getsockname()[1], cdn_sock.getsockname()[1]
         env.update(
             ZENRICH_DATA_DIR=str(archive.parent),
             ZENRICH_FIXTURE_PORT=str(port),
+            ZENRICH_FIXTURE_CDN_PORT=str(cdn_port),
             ZENRICH_FIXTURE_PYTHON=sys.executable,
             ZENRICH_FIXTURE_HELPER=str(ROOT / "tests" / "desktop-fixture" / "quiz_helper.py"),
             WEBKIT_DISABLE_COMPOSITING_MODE="1",
@@ -59,7 +61,7 @@ def main():
             cmd = ["xvfb-run", "-a", "-s", "-screen 0 1440x1000x24", *cmd]
         with (directory / "server.log").open("w+") as log:
             server = subprocess.Popen(
-                [sys.executable, str(ROOT / "tests" / "desktop-fixture" / "server.py"), str(port)],
+                [sys.executable, str(ROOT / "tests" / "desktop-fixture" / "server.py"), str(port), str(cdn_port)],
                 cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
             )
             try:
@@ -83,6 +85,8 @@ def main():
                 log.seek(0)
                 requests = log.read()
                 assert "FIXTURE_REDIRECT_FOLLOWED" not in requests, "redirect was followed"
+                assert "FIXTURE_CDN_READ" in requests, "CDN attachment was not read"
+                assert "FIXTURE_CDN_COOKIE" not in requests, "session cookie sent to the CDN"
                 if lecture:
                     assert requests.count("FIXTURE_LECTURE_DOWNLOAD") == 1, "expected one media read"
                     assert not (archive.parent / "ndlocr-lite").exists(), "unexpected OCR setup"
@@ -91,7 +95,7 @@ def main():
                     with wave.open(str(audio), "rb") as wav:
                         assert wav.getparams()[:3] == (1, 2, 16000) and wav.getnframes() > 0
                         print(f"Local lecture audio: {wav.getnframes() / wav.getframerate():.3f} s")
-                print("Fixture legacy archive preserved; synthetic signed marker absent; redirect refused.")
+                print("Fixture legacy archive preserved; synthetic signed marker absent; redirect refused; CDN read without cookies.")
             finally:
                 server.terminate()
                 server.wait(timeout=10)
