@@ -182,7 +182,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         "JSON.stringify(document.body?.innerText.includes('Four-choice practice') || null)",
     )
     .map_err(|e| format!("chapter page: {e}"))?;
-    main.eval("document.querySelector('.browser-study-toggle').click()")
+    main.eval("document.querySelector('button[aria-label=\"Study helper\"]').click()")
         .map_err(|_| "open study panel")?;
     let listed = wait(
         main,
@@ -205,7 +205,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         return Err(format!("study panel layout: viewport {beside} page {page}"));
     }
     screenshot("study-panel.png");
-    main.eval("[...document.querySelectorAll('.browser-side[data-side=study] button')].find(b=>b.textContent.includes('Start new run')).click()")
+    main.eval("document.querySelector('.browser-side[data-side=study] .study-start-button').click()")
         .map_err(|_| "start run")?;
     // Pacing keeps 10 s between page actions: course page, chapter, video,
     // quiz, answer. Allow for all of them and the lecture preparation.
@@ -228,8 +228,8 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         || run["context"]
             != serde_json::json!({"status": "ready", "sources": [
                 "Short video",
-                "Short video · Materials 1",
-                "Short video · Materials 1 · Page or attachment 1"
+                "Short video · Lecture materials",
+                "Short video · Lecture materials · Document"
             ], "sent": true})
         || !run["session"]
             .as_str()
