@@ -4,7 +4,8 @@ import { parseCitations, type Citation, type Evidence } from "../citations";
 import { isLocalProvider } from "../local-provider";
 import { systemPrompt } from "../providers";
 import { StudyTools, type ToolResult, type Library } from "./materials";
-import type { Call, Delta, Message, Reply } from "./protocol";
+import type { Call, Delta, Reply } from "./protocol";
+import { runStudyLoop } from "./pi";
 import { connect, ToolsUnsupported } from "./transport";
 
 export {
@@ -178,7 +179,7 @@ export class StudyAgent {
       Math.min(budget / 4, budget - message.length),
     );
     const pending: ChatTurn[] = [{ role: "user", text: message }];
-    const history: Message[] = [...prior, ...pending];
+    const history: ChatTurn[] = [...prior, ...pending];
     let room =
       budget - message.length - prior.reduce((n, t) => n + t.text.length, 0);
     const evidence: Evidence[] = [];
@@ -188,7 +189,7 @@ export class StudyAgent {
     let auto = 0;
     const execute = async (call: Call, cap: number, automatic = false) => {
       signal.throwIfAborted();
-      emit({ type: "tool_start", call, automatic });
+      if (automatic) emit({ type: "tool_start", call, automatic });
       signal.throwIfAborted();
       const key = signature(call);
       let result: ToolResult;
@@ -210,7 +211,7 @@ export class StudyAgent {
         );
       }
       signal.throwIfAborted();
-      emit({ type: "tool_end", call, automatic, result });
+      if (automatic) emit({ type: "tool_end", call, automatic, result });
       signal.throwIfAborted();
       evidence.push(...result.ranges);
       return result;
@@ -262,72 +263,80 @@ export class StudyAgent {
       );
     if (local && tools.materials.length) await search();
 
-    let step = 0;
-    while (true) {
-      signal.throwIfAborted();
-      if (this.steering.length) {
-        const steer = {
-          role: "user" as const,
-          text: this.steering.splice(0).join("\n"),
-        };
-        room -= steer.text.length;
-        history.push(steer);
-        pending.push(steer);
-      }
-      if (room < 0) throw new Error("context_limit");
-      const enabled = remaining > 0 && callsLeft > 0 && room >= 256;
-      let reply: Reply;
-      try {
-        reply = await request(history, enabled, (delta) => {
-          signal.throwIfAborted();
-          emit({ ...delta, step });
-        });
-      } catch (error) {
-        if (!(error instanceof ToolsUnsupported) || step !== 0 || !enabled)
-          throw error;
-        remaining = 0;
-        if (tools.materials.length) await search();
-        continue;
-      }
-      signal.throwIfAborted();
-      step++;
-      if (!reply.calls.length) {
-        if (this.steering.length && step < 9) {
-          history.push({ role: "assistant", text: reply.text });
-          room -= reply.text.length;
-          continue;
-        }
-        const citations = parseCitations(reply.text, tools.materials, evidence);
-        const answer = { text: reply.text, citations };
-        emit({ type: "citations_update", citations });
+    let cap = 0;
+    let fresh = true;
+    let initialRequest = true;
+    const text = await runStudyLoop({
+      provider: this.provider,
+      signal,
+      seed: history,
+      emit,
+      steer: () => {
+        if (!this.steering.length) return;
+        const text = this.steering.splice(0).join("\n");
+        pending.push({ role: "user", text });
+        return text;
+      },
+      request: async (transcript, delta) => {
         signal.throwIfAborted();
-        this.history.push(...pending, { role: "assistant", text: reply.text });
-        return answer;
-      }
-      if (!enabled || reply.calls.length > callsLeft)
-        throw new Error("tool_limit");
-      remaining--;
-      callsLeft -= reply.calls.length;
-      room -= JSON.stringify(reply.blocks).length;
-      if (room < reply.calls.length * 32) throw new Error("context_limit");
-      const results: string[] = [];
-      let fresh = false;
-      for (const call of reply.calls) {
-        const share = Math.floor(room / (reply.calls.length - results.length));
-        const result = await execute(
-          call,
-          Math.min(
+        // A rejected tool schema can add evidence after Pi snapshots the seed.
+        transcript[prior.length] = history[prior.length];
+        room =
+          budget -
+          transcript.reduce(
+            (n, m) =>
+              n +
+              ("role" in m
+                ? m.text.length
+                : JSON.stringify(m.reply.blocks).length +
+                  m.results.reduce((n, r) => n + r.length, 0)),
+            0,
+          );
+        if (room < 0) throw new Error("context_limit");
+        const enabled = fresh && remaining > 0 && callsLeft > 0 && room >= 256;
+        let reply: Reply;
+        try {
+          reply = await request(transcript, enabled, delta);
+        } catch (error) {
+          if (
+            !(error instanceof ToolsUnsupported) ||
+            !initialRequest ||
+            !enabled
+          )
+            throw error;
+          remaining = 0;
+          if (tools.materials.length) await search();
+          transcript[prior.length] = history[prior.length];
+          reply = await request(transcript, false, delta);
+        }
+        initialRequest = false;
+        signal.throwIfAborted();
+        if (reply.calls.length) {
+          if (!enabled || remaining <= 0 || reply.calls.length > callsLeft)
+            throw new Error("tool_limit");
+          remaining--;
+          callsLeft -= reply.calls.length;
+          room -= JSON.stringify(reply.blocks).length;
+          const share = Math.floor(room / reply.calls.length);
+          if (share < 32) throw new Error("context_limit");
+          cap = Math.min(
             share - 16,
             remaining ? Math.max(128, Math.floor(room / 2)) : 4000,
-          ),
-        );
-        const output = result.text + (result.truncated ? "\n[truncated]" : "");
-        results.push(output);
-        room -= output.length;
+          );
+          fresh = false;
+        }
+        return reply;
+      },
+      execute: async (call) => {
+        const result = await execute(call, cap);
         if (!result.error) fresh = true;
-      }
-      history.push({ reply, results });
-      if (!fresh) remaining = 0;
-    }
+        return result;
+      },
+    });
+    const citations = parseCitations(text, tools.materials, evidence);
+    emit({ type: "citations_update", citations });
+    signal.throwIfAborted();
+    this.history.push(...pending, { role: "assistant", text });
+    return { text, citations };
   }
 }

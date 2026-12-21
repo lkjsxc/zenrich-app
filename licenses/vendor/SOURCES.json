@@ -1,4 +1,5 @@
 {
+  "pi/LICENSE": "https://raw.githubusercontent.com/earendil-works/pi/v1.10.0/LICENSE",
   "local-ai/LICENSE.OpenMDW-1.1": "https://raw.githubusercontent.com/OpenMDW/OpenMDW/main/1.1/LICENSE.OpenMDW-1.1",
   "local-ai/llama.cpp-LICENSE": "https://github.com/ggml-org/llama.cpp/releases/download/b13361/llama-b13361-bin-ubuntu-x64.tar.gz",
   "onnxruntime/LICENSE": "https://raw.githubusercontent.com/microsoft/onnxruntime/8d85527a010e294a26b274749f74294b2a32cec5/LICENSE",

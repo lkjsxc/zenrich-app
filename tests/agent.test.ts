@@ -284,6 +284,23 @@ describe("stream failures and cancellation", () => {
     expect(body(0).stream).toBe(true);
     expect(body(1).stream).toBe(false);
   });
+  it("keeps fallback evidence when steering the same answer", async () => {
+    const agent = new StudyAgent(p);
+    reply(
+      new Response("tools not supported", { status: 422 }),
+      answer("draft"),
+      answer("[S1:2]"),
+    );
+    const [a] = await agent.run("質量", library, {
+      onEvent(event) {
+        if (event.type === "text_delta" && event.step === 0)
+          agent.steer("cite");
+      },
+    });
+    expect(body(2).messages[1].content).toContain("L2: 質量");
+    expect(body(2).messages.at(-1).content).toBe("cite");
+    expect(a.citations[0].verified).toBe(true);
+  });
   it("replaces rejected tools with bounded initial evidence on the same endpoint", async () => {
     reply(
       new Response("tools not supported", { status: 422 }),
@@ -308,6 +325,28 @@ describe("stream failures and cancellation", () => {
     await expect(agent.run("a", library)).rejects.toThrow("incomplete");
     expect(agent.messages).toEqual([]);
     expect(http).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Pi tool validation", () => {
+  it("normalizes string line numbers before the typed executor sees them", async () => {
+    reply(
+      call("read_material", { noteId: note.id, startLine: "2", endLine: "2" }),
+      answer("[S1 L2]"),
+    );
+    const [a] = await new StudyAgent(p).run("a", library);
+    expect(body(1).messages.at(-1).content).toContain("L2: 質量");
+    expect(body(1).messages.at(-1).content).not.toContain("L3:");
+    expect(a.citations[0].verified).toBe(true);
+  });
+  it("bounds Pi validation errors without echoing model arguments", async () => {
+    reply(call("read_material", { startLine: 0 }), answer("ok"));
+    await new StudyAgent(p).run("a", library, { onEvent });
+    expect(body(1).tools).toBeUndefined();
+    expect(body(1).messages.at(-1).content).toBe("invalid_tool_call");
+    expect(events.find((e) => e.type === "tool_end")?.result.error).toBe(
+      "invalid_tool_call",
+    );
   });
 });
 
