@@ -5,6 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import {
   citationKey,
   citationPattern,
+  splitCitations,
   type Citation,
 } from "../../ai/citations";
 import { lineLabel } from "./activity";
@@ -176,6 +177,7 @@ export function Rich({
   /** Shown after the last word, such as the streaming caret. */
   tail?: ReactNode;
 }) {
+  text = splitCitations(text);
   const ctx: Context = {
     byKey: citationsByKey(text, citations),
     onCite,

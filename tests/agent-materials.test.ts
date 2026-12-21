@@ -5,6 +5,7 @@ import {
   linesOf,
   numbered,
   parseCitations,
+  splitCitations,
 } from "../src/ai/citations";
 
 const note = {
@@ -87,6 +88,34 @@ describe("line coordinates", () => {
       [0, 0],
       [1, 1],
       [2, 4],
+    ]);
+  });
+});
+
+describe("compound citation markers", () => {
+  it("splits lists of ranges in one bracket into single markers", () => {
+    expect(splitCitations("同意です[S2 L2, L9]。")).toBe(
+      "同意です[S2 L2][S2 L9]。",
+    );
+    expect(splitCitations("[S1 L5-L7、L9–L10; S2: 3]")).toBe(
+      "[S1 L5-L7][S1 L9-L10][S2 L3]",
+    );
+    expect(splitCitations("[S1, S2 L4]")).toBe("[S1][S2 L4]");
+    // Not entirely citations: left as written.
+    for (const text of ["[a, b]", "[S1 L2, see below]", "[L3, L4]", "[S1 L2]"])
+      expect(splitCitations(text)).toBe(text);
+  });
+  it("parses and verifies every range of a compound marker", () => {
+    const citations = parseCitations(
+      "[S1 L3, L4] [S1 L1; L9]",
+      tools.materials,
+      [{ noteId: note.id, startLine: 1, endLine: 4 }],
+    );
+    expect(citations.map((c) => [c.startLine, c.endLine, c.verified])).toEqual([
+      [3, 3, true],
+      [4, 4, true],
+      [1, 1, true],
+      [5, 5, false],
     ]);
   });
 });

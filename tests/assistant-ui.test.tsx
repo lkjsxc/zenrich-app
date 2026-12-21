@@ -11,7 +11,8 @@ import { AppContext, type AppContextType } from "../src/ui/context";
 import { db, newNote } from "../src/core/db";
 import { Assistant, resetChat } from "../src/modules/Assistant";
 import { locate, type Target } from "../src/ai/assistant-session";
-import { blocks } from "../src/ui/assistant/Rich";
+import { blocks, Rich } from "../src/ui/assistant/Rich";
+import { parseCitations, type Material } from "../src/ai/citations";
 import { describe as describeStep, merge } from "../src/ui/assistant/activity";
 import type { ChatFocus } from "../src/ai/chat";
 
@@ -535,6 +536,37 @@ describe("assistant presentation helpers", () => {
       { noteId: "a", startLine: 1, endLine: 6 },
       { noteId: "b", startLine: 1, endLine: 1 },
     ]);
+  });
+  it("renders each range of a compound marker as its own line chip", async () => {
+    const lecture = {
+      id: "lec",
+      title: "第3回 講義",
+      course: "倫理",
+      sourceUrl: "",
+      updatedAt: 1,
+      body: "今日は同意です。\n二行目\n同意を記録します。",
+    };
+    const materials: Material[] = [
+      { ref: "S1", note: lecture, lines: lecture.body.split("\n") },
+    ];
+    const text = "同意を記録します[S1 L1, L3]。";
+    const citations = parseCitations(text, materials, [
+      { noteId: "lec", startLine: 1, endLine: 3 },
+    ]);
+    const host = document.createElement("div");
+    const r = createRoot(host);
+    await act(async () => r.render(<Rich text={text} citations={citations} />));
+    expect(
+      [...host.querySelectorAll(".cite")].map((c) => [
+        c.className,
+        c.textContent,
+      ]),
+    ).toEqual([
+      ["cite verified", "S1L1"],
+      ["cite verified", "S1L3"],
+    ]);
+    expect(host.textContent).not.toContain("[");
+    await act(async () => r.unmount());
   });
   it("reads light Markdown into blocks, keeping an unclosed fence as code", () => {
     expect(blocks("# 見出し\n- a\n- b\n\n1. c\n> q\n```\ncode")).toEqual([

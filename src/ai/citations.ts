@@ -49,6 +49,39 @@ export function numbered({ text, startLine }: Passage) {
 export const citationPattern = () =>
   /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
 
+const single =
+  /^([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
+const sameSource = /^L(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
+
+/**
+ * Models often list several ranges in one bracket: [S2 L2, L9] or
+ * [S1 L5; S2 L3-L4]. Rewrite each such list as adjacent single markers
+ * ([S2 L2][S2 L9]) so every range is parsed, checked and clickable. Brackets
+ * that are not entirely citations are left alone.
+ */
+export function splitCitations(text: string) {
+  return text.replace(/\[([^\[\]\n]{1,400})\]/g, (whole, body: string) => {
+    const parts = body.trim().split(/\s*[,;、，；]\s*/);
+    if (parts.length < 2) return whole;
+    const out: string[] = [];
+    let ref = "";
+    for (const part of parts) {
+      const full = single.exec(part);
+      const short = full ? null : sameSource.exec(part);
+      const bare = /^S\d+$/i.test(part);
+      if (full) ref = full[1];
+      else if (bare) {
+        ref = part;
+        out.push(`[${part}]`);
+        continue;
+      } else if (!short || !ref) return whole;
+      const [first, last] = full ? [full[2], full[3]] : [short![1], short![2]];
+      out.push(`[${ref} L${first}${last ? `-L${last}` : ""}]`);
+    }
+    return out.join("");
+  });
+}
+
 /** The key parseCitations deduplicates on, in the order citations appear. */
 export function citationKey(
   id: string | undefined,
@@ -70,7 +103,9 @@ export function parseCitations(
   const ids = new Map(materials.map((m) => [m.note.id, m]));
   const citations: Citation[] = [];
   const seen = new Set<string>();
-  for (const [, id, first, last, bare] of text.matchAll(citationPattern())) {
+  for (const [, id, first, last, bare] of splitCitations(text).matchAll(
+    citationPattern(),
+  )) {
     const ref = id ?? bare;
     const source = refs.get(ref.toUpperCase()) ?? ids.get(ref);
     const note = source?.note;
