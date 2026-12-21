@@ -42,7 +42,13 @@ function Chip({ marker, ctx }: { marker: RegExpMatchArray; ctx: Context }) {
   const [, id, first, last, bare] = marker;
   const c = ctx.byKey.get(citationKey(id, first, last, bare));
   const ref = (id ?? bare ?? "").slice(0, 24);
-  const range = first ? lineLabel(Number(first), Number(last ?? first)) : "";
+  // A checked chip shows the checked lines (blank edges trimmed).
+  const range =
+    c && !ctx.provisional && c.verified
+      ? citeLabel(c)
+      : first
+        ? lineLabel(Number(first), Number(last ?? first))
+        : "";
   if (ctx.provisional || !c)
     return (
       <span className="cite pending" title="Checked when the answer finishes">

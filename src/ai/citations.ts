@@ -11,6 +11,9 @@ export type Citation = Omit<Evidence, "offset"> &
     verified: boolean;
   };
 
+/** How much of a long line a search hit shows the assistant, from its offset. */
+export const HIT_CHARS = 240;
+
 export function linesOf(body: string) {
   return body.split(/\r?\n/);
 }
@@ -161,7 +164,8 @@ export function parseCitations(
           ? source.lines
               .slice(startLine - 1, Math.min(endLine, startLine + 99))
               .join("\n")
-              .slice(offset, offset + 2000)
+              // At a hit, the excerpt is the part the assistant was shown.
+              .slice(offset, offset + (offset ? HIT_CHARS : 2000))
           : "",
     });
     if (citations.length >= 100) break;

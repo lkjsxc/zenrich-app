@@ -13,6 +13,8 @@ const MORE = 200;
 // A long single-line transcript shows this much text around the cited part.
 const LONG_LINE = 4000;
 const WINDOW = 1500;
+// A cited line this long wraps many times: mark the cited part, not all of it.
+const WRAPS = 800;
 
 export function SourceViewer({
   target,
@@ -91,15 +93,22 @@ export function SourceViewer({
     const first = hit && n === found.startLine;
     let content: ReactNode = text || " ";
     let marked = false;
-    if (hit && text.length > LONG_LINE) {
+    const long = text.length > LONG_LINE;
+    const wraps =
+      hit &&
+      found.startLine === found.endLine &&
+      text.length > WRAPS &&
+      target.excerpt.length < text.length;
+    if (hit && (long || wraps)) {
       // Find the cited part inside a long line, then trim around it.
       const probe = target.excerpt.slice(0, 200);
       const at = probe ? text.indexOf(probe) : -1;
       const start = at >= 0 ? at : 0;
       const end =
         at >= 0 ? Math.min(text.length, at + target.excerpt.length) : 0;
-      const lo = whole ? 0 : Math.max(0, start - WINDOW);
-      const hi = whole ? text.length : Math.min(text.length, end + WINDOW);
+      const lo = whole || !long ? 0 : Math.max(0, start - WINDOW);
+      const hi =
+        whole || !long ? text.length : Math.min(text.length, end + WINDOW);
       marked = first && end > start;
       content = (
         <>
@@ -122,7 +131,7 @@ export function SourceViewer({
         className={
           "source-line" +
           (hit ? " hit" : "") +
-          (text.length > LONG_LINE ? " long" : "")
+          (long || (wraps && marked) ? " long" : "")
         }
         ref={first && !marked ? (el) => void (mark.current = el) : undefined}
       >

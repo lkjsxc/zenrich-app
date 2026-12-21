@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { grams, type ChatFocus, type ChatNote } from "../chat";
-import { linesOf, type Material, type Evidence } from "../citations";
+import { HIT_CHARS, linesOf, type Material, type Evidence } from "../citations";
 
 export type Library = {
   notes: readonly (ChatNote & { archivedAt?: number })[];
@@ -244,8 +244,8 @@ export class StudyTools {
         const begin = Math.max(0, offset - 80);
         const excerpt =
           (begin ? "…" : "") +
-          line.slice(begin, begin + 240) +
-          (line.length > begin + 240 ? "…" : "");
+          line.slice(begin, begin + HIT_CHARS) +
+          (line.length > begin + HIT_CHARS ? "…" : "");
         const n = index + 1;
         if (!append(this.header(material) + `\nL${n}: ${excerpt}\n`)) break;
         result.ranges.push({

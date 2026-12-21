@@ -11,6 +11,8 @@ import { AppContext, type AppContextType } from "../src/ui/context";
 import { db, newNote } from "../src/core/db";
 import { Assistant, resetChat } from "../src/modules/Assistant";
 import { locate, type Target } from "../src/ai/assistant-session";
+import { SourceViewer } from "../src/ui/assistant/SourceViewer";
+import { StudyTools } from "../src/ai/agent";
 import { blocks, Rich } from "../src/ui/assistant/Rich";
 import { parseCitations, type Material } from "../src/ai/citations";
 import { describe as describeStep, merge } from "../src/ui/assistant/activity";
@@ -544,12 +546,12 @@ describe("assistant presentation helpers", () => {
       course: "倫理",
       sourceUrl: "",
       updatedAt: 1,
-      body: "今日は同意です。\n二行目\n同意を記録します。",
+      body: "今日は同意です。\n二行目\n同意を記録します。\n",
     };
     const materials: Material[] = [
       { ref: "S1", note: lecture, lines: lecture.body.split("\n") },
     ];
-    const text = "同意を記録します[S1 L1, L3]。";
+    const text = "同意を記録します[S1 L1, L3-L4]。";
     const citations = parseCitations(text, materials, [
       { noteId: "lec", startLine: 1, endLine: 3 },
     ]);
@@ -565,8 +567,63 @@ describe("assistant presentation helpers", () => {
       ["cite verified", "S1L1"],
       ["cite verified", "S1L3"],
     ]);
+    // L4 is the blank line after the trailing newline: the chip shows L3.
     expect(host.textContent).not.toContain("[");
     await act(async () => r.unmount());
+  });
+  it("marks and scrolls to a search hit inside a wrapped one-line transcript", async () => {
+    // About 3,900 characters: under the trimming limit, but dozens of rows.
+    const parts = Array.from(
+      { length: 60 },
+      (_, i) => `えーと、${i + 1}つ目の話です。ここは試験に出ます。`,
+    );
+    parts.splice(41, 0, "今日いちばん大事なのは係数の読み方です。");
+    const body = parts.join("") + "\n";
+    const transcript = {
+      id: "t",
+      title: "統計 文字起こし",
+      course: "統計",
+      sourceUrl: "",
+      updatedAt: 1,
+      body,
+    };
+    const found = await new StudyTools({ notes: [transcript] }).execute(
+      "search_materials",
+      { query: "今日いちばん大事なのは係数" },
+      new AbortController().signal,
+    );
+    const [c] = parseCitations(
+      "[S1 L1-L2]",
+      new StudyTools({ notes: [transcript] }).materials,
+      found.ranges,
+    );
+    expect(c).toMatchObject({ verified: true, startLine: 1, endLine: 1 });
+    expect(c.excerpt).toContain("今日いちばん大事");
+    expect(c.excerpt.length).toBeLessThanOrEqual(240);
+    const scrolled = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const host = document.createElement("div");
+    const r = createRoot(host);
+    await act(async () =>
+      r.render(
+        <AppContext.Provider
+          value={{ notes: [transcript], openInLibrary() {} } as any}
+        >
+          <SourceViewer
+            target={{ ...c, label: "S1", readAt: 1 }}
+            onClose={() => {}}
+          />
+        </AppContext.Provider>,
+      ),
+    );
+    expect(host.querySelector(".source-line")?.className).toBe(
+      "source-line hit long",
+    );
+    expect(host.querySelector("mark")?.textContent).toBe(c.excerpt);
+    expect(scrolled.mock.contexts[0]).toBe(host.querySelector("mark"));
+    await act(async () => r.unmount());
+    Element.prototype.scrollIntoView = before;
   });
   it("reads light Markdown into blocks, keeping an unclosed fence as code", () => {
     expect(blocks("# 見出し\n- a\n- b\n\n1. c\n> q\n```\ncode")).toEqual([
