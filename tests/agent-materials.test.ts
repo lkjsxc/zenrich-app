@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { StudyTools, definitions } from "../src/ai/agent";
+import {
+  indexedPassages,
+  linesOf,
+  numbered,
+  parseCitations,
+} from "../src/ai/citations";
+import { chatContext } from "../src/ai/chat";
+
+const note = {
+  id: "note-1",
+  title: "質量",
+  course: "自然",
+  sourceUrl: "https://example.org/",
+  updatedAt: 1,
+  body: "序章\r\n\r\n質量の単位\n1 kilogram\n",
+};
+const library = {
+  notes: [note, { ...note, id: "old", archivedAt: 1 }],
+  pinned: ["note-1"],
+  focus: { label: "開講", noteIds: [note.id] },
+};
+const tools = new StudyTools(library);
+const signal = new AbortController().signal;
+
+describe("line coordinates", () => {
+  it("retains blank lines, trailing LF, CRLF and wrapped transcript coordinates", () => {
+    expect(linesOf(note.body)).toEqual([
+      "序章",
+      "",
+      "質量の単位",
+      "1 kilogram",
+      "",
+    ]);
+    expect(indexedPassages("あ\r\n\n1234567\n世", 4)).toEqual([
+      { text: "あ\n", startLine: 1, endLine: 2 },
+      { text: "1234", startLine: 3, endLine: 3 },
+      { text: "567", startLine: 3, endLine: 3 },
+      { text: "世", startLine: 4, endLine: 4 },
+    ]);
+    expect(numbered(indexedPassages(note.body)[0])).toBe(
+      "L1: 序章\nL2: \nL3: 質量の単位\nL4: 1 kilogram\nL5: ",
+    );
+    expect(
+      chatContext({
+        message: "単位",
+        notes: [note],
+        pinned: [note.id],
+        history: [],
+        budget: 2000,
+      }).prompt,
+    ).toContain("L3: 質量の単位");
+  });
+  it("resolves aliases, ids and colons against the source snapshot", () => {
+    const citations = parseCitations(
+      "[S1 L3-L4] [note-1 L3] [S1:4-5] [S1 L3-L4]",
+      tools.materials,
+    );
+    expect(citations).toHaveLength(3);
+    expect(citations[0]).toEqual({
+      ref: "S1",
+      noteId: note.id,
+      title: note.title,
+      course: note.course,
+      startLine: 3,
+      endLine: 4,
+      excerpt: "質量の単位\n1 kilogram",
+      sourceUrl: note.sourceUrl,
+      verified: true,
+    });
+    expect(citations[1]).toMatchObject({
+      verified: true,
+      startLine: 3,
+      endLine: 3,
+    });
+    expect(citations[2]).toMatchObject({
+      verified: true,
+      excerpt: "1 kilogram\n",
+    });
+  });
+  it("clamps but never verifies bad, bare, unknown or unseen ranges", () => {
+    const bad = parseCitations(
+      "[S1:0-1] [S1:4-90] [S1 L4-L3] [S2 L3] [S1] [S1:2-4]",
+      tools.materials,
+      [
+        { noteId: note.id, startLine: 2, endLine: 2 },
+        { noteId: note.id, startLine: 4, endLine: 4 },
+      ],
+    );
+    expect(bad).toHaveLength(6);
+    expect(bad.every((c) => !c.verified && !c.excerpt)).toBe(true);
+    expect(bad.map((c) => [c.startLine, c.endLine])).toEqual([
+      [1, 1],
+      [4, 5],
+      [4, 4],
+      [0, 0],
+      [1, 1],
+      [2, 4],
+    ]);
+  });
+});
+
+describe("study tools", () => {
+  it("exports closed schemas and only lists active material metadata", async () => {
+    expect(definitions).toHaveLength(4);
+    for (const d of definitions)
+      expect(d.parameters).toMatchObject({
+        type: "object",
+        additionalProperties: false,
+      });
+    const { text, ranges } = await tools.execute("list_materials", {}, signal);
+    expect(JSON.parse(text)).toEqual({
+      noteId: note.id,
+      title: note.title,
+      ref: "S1",
+      course: note.course,
+      lineCount: 5,
+      pinned: true,
+      open: true,
+    });
+    expect(ranges).toEqual([]);
+    expect(
+      (await tools.execute("list_materials", { offset: 1 }, signal)).text,
+    ).toBe("");
+  });
+  it.each([
+    ["ＫＩＬＯＧＲＡＭ", false, 4],
+    ["質量は何で測る", false, 3],
+    ["^1.*gram$", true, 4],
+  ] as const)("finds %s on the right line", async (query, regex, n) => {
+    const result = await tools.execute(
+      "search_materials",
+      { query, regex },
+      signal,
+    );
+    expect(result.text).toContain(`L${n}: `);
+    expect(result.ranges[0]).toEqual({
+      noteId: note.id,
+      startLine: n,
+      endLine: n,
+    });
+  });
+  it("uses the same coordinates for the open tab and an explicit read", async () => {
+    const args = { startLine: 2, endLine: 3 };
+    const preview = await tools.execute("get_open_page", args, signal);
+    const read = await tools.execute(
+      "read_material",
+      { noteId: note.id, ...args },
+      signal,
+    );
+    expect(preview.text).toContain("開講");
+    expect(preview.text).toContain(read.text);
+    expect(read.text).toContain("L2: \nL3: 質量の単位\n");
+    expect(read.ranges).toEqual([{ noteId: note.id, ...args }]);
+    expect(read.ranges).toEqual(preview.ranges);
+  });
+  it("rejects invalid calls and never exceeds the output limit", async () => {
+    for (const [name, args] of [
+      ["constructor", {}],
+      ["read_material", { noteId: "old" }],
+      ["read_material", { noteId: note.id, startLine: 0 }],
+      ["search_materials", { query: "(a+)+", regex: true }],
+    ] as const) {
+      expect((await tools.execute(name, args, signal)).error).toBeTruthy();
+    }
+    const big = new StudyTools({
+      notes: [{ ...note, body: "a".repeat(10000) + "質量です" }],
+    });
+    const result = await big.execute(
+      "read_material",
+      { noteId: note.id },
+      signal,
+      240,
+    );
+    expect(result.text.length).toBeLessThanOrEqual(240);
+    expect(result.truncated).toBe(true);
+    const matches = await big.execute(
+      "search_materials",
+      { query: "質量です" },
+      signal,
+    );
+    expect(matches.text).toContain("質量です");
+    expect(
+      parseCitations("[S1 L1]", big.materials, matches.ranges)[0].excerpt,
+    ).toContain("質量です");
+  });
+});

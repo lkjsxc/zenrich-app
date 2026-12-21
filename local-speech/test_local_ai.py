@@ -104,3 +104,36 @@ class LocalAITests(unittest.TestCase):
         for value in ('{}', ['x'], {'x': 'y' * 30000}):
             with self.assertRaisesRegex(ValueError, 'Invalid'):
                 self.ai.run(self.state, dict(self.params, schema=value))
+
+    @patch('local_ai.http.client.HTTPConnection')
+    def test_chat_stream_snapshots_and_fragmented_calls(self, connect):
+        response = connect.return_value.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = 'text/event-stream'
+        def frames():
+            def frame(delta, reason=None):
+                return b'data: ' + json.dumps(dict(choices=[dict(delta=delta, finish_reason=reason)])).encode()
+            yield frame(dict(content='講義'))
+            self.assertEqual(self.state['partial']['content'], '講義')
+            yield frame(dict(tool_calls=[dict(id='c', function=dict(name='list_materials', arguments='{'))]))
+            yield frame(dict(tool_calls=[dict(function=dict(arguments='}'))]), 'tool_calls')
+        response.__iter__.side_effect = frames
+        params = dict(system='rules', maxTokens=200, chat=dict(messages=[dict(role='user', content='query')]))
+        result = complete(10000, 'test', params, self.state)
+        self.assertEqual(result['message']['tool_calls'][0]['function']['arguments'], '{}')
+        self.assertTrue(json.loads(connect.return_value.request.call_args.args[2])['stream'])
+        response.__iter__.side_effect = lambda: iter([b'data: [DONE]'])
+        with self.assertRaisesRegex(ValueError, 'Incomplete'):
+            complete(10000, 'test', params, self.state)
+
+    @patch('local_ai.http.client.HTTPConnection')
+    def test_chat_stream_rejection_stays_local(self, connect):
+        conn = connect.return_value
+        from unittest.mock import Mock
+        first, last = Mock(status=400), Mock(status=200)
+        first.read.return_value = b'stream unsupported'
+        last.read.return_value = b'{"choices":[{"message":{"content":"OK"},"finish_reason":"stop"}]}'
+        conn.getresponse.side_effect = [first, last]
+        params = dict(system='rules', maxTokens=200, chat=dict(messages=[dict(role='user', content='query')]))
+        self.assertEqual(complete(10000, 'test', params, self.state)['message']['content'], 'OK')
+        self.assertFalse(json.loads(conn.request.call_args.args[2])['stream'])

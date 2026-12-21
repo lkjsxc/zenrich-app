@@ -1,17 +1,14 @@
 import type { Note } from "../core/schema";
 
-/**
- * The AI assistant as a chat. Each message is answered from context Zenrich
- * gathers itself, like an agent's tool calls, so the student never has to
- * pick sources first: the lecture open in the Browser, pages the student
- * pinned, and the Library passages that best match the conversation. Every
- * step is listed with the answer, and the full request stays reviewable.
- *
- * Retrieval runs here, before the request, rather than as model tool calls:
- * the bundled local model is small and a tool loop would multiply minutes of
- * local generation. A model-driven tool loop is the next step for online
- * providers that support tool use.
- */
+import {
+  indexedPassages,
+  numbered,
+  linesOf,
+  type LineRange,
+  type Passage,
+} from "./citations";
+
+// The existing request preview and the streaming agent share material coordinates.
 export type ChatTurn = { role: "user" | "assistant"; text: string };
 
 export type ChatNote = Pick<
@@ -33,6 +30,7 @@ export type ChatSource = {
   title: string;
   /** Whole page, or the passages that matched. */
   whole: boolean;
+  ranges?: LineRange[];
   why: "pinned" | "open page" | "search";
 };
 
@@ -46,7 +44,7 @@ const STOP = new Set(
  * Search terms: two-character runs of Japanese (no spaces to split on) and
  * whole Latin words without common ones.
  */
-function grams(s: string) {
+export function grams(s: string) {
   const t = s.normalize("NFKC").toLowerCase();
   const out = new Set<string>();
   for (const run of t.match(
@@ -66,20 +64,9 @@ function grams(s: string) {
 
 /** A page cut into passages of about `size` characters at line breaks. */
 export function passages(body: string, size = 900) {
-  const out: string[] = [];
-  let current = "";
-  for (const line of body.split("\n")) {
-    for (let i = 0; i < Math.max(1, line.length); i += size) {
-      const part = line.slice(i, i + size);
-      if (current && current.length + part.length + 1 > size) {
-        out.push(current.trim());
-        current = "";
-      }
-      current += part + "\n";
-    }
-  }
-  if (current.trim()) out.push(current.trim());
-  return out;
+  return indexedPassages(body, size)
+    .map((p) => p.text.trim())
+    .filter(Boolean);
 }
 
 // Questions about "this lecture" name no topic: the open page answers them.
@@ -131,7 +118,7 @@ export function chatContext({
 
   type Pick = {
     note: ChatNote;
-    parts: string[];
+    parts: Passage[];
     whole: boolean;
     why: ChatSource["why"];
   };
@@ -140,9 +127,14 @@ export function chatContext({
     note.title.length + (note.sourceUrl?.length ?? 0) + text.length + 24;
   const addWhole = (note: ChatNote, why: ChatSource["why"]) => {
     if (picks.has(note.id)) return true;
-    const c = cost(note, note.body);
+    const part = {
+      startLine: 1,
+      endLine: linesOf(note.body).length,
+      text: note.body,
+    };
+    const c = cost(note, numbered(part));
     if (c > room) return false;
-    picks.set(note.id, { note, parts: [note.body.trim()], whole: true, why });
+    picks.set(note.id, { note, parts: [part], whole: true, why });
     room -= c;
     return true;
   };
@@ -152,15 +144,17 @@ export function chatContext({
   const query = grams(`${message} ${lastUser?.text ?? ""}`);
   const focusIds = new Set(focus?.noteIds ?? []);
   const scored = usable.flatMap((note) =>
-    passages(note.body).map((text, index) => {
-      const g = grams(text + " " + note.title);
-      let hits = 0;
-      for (const x of query) if (g.has(x)) hits++;
-      const score =
-        (query.size ? hits / query.size : 0) +
-        (focusIds.has(note.id) ? 0.15 : 0);
-      return { note, text, index, score };
-    }),
+    indexedPassages(note.body)
+      .filter((p) => p.text.trim())
+      .map((part) => {
+        const g = grams(part.text + " " + note.title);
+        let hits = 0;
+        for (const x of query) if (g.has(x)) hits++;
+        const score =
+          (query.size ? hits / query.size : 0) +
+          (focusIds.has(note.id) ? 0.15 : 0);
+        return { note, part, score };
+      }),
   );
 
   const pinnedNotes = pinned
@@ -203,7 +197,7 @@ export function chatContext({
   // Matching passages from the whole Library, best first.
   // Keep clear matches only: a passage must share a fair part of the
   // question and be near the best one, at most 12 passages from 6 pages.
-  const best = Math.max(0, ...scored.map((s) => s.score));
+  const best = scored.reduce((best, s) => Math.max(best, s.score), 0);
   const floor = Math.max(0.12, best * 0.45);
   const ranked = scored
     .filter((s) => !picks.get(s.note.id)?.whole && s.score >= floor)
@@ -212,7 +206,10 @@ export function chatContext({
   const foundNotes = new Set<string>();
   for (const s of ranked) {
     if (!picks.has(s.note.id) && foundNotes.size >= 6) continue;
-    const c = s.text.length + 8 + (picks.has(s.note.id) ? 0 : cost(s.note, ""));
+    const c =
+      numbered(s.part).length +
+      8 +
+      (picks.has(s.note.id) ? 0 : cost(s.note, ""));
     if (c > room) continue;
     const pick = picks.get(s.note.id) ?? {
       note: s.note,
@@ -222,7 +219,7 @@ export function chatContext({
         ? "open page"
         : "search") as ChatSource["why"],
     };
-    pick.parts.push(`${String(s.index).padStart(4, "0")}${s.text}`);
+    pick.parts.push(s.part);
     picks.set(s.note.id, pick);
     room -= c;
     found++;
@@ -241,19 +238,19 @@ export function chatContext({
   const blocks: string[] = [];
   for (const pick of picks.values()) {
     const label = `S${sources.length + 1}`;
+    pick.parts.sort((a, b) => a.startLine - b.startLine);
     sources.push({
       id: pick.note.id,
       label,
       title: pick.note.title,
       whole: pick.whole,
+      ranges: pick.parts.map(({ startLine, endLine }) => ({
+        startLine,
+        endLine,
+      })),
       why: pick.why,
     });
-    const text = pick.whole
-      ? pick.parts[0]
-      : pick.parts
-          .sort()
-          .map((p) => p.slice(4))
-          .join("\n…\n");
+    const text = pick.parts.map(numbered).join("\n…\n");
     blocks.push(
       `[${label}] ${pick.note.title}${pick.note.sourceUrl ? `\nSource: ${pick.note.sourceUrl}` : ""}${pick.whole ? "" : " (excerpts)"}\n${text}`,
     );

@@ -50,6 +50,7 @@ function operation<T>(
   params: Record<string, unknown>,
   signal: AbortSignal,
   progress?: (s: LocalStatus) => void,
+  partial?: (snapshot: LocalSnapshot) => void,
 ) {
   signal.throwIfAborted();
   return withHelper<T>(async (call) => {
@@ -62,7 +63,9 @@ function operation<T>(
       while (reply.state === "running") {
         signal.throwIfAborted();
         if (reply.progress) progress?.(reply.progress);
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (reply.partial) partial?.(reply.partial);
+        signal.throwIfAborted();
+        await new Promise((resolve) => setTimeout(resolve, partial ? 80 : 250));
         signal.throwIfAborted();
         reply = await call("status", { job });
       }
@@ -102,5 +105,22 @@ export function generateLocal(
     "ai-generate",
     { system, prompt, maxTokens, ...(schema ? { schema } : {}) },
     signal,
+  );
+}
+
+type LocalSnapshot = { content: string; reasoning_content: string };
+export function streamLocal(
+  system: string,
+  chat: { messages: unknown[]; tools?: unknown[] },
+  maxTokens: number,
+  signal: AbortSignal,
+  partial: (snapshot: LocalSnapshot) => void,
+) {
+  return operation<unknown>(
+    "ai-generate",
+    { system, chat, maxTokens },
+    signal,
+    undefined,
+    partial,
   );
 }
