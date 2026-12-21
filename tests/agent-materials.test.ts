@@ -6,7 +6,6 @@ import {
   numbered,
   parseCitations,
 } from "../src/ai/citations";
-import { chatContext } from "../src/ai/chat";
 
 const note = {
   id: "note-1",
@@ -42,15 +41,6 @@ describe("line coordinates", () => {
     expect(numbered(indexedPassages(note.body)[0])).toBe(
       "L1: 序章\nL2: \nL3: 質量の単位\nL4: 1 kilogram\nL5: ",
     );
-    expect(
-      chatContext({
-        message: "単位",
-        notes: [note],
-        pinned: [note.id],
-        history: [],
-        budget: 2000,
-      }).prompt,
-    ).toContain("L3: 質量の単位");
   });
   it("resolves aliases, ids and colons against the source snapshot", () => {
     const citations = parseCitations(

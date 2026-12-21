@@ -45,6 +45,21 @@ export function numbered({ text, startLine }: Passage) {
     .join("\n");
 }
 
+/** [S1 L12-L18], [S2: 4], [note-id L3–L5] or a bare [S1]. */
+export const citationPattern = () =>
+  /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
+
+/** The key parseCitations deduplicates on, in the order citations appear. */
+export function citationKey(
+  id: string | undefined,
+  first: string | undefined,
+  last: string | undefined,
+  bare: string | undefined,
+) {
+  const start = Number(first ?? 1);
+  return JSON.stringify([id ?? bare, start, Number(last ?? start), !!first]);
+}
+
 /** Structural verification only. An optional evidence set also requires line coverage. */
 export function parseCitations(
   text: string,
@@ -55,15 +70,13 @@ export function parseCitations(
   const ids = new Map(materials.map((m) => [m.note.id, m]));
   const citations: Citation[] = [];
   const seen = new Set<string>();
-  const pattern =
-    /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
-  for (const [, id, first, last, bare] of text.matchAll(pattern)) {
+  for (const [, id, first, last, bare] of text.matchAll(citationPattern())) {
     const ref = id ?? bare;
     const source = refs.get(ref.toUpperCase()) ?? ids.get(ref);
     const note = source?.note;
     const start = Number(first ?? 1),
       end = Number(last ?? start);
-    const key = JSON.stringify([ref, start, end, !!first]);
+    const key = citationKey(id, first, last, bare);
     if (seen.has(key)) continue;
     seen.add(key);
     const count = source?.lines.length ?? 0;

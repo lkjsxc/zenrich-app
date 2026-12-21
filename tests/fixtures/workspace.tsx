@@ -159,6 +159,92 @@ if (!(await db.courseArchives.count())) {
     keepVideo: false,
   });
 }
+// `?chat=mock` points the Assistant at tests/fixtures/assistant-mock.mjs
+// (run it first) and adds numbered lecture pages for line citations.
+if (new URLSearchParams(location.search).get("chat") === "mock") {
+  const settings = (await db.settings.get("main"))!;
+  await db.settings.put({
+    ...settings,
+    modules: [...new Set([...settings.modules, "assistant"])],
+    provider: {
+      ...defaultSettings.provider,
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:4175/v1",
+      model: "mock-agent",
+      freeOnly: false,
+    },
+  });
+  const lecture = [
+    "Lecture 5 · Listening, observation and the ethics of fieldwork",
+    "",
+    "Today we look at what it means to observe people who have agreed to be studied.",
+    "Fieldwork is a relationship, and every relationship changes over time.",
+    "Informed consent is not a form you sign once at the start.",
+    "Explain the purpose of the study before you record anything.",
+    "Ask again when the topic becomes more personal than first agreed.",
+    "People may withdraw at any time, and you should tell them so plainly.",
+    "Write down how and when consent was given in your field notes.",
+    "",
+    ...Array.from(
+      { length: 110 },
+      (_, i) => `Synthetic lecture line ${i + 11}: observation notes continue.`,
+    ),
+  ].join("\n");
+  const long =
+    "Transcript (single line, synthetic): " +
+    "the interviewer listens and the speaker continues. ".repeat(400) +
+    "Reciprocity means giving something back to the community, such as sharing results in their language. " +
+    "the discussion moves on to field diaries. ".repeat(400);
+  const pages = [
+    {
+      id: "qa-lecture-5",
+      title:
+        "5. Listening, observation and the ethics of fieldwork · Transcript",
+      body: lecture,
+    },
+    {
+      id: "qa-transcript-long",
+      title: "Seminar recording · Transcript",
+      body: long,
+    },
+    {
+      id: "qa-handout",
+      title: "Handout · Consent checklist",
+      body: "Consent checklist\n1. Purpose explained\n2. Recording agreed\n3. Withdrawal explained",
+    },
+  ];
+  for (const page of pages)
+    if (!(await db.notes.get(page.id)))
+      await db.notes.add(
+        newNote({ ...page, course: "Environmental anthropology" }),
+      );
+  const archive = await db.courseArchives.get("100");
+  if (archive && !archive.chapters.some((c) => c.id === "5"))
+    await db.courseArchives.put({
+      ...archive,
+      chapters: [
+        ...archive.chapters,
+        {
+          id: "5",
+          title: "5. Listening, observation and the ethics of fieldwork",
+          order: 5,
+        },
+      ],
+      items: [
+        ...archive.items,
+        {
+          ...archive.items[0],
+          id: "100-5-audio-1",
+          chapterId: "5",
+          chapterTitle: "5. Listening, observation and the ethics of fieldwork",
+          title: "Lecture: listening and consent",
+          order: 51,
+          status: "done",
+          noteId: "qa-lecture-5",
+        },
+      ],
+    });
+}
 const scenario = new URLSearchParams(location.search).get("state");
 const selected = (await db.settings.get("main"))?.studyRunId;
 if (selected && scenario) {

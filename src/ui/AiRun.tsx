@@ -42,9 +42,16 @@ export function useAiRun(chosen?: Provider) {
       ? "Choose a model in Settings first."
       : "";
 
+  /**
+   * Runs `work` with Cancel and the time limit. With `idle`, the limit counts
+   * from the last `alive()` call instead of the start, so a streaming answer
+   * that keeps arriving (several tool rounds, queued follow-ups) is not cut
+   * off while a stalled one still is.
+   */
   async function start(
-    work: (signal: AbortSignal) => Promise<void>,
+    work: (signal: AbortSignal, alive: () => void) => Promise<void>,
     tooSlow: string,
+    { idle = false }: { idle?: boolean } = {},
   ) {
     if (busy || blocked) return;
     setBusy(true);
@@ -53,10 +60,18 @@ export function useAiRun(chosen?: Provider) {
     controller.current = c;
     const limit = local ? LIMIT.local : LIMIT.online;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      c.abort();
-    }, limit);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        timedOut = true;
+        c.abort(new DOMException("No progress", "TimeoutError"));
+      }, limit);
+    };
+    arm();
+    const alive = () => {
+      if (idle && !c.signal.aborted) arm();
+    };
     const started = Date.now();
     const tick = setInterval(
       () => setElapsed(Math.floor((Date.now() - started) / 1000)),
@@ -65,11 +80,11 @@ export function useAiRun(chosen?: Provider) {
     await run(async () => {
       if (!local) endpoint(provider.baseUrl);
       try {
-        await work(c.signal);
+        await work(c.signal, alive);
       } catch (e) {
         if (timedOut)
           throw new Error(
-            `No answer after ${limit / 60000} minutes. ${tooSlow}`,
+            `${idle ? "Nothing new arrived for" : "No answer after"} ${limit / 60000} minutes. ${tooSlow}`,
           );
         if (c.signal.aborted) throw new Error("Stopped. Nothing was saved.");
         throw e;
@@ -90,6 +105,7 @@ export function useAiRun(chosen?: Provider) {
     blocked,
     busy,
     clock,
+    limit: local ? LIMIT.local : LIMIT.online,
     start,
     cancel: () => controller.current?.abort(),
   };

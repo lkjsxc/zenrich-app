@@ -20,6 +20,8 @@ export type { Citation } from "../citations";
 export type Answer = { text: string; citations: Citation[] };
 export type AgentEvent =
   | { type: "turn_start"; message: string }
+  /** Queued steering text entered the running question at a request boundary. */
+  | { type: "steer"; message: string }
   | ({ step: number } & Delta)
   | { type: "tool_start"; call: Call; automatic: boolean }
   | { type: "tool_end"; call: Call; automatic: boolean; result: ToolResult }
@@ -275,6 +277,7 @@ export class StudyAgent {
         if (!this.steering.length) return;
         const text = this.steering.splice(0).join("\n");
         pending.push({ role: "user", text });
+        emit({ type: "steer", message: text });
         return text;
       },
       request: async (transcript, delta) => {

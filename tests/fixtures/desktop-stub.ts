@@ -113,7 +113,59 @@ if (params.has("desktop")) {
     }
     return { cancelled: true };
   };
+  // The HTTP plugin, for the Assistant's loopback mock provider only
+  // (`&chat=mock`, tests/fixtures/assistant-mock.mjs). Other hosts fail.
+  type Pending = {
+    config: {
+      method: string;
+      url: string;
+      headers: [string, string][];
+      data: number[] | null;
+    };
+    abort: AbortController;
+    reader?: ReadableStreamDefaultReader<Uint8Array>;
+  };
+  const http = new Map<number, Pending>();
+  let rid = 0;
+  const httpReplies: Record<string, (args: Args) => unknown> = {
+    "plugin:http|fetch": (args) => {
+      const config = (args as { clientConfig: Pending["config"] }).clientConfig;
+      if (new URL(config.url).hostname !== "127.0.0.1")
+        throw new Error("QA HTTP is limited to 127.0.0.1.");
+      http.set(++rid, { config, abort: new AbortController() });
+      return rid;
+    },
+    "plugin:http|fetch_send": async (args) => {
+      const id = Number(args?.rid);
+      const r = http.get(id)!;
+      const response = await fetch(r.config.url, {
+        method: r.config.method,
+        headers: r.config.headers,
+        body: r.config.data ? new Uint8Array(r.config.data) : undefined,
+        signal: r.abort.signal,
+      });
+      r.reader = response.body?.getReader();
+      return {
+        status: response.status,
+        statusText: response.statusText,
+        url: response.url,
+        headers: [...response.headers.entries()],
+        rid: id,
+      };
+    },
+    "plugin:http|fetch_read_body": async (args) => {
+      const r = http.get(Number(args?.rid));
+      const part = await r?.reader?.read();
+      if (!part || part.done) return [1];
+      return [...part.value, 0];
+    },
+    "plugin:http|fetch_cancel": (args) =>
+      http.get(Number(args?.rid))?.abort.abort(),
+    "plugin:http|fetch_cancel_body": (args) =>
+      http.get(Number(args?.rid))?.abort.abort(),
+  };
   const replies: Record<string, (args: Args) => unknown> = {
+    ...httpReplies,
     desktop_local_ai: (args) => localAi(args as { method: string }),
     browser_views: () => ({ tabs, active: tabs[0]?.label ?? null }),
     browser_open: (args) => {

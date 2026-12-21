@@ -161,61 +161,6 @@ it("summarizes the selected sources in the Assistant and saves the summary", asy
   );
 });
 
-it("chats without picking sources: matching pages are attached automatically", async () => {
-  await render(<Assistant />);
-  const send = () => button("Send")!;
-  expect(send().disabled).toBe(true);
-  await act(async () => {
-    const box = host.querySelector("textarea")!;
-    const set = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      "value",
-    )!.set!;
-    set.call(box, "個性の尊重とは？");
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  expect(send().disabled).toBe(false);
-  vi.mocked(generate).mockResolvedValueOnce(
-    "他人の個性を尊重することです [S1]。",
-  );
-  await click(send());
-  await vi.waitFor(() =>
-    expect(
-      host.querySelector(".chat-message.assistant .chat-bubble")?.textContent,
-    ).toBe("他人の個性を尊重することです [S1]。"),
-  );
-  const [, prompt, , instruction] = vi.mocked(generate).mock.calls[0];
-  expect(prompt).toContain("Student's new message:\n個性の尊重とは？");
-  // The matching page was found and sent without any selection.
-  expect(prompt).toContain("[S1] 講演");
-  expect(prompt).toContain("他人の個性を尊重する。");
-  expect(instruction).toContain("You are chatting with the student.");
-  expect(host.querySelector(".chat-message.user")?.textContent).toBe(
-    "個性の尊重とは？",
-  );
-  expect(host.querySelector(".chat-steps summary")?.textContent).toContain(
-    "How Zenrich answered",
-  );
-  // A follow-up carries the conversation.
-  await act(async () => {
-    const box = host.querySelector("textarea")!;
-    const set = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      "value",
-    )!.set!;
-    set.call(box, "もっと詳しく");
-    box.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  vi.mocked(generate).mockResolvedValueOnce("詳しく。");
-  await click(send());
-  await vi.waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(generate).mock.calls[1][1]).toContain(
-    "Conversation so far:\nStudent: 個性の尊重とは？\nAssistant: 他人の個性を尊重することです [S1]。",
-  );
-  await click(button("New chat"));
-  expect(host.querySelector(".chat-message")).toBeNull();
-});
-
 it("summarizes the open Library page in place, and Cancel stops it", async () => {
   await db.notes.add(notes[0]);
   await render(<Library />, "a");

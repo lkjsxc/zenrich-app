@@ -1,9 +1,10 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
-  Copy,
-  NotebookPen,
+  CornerDownRight,
+  ListPlus,
+  Minimize2,
   Pin,
   RotateCcw,
   Sparkles,
@@ -11,75 +12,35 @@ import {
 } from "lucide-react";
 import { useApp } from "../ui/context";
 import { PageTitle } from "../ui/shared";
-import { generate, systemPrompt } from "../ai/providers";
 import { db, newNote } from "../core/db";
-import {
-  AiDestination,
-  AiResult,
-  RequestPreview,
-  useAiRun,
-  type AiAnswer,
-} from "../ui/AiRun";
+import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
-import {
-  CHAT_INSTRUCTION,
-  chatContext,
-  type ChatSource,
-  type ChatTurn,
-} from "../ai/chat";
 import { useChatFocus } from "../ai/useChatFocus";
 import { isDesktop } from "../core/desktop-browser";
+import { agentInstruction, definitions } from "../ai/agent";
+import type { Provider } from "../core/schema";
+import {
+  ask,
+  compact,
+  followUp,
+  newSession,
+  setPins,
+  steer,
+  stop,
+  useAssistant,
+  type Target,
+  type Turn,
+} from "../ai/assistant-session";
+import { TurnView, savedBody } from "../ui/assistant/Thread";
+import { SourceViewer } from "../ui/assistant/SourceViewer";
+
+export { resetChat } from "../ai/assistant-session";
 
 type Mode = "chat" | "summarize";
 const modes: { id: Mode; name: string }[] = [
   { id: "chat", name: "Chat" },
   { id: "summarize", name: "Summarize" },
 ];
-
-type Message = ChatTurn & {
-  sources?: ChatSource[];
-  steps?: string[];
-  model?: string;
-  failed?: boolean;
-};
-
-// The conversation lives as long as the workspace window, across screens,
-// and is never written to storage: it can quote private course material.
-let thread: Message[] = [];
-let pins: string[] = [];
-const listeners = new Set<() => void>();
-const setThread = (next: Message[]) => {
-  thread = next;
-  listeners.forEach((l) => l());
-};
-const setPins = (next: string[]) => {
-  pins = next;
-  listeners.forEach((l) => l());
-};
-function useChat() {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => thread,
-  );
-}
-function usePins() {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => pins,
-  );
-}
-/** For tests: start with an empty chat. */
-export function resetChat() {
-  thread = [];
-  pins = [];
-  listeners.forEach((l) => l());
-}
 
 const starters = (focused: boolean) =>
   focused
@@ -101,7 +62,7 @@ export function Assistant() {
     <>
       <PageTitle
         title="AI assistant"
-        description="Chat about your courses. Zenrich finds the lecture text for each message, so there is nothing to pick first."
+        description="Chat about your courses. The assistant looks up your lecture text itself and cites the exact lines it used."
         action={
           <button className="button secondary" onClick={() => go("settings")}>
             Configure AI
@@ -132,96 +93,152 @@ export function Assistant() {
   );
 }
 
+/**
+ * What the assistant may read and what it is told, before anything is sent.
+ * The model picks lines while answering, so the exact text sent is listed
+ * on each answer afterwards.
+ */
+function AgentPreview({
+  provider,
+  pages,
+  focus,
+  pinned,
+}: {
+  provider: Provider;
+  pages: number;
+  focus?: string;
+  pinned: string[];
+}) {
+  return (
+    <details className="request-preview">
+      <summary>Review the instructions, tools and what can be read</summary>
+      <div
+        className="request-text agent-preview"
+        tabIndex={0}
+        role="region"
+        aria-label="What the assistant is told and may read"
+      >
+        <p>
+          <strong>Can read:</strong> your {pages.toLocaleString()} Library{" "}
+          {pages === 1 ? "page" : "pages"} (archived pages excluded)
+          {focus ? `, starting with the open lecture (${focus})` : ""}
+          {pinned.length ? ` and ${pinned.length} pinned` : ""}. Read-only: it
+          cannot change, save or open anything.
+        </p>
+        <p>
+          <strong>How:</strong> the model decides which pages and lines to look
+          up while it answers, so the exact text it reads is known only
+          afterwards. Each answer lists every lookup and the lines returned.
+        </p>
+        <p>
+          <strong>Tools:</strong>
+        </p>
+        <ul>
+          {definitions.map((d) => (
+            <li key={d.name}>
+              <code>{d.name}</code> {d.description}
+            </li>
+          ))}
+        </ul>
+        <p>
+          <strong>Instructions:</strong>
+        </p>
+        <pre>{agentInstruction(provider)}</pre>
+      </div>
+    </details>
+  );
+}
+
 function Chat() {
-  const { notes, run, openInLibrary } = useApp();
-  const messages = useChat();
-  const pinned = usePins();
+  const { notes, run, notify } = useApp();
+  const chat = useAssistant();
+  const pinned = chat.pins;
   const focus = useChatFocus();
   const ai = useAiRun();
   const p = ai.provider;
   const [draft, setDraft] = useState("");
   const [choosing, setChoosing] = useState(false);
+  const [viewing, setViewing] = useState<Target | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const instruction = `${systemPrompt(p)}\n${CHAT_INSTRUCTION}`;
-  const history: ChatTurn[] = messages
-    .filter((m) => !m.failed)
-    .map(({ role, text }) => ({ role, text }));
-  const next = chatContext({
-    message: draft || "…",
-    history,
-    notes,
-    pinned,
-    focus,
-    budget: p.contextChars,
-  });
+  const thread = useRef<HTMLOListElement>(null);
+  const busy = chat.busy || ai.busy;
+  const usable = useMemo(
+    () => notes.filter((n) => n.body.trim() && !n.archivedAt),
+    [notes],
+  );
+  const byId = useMemo(() => new Map(usable.map((n) => [n.id, n])), [usable]);
+
+  // Follow the answer as it streams, unless the student scrolled up to read.
+  const pinnedToEnd = useRef(true);
+  useEffect(() => {
+    const el = thread.current;
+    if (el && pinnedToEnd.current) el.scrollTop = el.scrollHeight;
+  }, [chat.entries]);
 
   function send(text = draft) {
     const message = text.trim();
-    if (!message || ai.busy || ai.blocked) return;
-    const context = chatContext({
-      message,
-      history,
-      notes,
-      pinned,
-      focus,
-      budget: p.contextChars,
-    });
-    if (context.error) return;
+    if (!message) return;
+    if (busy) {
+      // Enter while answering corrects the running answer (as in Pi).
+      if (steer(message)) setDraft("");
+      return;
+    }
+    if (ai.blocked) return;
     setDraft("");
-    const asked = [...thread, { role: "user" as const, text: message }];
-    setThread(asked);
-    void ai.start(async (signal) => {
-      try {
-        const reply = await generate(p, context.prompt, signal, instruction);
-        setThread([
-          ...asked,
-          {
-            role: "assistant",
-            text: reply,
-            sources: context.sources,
-            steps: context.steps,
-            model: ai.model,
-          },
-        ]);
-      } catch (e) {
-        setThread([
-          ...asked,
-          {
-            role: "assistant",
-            text: e instanceof Error ? e.message : "No answer.",
-            failed: true,
-          },
-        ]);
-        throw e;
-      }
-    }, "Ask a shorter question or start a new chat.");
+    pinnedToEnd.current = true;
+    void ai.start(
+      (signal, alive) =>
+        ask(message, {
+          provider: p,
+          model: ai.model,
+          notes: usable,
+          pinned,
+          focus,
+          signal,
+          alive,
+          limitMinutes: ai.limit / 60000,
+        }),
+      "Ask a narrower question or start a new session.",
+      { idle: true },
+    );
     input.current?.focus();
   }
+  function queue() {
+    if (followUp(draft)) setDraft("");
+  }
 
-  const save = (m: Message, question: string) =>
+  const save = (t: Turn) =>
     run(
       () =>
         db.notes.add(
           newNote({
-            title: question.slice(0, 120) || "AI chat",
-            body: `${m.text}\n\nSources:\n${(m.sources ?? []).map((s) => `[${s.label}] ${s.title}`).join("\n")}\n\nGenerated with ${m.model}. Verify against the originals.`,
+            title: t.question.slice(0, 120) || "AI chat",
+            body: savedBody(t),
           }),
         ),
       "Saved to Library.",
     );
-  const usable = notes.filter((n) => n.body.trim() && !n.archivedAt);
+  const copy = (t: Turn) =>
+    run(() => navigator.clipboard.writeText(t.answer!.text), "Copied.");
+  const open = (target: Target) => setViewing(target);
 
+  const hint = busy
+    ? "Enter steers this answer · Alt+Enter queues a follow-up · Esc stops"
+    : "";
   return (
-    <section className="panel chat" aria-label="Chat">
+    <section
+      className={"panel chat" + (viewing ? " viewing" : "")}
+      aria-label="Chat"
+    >
       <div className="chat-context">
         <Sparkles size={16} aria-hidden="true" />
         <p className="small">
           <strong>Context: automatic.</strong>{" "}
           {focus
-            ? `Uses the open page (${focus.label}) and matching Library pages.`
+            ? `Starts from the open lecture (${focus.label}) and looks up your other ${usable.length === 1 ? "page" : "pages"} as needed.`
             : isDesktop()
-              ? "Uses matching Library pages. Open a lecture on ZEN Study to focus on it."
-              : "Uses matching Library pages."}
+              ? `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed. Open a lecture on ZEN Study to start from it.`
+              : `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`}
           {pinned.length > 0 && ` ${pinned.length} pinned.`}
         </p>
         <button
@@ -233,22 +250,39 @@ function Chat() {
           <Pin size={15} aria-hidden="true" />
           {choosing ? "Done" : "Pin pages"}
         </button>
-        {messages.length > 0 && (
+        {chat.memory > 2 && (
           <button
             type="button"
             className="button quiet"
-            disabled={ai.busy}
-            onClick={() => setThread([])}
+            disabled={busy}
+            title="Keep only the recent part of the conversation in the assistant's memory"
+            onClick={() => {
+              if (!compact()) notify("The conversation is already short.");
+            }}
+          >
+            <Minimize2 size={15} aria-hidden="true" />
+            Compact
+          </button>
+        )}
+        {chat.entries.length > 0 && (
+          <button
+            type="button"
+            className="button quiet"
+            disabled={busy}
+            onClick={() => {
+              newSession();
+              setViewing(null);
+            }}
           >
             <RotateCcw size={15} aria-hidden="true" />
-            New chat
+            New session
           </button>
         )}
       </div>
       {choosing && (
         <div className="chat-pins source-list">
           <p className="small muted inset">
-            Optional. Pinned pages are always sent, whole when they fit.
+            Optional. Pinned pages are read first for every message.
           </p>
           {usable.map((n) => (
             <label key={n.id} className="source-row">
@@ -278,118 +312,77 @@ function Chat() {
           )}
         </div>
       )}
-      <ol className="chat-thread" aria-live="polite">
-        {!messages.length && (
-          <li className="chat-empty">
-            <p>
-              Ask anything about your lectures. Each answer shows what Zenrich
-              read for it.
-            </p>
-            <div className="prompt-chips">
-              {starters(!!focus?.noteIds.length).map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  disabled={ai.busy || !!ai.blocked}
-                  onClick={() => send(q)}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-          </li>
-        )}
-        {messages.map((m, i) => (
-          <li
-            key={i}
-            className={`chat-message ${m.role}${m.failed ? " failed" : ""}`}
-            aria-label={m.role === "user" ? "You" : "Assistant"}
-          >
-            <div className="chat-bubble">{m.text}</div>
-            {m.role === "assistant" && !m.failed && (
-              <div className="chat-meta">
-                {!!m.steps?.length && (
-                  <details className="chat-steps">
-                    <summary>
-                      How Zenrich answered · {m.sources?.length ?? 0}{" "}
-                      {m.sources?.length === 1 ? "source" : "sources"}
-                    </summary>
-                    <ul>
-                      {m.steps.map((s) => (
-                        <li key={s}>{s}</li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-                {!!m.sources?.length && (
-                  <div className="answer-sources">
-                    {m.sources.map((s) => (
-                      <button
-                        type="button"
-                        key={s.id}
-                        title={`${s.whole ? "Read in full" : "Matching passages"} · ${s.why}`}
-                        onClick={() => openInLibrary(s.id)}
-                      >
-                        [{s.label}] {s.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="chat-actions">
+      <div className="chat-body">
+        <ol
+          className="chat-thread"
+          ref={thread}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            pinnedToEnd.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+          }}
+        >
+          {!chat.entries.length && (
+            <li className="chat-empty">
+              <p>
+                Ask anything about your lectures. You can watch what the
+                assistant reads, steer it while it works, and open every cited
+                line.
+              </p>
+              <div className="prompt-chips">
+                {starters(!!focus?.noteIds.length).map((q) => (
                   <button
+                    key={q}
                     type="button"
-                    className="button quiet"
-                    onClick={() =>
-                      run(
-                        () => navigator.clipboard.writeText(m.text),
-                        "Copied.",
-                      )
-                    }
+                    disabled={busy || !!ai.blocked}
+                    onClick={() => send(q)}
                   >
-                    <Copy size={15} />
-                    Copy
+                    {q}
                   </button>
-                  <button
-                    type="button"
-                    className="button quiet"
-                    onClick={() => save(m, messages[i - 1]?.text ?? "")}
-                  >
-                    <NotebookPen size={15} />
-                    Save as a page
-                  </button>
-                </div>
+                ))}
               </div>
-            )}
-          </li>
-        ))}
-        {ai.busy && (
-          <li className="chat-message assistant pending" aria-label="Assistant">
-            <div className="chat-bubble">
-              <span className="chat-typing" aria-hidden="true">
-                <span />
-                <span />
-                <span />
-              </span>
-              <span className="small muted" role="timer" aria-live="off">
-                {ai.local
-                  ? "Thinking on this computer"
-                  : "Waiting for the answer"}{" "}
-                · {ai.clock}
-              </span>
-              <button
-                type="button"
-                className="button quiet"
-                onClick={ai.cancel}
-              >
-                <Square size={14} />
-                Cancel
-              </button>
-            </div>
-          </li>
+            </li>
+          )}
+          {chat.entries.map((e) =>
+            e.kind === "divider" ? (
+              <li key={e.id} className="chat-divider" role="separator">
+                <span>{e.text}</span>
+              </li>
+            ) : (
+              <TurnView
+                key={e.id}
+                turn={e}
+                notes={byId}
+                focusLabel={focus?.label}
+                clock={e.status === "running" ? ai.clock : undefined}
+                onOpen={open}
+                onCopy={copy}
+                onSave={save}
+              />
+            ),
+          )}
+        </ol>
+        {viewing && (
+          <SourceViewer
+            key={`${viewing.noteId}:${viewing.startLine}:${viewing.endLine}:${viewing.label}`}
+            target={viewing}
+            onClose={() => setViewing(null)}
+          />
         )}
-      </ol>
+      </div>
+      {chat.steering.length > 0 && (
+        <ul className="chat-queue" aria-label="Waiting to steer the answer">
+          {chat.steering.map((s, i) => (
+            <li key={i}>
+              <CornerDownRight size={14} aria-hidden="true" />
+              <span className="muted">Steering at the next step:</span>{" "}
+              <span className="queue-text">{s}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       <form
-        className="chat-composer"
+        className={"chat-composer" + (busy ? " busy" : "")}
         onSubmit={(e) => {
           e.preventDefault();
           send();
@@ -401,45 +394,92 @@ function Chat() {
           value={draft}
           maxLength={8000}
           aria-label="Message"
+          aria-describedby={busy ? "chat-keys" : undefined}
           placeholder={
-            focus ? `Ask about ${focus.label}…` : "Ask about your courses…"
+            busy
+              ? "Steer this answer, or queue a follow-up…"
+              : focus
+                ? `Ask about ${focus.label}…`
+                : "Ask about your courses…"
           }
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.shiftKey &&
-              !e.nativeEvent.isComposing
-            ) {
+            if (e.key === "Escape" && busy) {
               e.preventDefault();
-              send();
+              stop();
+              return;
             }
+            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+              return;
+            e.preventDefault();
+            if (busy && (e.altKey || e.metaKey || e.ctrlKey)) queue();
+            else send();
           }}
         />
-        <button
-          type="submit"
-          className="button primary chat-send"
-          aria-label={ai.local ? "Ask" : "Send"}
-          title={ai.blocked || "Send (Enter)"}
-          disabled={!draft.trim() || ai.busy || !!ai.blocked || !!next.error}
-        >
-          <ArrowUp size={18} />
-        </button>
+        {busy ? (
+          <div className="chat-busy-actions">
+            <button
+              type="submit"
+              className="button quiet"
+              disabled={!draft.trim()}
+              title="Correct the running answer at its next step (Enter)"
+            >
+              <CornerDownRight size={15} aria-hidden="true" />
+              Steer
+            </button>
+            <button
+              type="button"
+              className="button quiet"
+              disabled={!draft.trim()}
+              title="Ask this after the current answer (Alt+Enter)"
+              onClick={queue}
+            >
+              <ListPlus size={15} aria-hidden="true" />
+              Follow up
+            </button>
+            <button
+              type="button"
+              className="button primary chat-send stop"
+              aria-label="Stop"
+              title="Stop (Esc)"
+              onClick={stop}
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="submit"
+            className="button primary chat-send"
+            aria-label={ai.local ? "Ask" : "Send"}
+            title={ai.blocked || "Send (Enter)"}
+            disabled={!draft.trim() || !!ai.blocked}
+          >
+            <ArrowUp size={18} />
+          </button>
+        )}
       </form>
       <div className="chat-foot">
-        {(ai.blocked || next.error) && (
-          <p role="status" className="small">
-            {ai.blocked || next.error}
+        {busy ? (
+          <p id="chat-keys" className="small muted">
+            {hint}
           </p>
+        ) : (
+          ai.blocked && (
+            <p role="status" className="small">
+              {ai.blocked}
+            </p>
+          )
         )}
         <AiDestination
           ai={ai}
-          shares="your message, recent turns and the lecture text Zenrich picks"
+          shares={`your message, recent turns and the lines the assistant looks up in your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`}
         />
-        <RequestPreview
+        <AgentPreview
           provider={p}
-          prompt={next.prompt}
-          instruction={instruction}
+          pages={usable.length}
+          focus={focus?.label}
+          pinned={pinned}
         />
       </div>
     </section>
