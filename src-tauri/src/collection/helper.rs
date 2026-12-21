@@ -98,6 +98,9 @@ impl Helper {
         let keys: &[&str] = match method {
             "ai-info" => &[],
             "ai-prepare" | "status" | "cancel" => &["job"],
+            "ai-generate" if params.get("chat").is_some() => {
+                &["job", "system", "chat", "maxTokens"]
+            }
             "ai-generate" => &["job", "system", "prompt", "maxTokens"],
             _ => return Err("Unsupported local AI method.".into()),
         };

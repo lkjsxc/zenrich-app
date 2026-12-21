@@ -122,9 +122,15 @@ class LocalAI:
         if not self.runtime:
             raise ValueError('Unsupported local AI platform.')
         if request is not None:
+            if 'chat' in request:
+                chat = request['chat']
+                if (not isinstance(chat, dict) or not isinstance(chat.get('messages'), list)
+                        or not chat['messages'] or not isinstance(chat.get('tools', []), list)
+                        or len(json.dumps(chat, ensure_ascii=False)) > 100000):
+                    raise ValueError('Invalid local AI request.')
             if (type(request.get('maxTokens')) is not int or not 1 <= request['maxTokens'] <= 4096
                     or any(not isinstance(request.get(k), str) or not request[k].strip()
-                           for k in ('prompt', 'system'))
+                           for k in (('system',) if 'chat' in request else ('prompt', 'system')))
                     or not isinstance(request.get('schema', {}), dict)
                     or len(json.dumps(request.get('schema', {}))) > 20000):
                 raise ValueError('Invalid local AI request.')
@@ -187,7 +193,7 @@ class LocalAI:
                         # Drain diagnostics without retaining any user material.
                         drain = threading.Thread(target=discard, args=(server.stderr,), daemon=True)
                         drain.start()
-                        return complete(int(match[1]), auth, request)
+                        return complete(int(match[1]), auth, request, state)
                 self.check(state)
                 raise ValueError('Local model could not start.')
             finally:
@@ -204,27 +210,89 @@ def discard(stream):
         pass
 
 
-def complete(port, auth, request):
+def stream_chat(response, state):
+    # Immutable snapshots let status polling skip frames without losing tokens.
+    text = thinking = ''
+    calls = {}
+    size = 0
+    for raw in response:
+        size += len(raw)
+        if size > 4 * 1024 * 1024:
+            raise ValueError('Local response too large.')
+        if not raw.startswith(b'data:'):
+            continue
+        data = raw[5:].strip()
+        if data == b'[DONE]':
+            break
+        frame = json.loads(data)
+        if 'error' in frame:
+            raise ValueError('Local inference failed.')
+        if not frame.get('choices'):
+            continue
+        choice = frame['choices'][0]
+        delta = choice.get('delta') or {}
+        text += delta.get('content') or ''
+        thinking += delta.get('reasoning_content') or ''
+        for item in delta.get('tool_calls', []):
+            index = item.get('index', 0)
+            if not 0 <= index < 8:
+                raise ValueError('Invalid tool call.')
+            call = calls.setdefault(index, dict(id='', type='function', function=dict(name='', arguments='')))
+            call['id'] += item.get('id') or ''
+            for key in ('name', 'arguments'):
+                call['function'][key] += item.get('function', {}).get(key) or ''
+        if len(text) + len(thinking) > 80000:
+            raise ValueError('Local response too large.')
+        state['partial'] = dict(content=text, reasoning_content=thinking)
+        reason = choice.get('finish_reason')
+        if reason in ('stop', 'tool_calls') and (text.strip() or calls):
+            return dict(message=dict(**state['partial'], tool_calls=list(calls.values())), finish_reason=reason)
+        if reason:
+            break
+    raise ValueError('Incomplete local answer.')
+
+
+def complete(port, auth, request, state=None):
     # Direct loopback only. Do not use environment proxies or follow redirects.
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=600)
     try:
-        body = dict(messages=[dict(role='system', content=request['system']),
-                              dict(role='user', content=request['prompt'])],
-                    max_tokens=request['maxTokens'], temperature=0, stream=False)
+        chat = request.get('chat')
+        messages = chat['messages'] if chat else [dict(role='user', content=request['prompt'])]
+        body = dict(messages=[dict(role='system', content=request['system']), *messages],
+                    max_tokens=request['maxTokens'], temperature=0, stream=bool(chat))
+        if chat and chat.get('tools'):
+            body['tools'] = chat['tools']
         # A JSON schema constrains decoding with llama.cpp's grammar, so small
         # models cannot emit fields outside the answer format (measured: the
         # bundled model copied option text into the word-answer field).
         if request.get('schema'):
             body['response_format'] = dict(type='json_schema',
                                            json_schema=dict(name='answer', schema=request['schema']))
-        conn.request('POST', '/v1/chat/completions', json.dumps(body),
-                     {'Authorization': 'Bearer ' + auth, 'Content-Type': 'application/json'})
-        response = conn.getresponse()
+        while True:
+            conn.request('POST', '/v1/chat/completions', json.dumps(body),
+                         {'Authorization': 'Bearer ' + auth, 'Content-Type': 'application/json'})
+            response = conn.getresponse()
+            if not chat or response.status not in (400, 422):
+                break
+            error = response.read(4096).lower()
+            if b'tool' in error and 'tools' in body:
+                del body['tools']
+            elif b'stream' in error and body['stream']:
+                body['stream'] = False
+            else:
+                break
+            conn.close()
         if response.status in (400, 413):
             raise ValueError('Local model context exceeded.')
         if response.status != 200:
             raise ValueError('Local inference failed.')
+        if body['stream'] and 'application/json' not in (response.getheader('Content-Type') or ''):
+            return stream_chat(response, state)
         choice = json.loads(response.read(512 * 1024))['choices'][0]
+        if chat:
+            if choice.get('finish_reason') not in ('stop', 'tool_calls'):
+                raise ValueError('Incomplete local answer.')
+            return choice
         text = choice['message']['content']
         if choice['finish_reason'] != 'stop' or not isinstance(text, str) or not text.strip():
             raise ValueError('Incomplete local answer.')

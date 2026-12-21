@@ -1,0 +1,116 @@
+import type { ChatNote } from "./chat";
+
+export type LineRange = { startLine: number; endLine: number };
+export type Passage = LineRange & { text: string };
+export type Material = { ref: string; note: ChatNote; lines: string[] };
+export type Evidence = LineRange & { noteId: string; offset?: number };
+export type Citation = Omit<Evidence, "offset"> &
+  Pick<ChatNote, "title" | "course" | "sourceUrl"> & {
+    ref: string;
+    excerpt: string;
+    verified: boolean;
+  };
+
+export function linesOf(body: string) {
+  return body.split(/\r?\n/);
+}
+
+/** Never renumber wrapped lines or skip empty lines when assigning coordinates. */
+export function indexedPassages(body: string, size = 900): Passage[] {
+  if (!Number.isSafeInteger(size) || size < 1) throw new RangeError("size");
+  const result: Passage[] = [];
+  let current: Passage | undefined;
+  for (const [index, line] of linesOf(body).entries()) {
+    const number = index + 1;
+    if (current && current.text.length + 1 + line.length <= size) {
+      current.text += "\n" + line;
+      current.endLine = number;
+      continue;
+    }
+    for (let offset = 0; offset < Math.max(1, line.length); offset += size) {
+      current = {
+        startLine: number,
+        endLine: number,
+        text: line.slice(offset, offset + size),
+      };
+      result.push(current);
+    }
+  }
+  return result;
+}
+
+export function numbered({ text, startLine }: Passage) {
+  return linesOf(text)
+    .map((line, i) => `L${startLine + i}: ${line}`)
+    .join("\n");
+}
+
+/** Structural verification only. An optional evidence set also requires line coverage. */
+export function parseCitations(
+  text: string,
+  materials: readonly Material[],
+  evidence?: readonly Evidence[],
+): Citation[] {
+  const refs = new Map(materials.map((m) => [m.ref, m]));
+  const ids = new Map(materials.map((m) => [m.note.id, m]));
+  const citations: Citation[] = [];
+  const seen = new Set<string>();
+  const pattern =
+    /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
+  for (const [, id, first, last, bare] of text.matchAll(pattern)) {
+    const ref = id ?? bare;
+    const source = refs.get(ref.toUpperCase()) ?? ids.get(ref);
+    const note = source?.note;
+    const start = Number(first ?? 1),
+      end = Number(last ?? start);
+    const key = JSON.stringify([ref, start, end, !!first]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const count = source?.lines.length ?? 0;
+    const startLine = Math.min(count, Math.max(1, start));
+    const endLine = Math.min(count, Math.max(startLine, end));
+    let verified =
+      !!first &&
+      !!source &&
+      startLine === start &&
+      endLine === end &&
+      start <= end;
+    if (verified && evidence) {
+      let next = startLine;
+      for (const r of evidence
+        .filter((r) => r.noteId === note?.id)
+        .sort((a, b) => a.startLine - b.startLine)) {
+        if (r.startLine > next) break;
+        next = Math.max(next, r.endLine + 1);
+      }
+      verified = next > endLine;
+    }
+    // A hit in a single-line transcript may be far beyond the first screenful.
+    const offset =
+      startLine === endLine
+        ? (evidence?.find(
+            (r) =>
+              r.noteId === note?.id && r.startLine === startLine && r.offset,
+          )?.offset ?? 0)
+        : 0;
+    citations.push({
+      ref,
+      noteId: note?.id ?? "",
+      title: note?.title ?? "",
+      course: note?.course ?? "",
+      sourceUrl: note?.sourceUrl ?? "",
+      startLine,
+      endLine,
+      verified,
+      excerpt:
+        verified && source
+          ? source.lines
+              .slice(startLine - 1, Math.min(endLine, startLine + 99))
+              .join("\n")
+              .slice(offset, offset + 2000)
+          : "",
+    });
+    if (citations.length >= 100) break;
+  }
+  return citations;
+}

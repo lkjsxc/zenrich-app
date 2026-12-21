@@ -1,0 +1,178 @@
+import type { Provider } from "../../core/schema";
+import { isLocalProvider } from "../local-provider";
+import { bindProvider, ProviderError, transport } from "../providers";
+import {
+  decoder,
+  encode,
+  type EmitDelta,
+  type Message,
+  type Reply,
+} from "./protocol";
+
+async function* chunks(
+  response: Response,
+  signal: AbortSignal,
+  limit = 4_000_000,
+) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("empty_response");
+  const decode = new TextDecoder();
+  const cancel = () => void reader.cancel().catch(() => {});
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const chunk = await reader.read();
+      signal.throwIfAborted();
+      if (chunk.done) break;
+      limit -= chunk.value.byteLength;
+      if (limit < 0) throw new Error("response_limit");
+      yield decode.decode(chunk.value, { stream: true });
+    }
+    yield decode.decode();
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
+async function read(
+  response: Response,
+  signal: AbortSignal,
+  decode: ReturnType<typeof decoder>,
+) {
+  let pending = "",
+    json = false;
+  const dispatch = (event: string) => {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart())
+      .join("\n");
+    if (data === "[DONE]") return true;
+    if (data.trim()) decode.frame(JSON.parse(data));
+    signal.throwIfAborted();
+    return false;
+  };
+  for await (const piece of chunks(response, signal)) {
+    pending += piece;
+    // Some compatible endpoints silently ignore stream=true.
+    if (json || pending.trimStart().startsWith("{")) {
+      json = true;
+      continue;
+    }
+    let match;
+    while ((match = /\r?\n\r?\n/.exec(pending))) {
+      const event = pending.slice(0, match.index);
+      pending = pending.slice(match.index + match[0].length);
+      if (dispatch(event)) return decode.finish(true);
+    }
+  }
+  if (json) decode.frame(JSON.parse(pending));
+  else if (pending && dispatch(pending)) return decode.finish(true);
+  return decode.finish(json);
+}
+
+export class ToolsUnsupported extends Error {}
+
+export function connect(
+  provider: Provider,
+  system: string,
+  parentSignal: AbortSignal,
+) {
+  const local = isLocalProvider(provider);
+  const binding = local
+    ? undefined
+    : bindProvider(provider, "", parentSignal, system);
+  const signal = binding?.signal ?? parentSignal;
+  const protocol = local ? "openai" : provider.protocol;
+  let streaming = true;
+  async function request(
+    history: Message[],
+    tools: boolean,
+    emit: EmitDelta,
+  ): Promise<Reply> {
+    signal.throwIfAborted();
+    const chat = encode(protocol, history, tools);
+    const decode = decoder(protocol, emit);
+    if (!binding) {
+      const { streamLocal } = await import("../local");
+      const choice = await streamLocal(
+        system,
+        chat,
+        provider.maxTokens,
+        signal,
+        decode.snapshot,
+      );
+      decode.frame({ choices: [choice] });
+      return decode.finish();
+    }
+    const { url, headers, body } = binding.request;
+    const base = body as Record<string, unknown>;
+    while (true) {
+      signal.throwIfAborted();
+      const config = { ...base, tools: chat.tools };
+      if (protocol === "gemini")
+        Object.assign(config, { contents: chat.messages });
+      else if (protocol === "responses")
+        Object.assign(config, {
+          input: chat.messages,
+          stream: streaming,
+          include: ["reasoning.encrypted_content"],
+        });
+      else
+        Object.assign(config, {
+          messages:
+            protocol === "openai"
+              ? [{ role: "system", content: system }, ...chat.messages]
+              : chat.messages,
+          stream: streaming,
+        });
+      const target =
+        streaming && protocol === "gemini"
+          ? url.replace(/:generateContent$/, ":streamGenerateContent?alt=sse")
+          : url;
+      const init = {
+        method: "POST",
+        headers,
+        body: JSON.stringify(config),
+        signal,
+        credentials: "omit",
+        redirect: "error",
+        maxRedirections: 0,
+      } as const;
+      const response = await transport(target, init);
+      if (response.ok) return read(response, signal, decode);
+      const status = response.status;
+      if ([400, 404, 405, 406, 415, 422, 501].includes(status)) {
+        let detail = "";
+        if (response.body)
+          for await (const part of chunks(response, signal, 64000))
+            detail += part;
+        if (
+          tools &&
+          /\btools?\b|function.call/i.test(detail) &&
+          /unsupported|not support|not available|unknown|not allowed|unrecognized|doesn't support/i.test(
+            detail,
+          )
+        )
+          throw new ToolsUnsupported();
+        if (
+          streaming &&
+          (/stream|event-stream/i.test(detail) ||
+            [405, 406, 415, 501].includes(status) ||
+            (protocol === "gemini" && status === 404))
+        ) {
+          streaming = false;
+          continue;
+        }
+      } else await response.body?.cancel().catch(() => {});
+      throw new ProviderError(
+        "provider_http_error",
+        status,
+        [429, 502, 503, 504].includes(status) ? "transient" : "permanent",
+      );
+    }
+  }
+  return { signal, request, close: () => binding?.unsubscribe() };
+}

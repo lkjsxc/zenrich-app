@@ -183,6 +183,33 @@ export async function transport(
   }
   return fetch(url, init);
 }
+/** Keep endpoint validation, free-only policy and revocation active across an entire turn. */
+export function bindProvider(
+  p: Provider,
+  prompt: string,
+  parentSignal: AbortSignal,
+  instruction?: string,
+  credential?: string,
+) {
+  const secret = credential ?? credentials.key("primary", p.baseUrl);
+  if (credential === undefined && !secret && credentials.has("primary"))
+    throw new Error("The provider changed. Re-enter its API key in Settings.");
+  const request = providerRequest(p, prompt, secret, instruction);
+  const revoked = new AbortController();
+  const bindings = credentials.boundIds(secret, p.baseUrl);
+  const unsubscribe = credentials.onInvalidate((id) => {
+    if (bindings.includes(id)) revoked.abort();
+  });
+  const signal = AbortSignal.any([parentSignal, revoked.signal]);
+  return {
+    request,
+    signal,
+    unsubscribe,
+    redact: (detail: string) =>
+      secret ? detail.split(secret).join("[credential]") : detail,
+  };
+}
+
 export async function generate(
   p: Provider,
   prompt: string,
@@ -202,17 +229,13 @@ export async function generate(
       schema,
     );
   }
-  const secret = credential ?? credentials.key("primary", p.baseUrl);
-  if (credential === undefined && !secret && credentials.has("primary"))
-    throw new Error("The provider changed. Re-enter its API key in Settings.");
-  const revoked = new AbortController();
-  const bindings = credentials.boundIds(secret, p.baseUrl);
-  const unsubscribe = credentials.onInvalidate((id) => {
-    if (bindings.includes(id)) revoked.abort();
-  });
-  const signal = AbortSignal.any([parentSignal, revoked.signal]);
+  const {
+    request: r,
+    signal,
+    unsubscribe,
+    redact,
+  } = bindProvider(p, prompt, parentSignal, instruction, credential);
   try {
-    const r = providerRequest(p, prompt, secret, instruction);
     let response: Response;
     try {
       response = await transport(r.url, {
@@ -261,8 +284,7 @@ export async function generate(
             /sk-[A-Za-z0-9_-]+/g,
             "[credential]",
           );
-        if (secret && detail.includes(secret))
-          detail = detail.split(secret).join("[credential]");
+        detail = redact(detail);
         detail = detail.replace(/AIza[A-Za-z0-9_-]+/g, "[credential]");
         detail = detail.slice(0, 500);
       } catch {
