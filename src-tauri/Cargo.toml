@@ -1,6 +1,6 @@
 [package]
 name = "zenrich"
-version = "0.6.13"
+version = "0.6.14"
 description = "A private workspace for university life"
 authors = ["Zenrich contributors"]
 license = "Apache-2.0"
