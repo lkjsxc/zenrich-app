@@ -86,3 +86,21 @@ class LocalAITests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'failed'):
             complete(10000, 'ephemeral', self.params)
         self.assertEqual(conn.request.call_count, 3)
+
+    @patch('local_ai.http.client.HTTPConnection')
+    def test_schema_constrains_decoding_only_when_given(self, connect):
+        conn = connect.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({'choices': [dict(finish_reason='stop', message=dict(content='{}'))]}).encode()
+        complete(10000, 'ephemeral', self.params)
+        self.assertNotIn('response_format', json.loads(conn.request.call_args.args[2]))
+        schema = {'type': 'object'}
+        complete(10000, 'ephemeral', dict(self.params, schema=schema))
+        body = json.loads(conn.request.call_args.args[2])
+        self.assertEqual(body['response_format'], {'type': 'json_schema', 'json_schema': {'name': 'answer', 'schema': schema}})
+
+    def test_invalid_schema_fails_before_launch(self):
+        for value in ('{}', ['x'], {'x': 'y' * 30000}):
+            with self.assertRaisesRegex(ValueError, 'Invalid'):
+                self.ai.run(self.state, dict(self.params, schema=value))

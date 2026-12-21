@@ -1,0 +1,262 @@
+import { describe, expect, it } from "vitest";
+import {
+  answerSchema,
+  choiceLabel,
+  fallbackSolution,
+  guessChoice,
+  parseReply,
+  QuizAnswerError,
+  readSolution,
+  validateSolution,
+  type Quiz,
+} from "../src/ai/study";
+import { fitQuizNotes } from "../src/study/excerpts";
+import { solveWithPool } from "../src/study/pool";
+import { newRun } from "../src/study/model";
+
+// The shape Study uses for 確認テスト: the question in the statement, the
+// question text only labelling circled-number choices (synthetic content).
+const quiz: Quiz = {
+  title: "確認テスト",
+  statement: "研究が一区切りつくのは次のどれか",
+  questions: [
+    {
+      id: "q1",
+      text: "【選択肢】",
+      kind: "single",
+      options: [
+        "① 論文を発表したとき",
+        "② 学会で話したとき",
+        "③ 計算が終わったとき",
+        "④ 実験が終わったとき",
+      ],
+    },
+  ],
+};
+const two: Quiz = {
+  ...quiz,
+  questions: [
+    quiz.questions[0],
+    {
+      id: "q2",
+      text: "単位",
+      kind: "single",
+      options: ["メートル", "キログラム"],
+    },
+  ],
+};
+const word: Quiz = {
+  ...quiz,
+  questions: [{ id: "q1", text: "Write", kind: "word", options: [] }],
+};
+
+describe("reading model replies", () => {
+  it("repairs option text in `text`, numeric strings, circled marks and zero-based numbers", () => {
+    const ok = { id: "q1", choices: [1], text: "" };
+    for (const answer of [
+      { id: "q1", choices: [1], text: "論文を発表したとき" },
+      { id: "q1", choices: ["1"], text: "" },
+      { id: "q1", choices: ["①"], text: "" },
+      { id: "q1", choices: [0], text: "" },
+      { id: "q1", choices: [], text: "① 論文を発表したとき" },
+      { id: "q1", choice: 1 },
+    ])
+      expect(
+        readSolution(
+          { certain: true, explanation: "x", answers: [answer] },
+          quiz,
+        ).answers,
+      ).toEqual([ok]);
+  });
+  it("parses JSON inside Markdown fences or prose", () => {
+    const body =
+      '{"certain":true,"explanation":"x","answers":[{"id":"q1","choices":[2],"text":""}]}';
+    for (const reply of [
+      body,
+      "```json\n" + body + "\n```",
+      "Answer: " + body + " Done.",
+    ])
+      expect(readSolution(parseReply(reply), quiz).answers[0].choices).toEqual([
+        2,
+      ]);
+    expect(() => parseReply("no json here")).toThrow(QuizAnswerError);
+  });
+  it("keeps the usable answers when one cannot be used", () => {
+    try {
+      readSolution(
+        {
+          certain: true,
+          explanation: "x",
+          answers: [
+            { id: "q1", choices: [9], text: "" },
+            { id: "q2", choices: [2], text: "" },
+          ],
+        },
+        two,
+      );
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(QuizAnswerError);
+      expect((e as QuizAnswerError).partial).toEqual([
+        null,
+        { id: "q2", choices: [2], text: "" },
+      ]);
+    }
+  });
+  it("submits the AI's own best choice when it is unsure, only for single-choice", () => {
+    const unsure = {
+      certain: false,
+      explanation: "thin evidence",
+      answers: [{ id: "q1", choices: [3], text: "" }],
+    };
+    expect(readSolution(unsure, quiz)).toMatchObject({
+      basis: "unsure",
+      answers: [{ choices: [3] }],
+    });
+    expect(() =>
+      readSolution(
+        {
+          certain: false,
+          explanation: "no",
+          answers: [{ id: "q1", choices: [], text: "" }],
+        },
+        word,
+      ),
+    ).toThrow("AI stopped");
+    // A page runner still refuses an unmarked uncertain answer.
+    expect(() => validateSolution({ ...unsure }, quiz)).toThrow("AI stopped");
+  });
+});
+
+describe("fallback picks keep a 4-choice run moving", () => {
+  it("picks the choice whose wording appears in the lecture", () => {
+    const notes = "研究の最後に最も大事なのは論文を発表することです。";
+    expect(guessChoice(quiz, quiz.questions[0], notes)).toBe(1);
+    const pick = fallbackSolution(quiz, "AI returned nothing", notes)!;
+    expect(pick).toMatchObject({
+      basis: "guess",
+      certain: false,
+      answers: [{ id: "q1", choices: [1], text: "" }],
+    });
+    expect(pick.explanation).toMatch(
+      /^Fallback pick — AI could not answer \(AI returned nothing\)/,
+    );
+    expect(validateSolution(pick, quiz)).toEqual(pick);
+  });
+  it("gives a stable valid pick without lecture text", () => {
+    const a = fallbackSolution(quiz, "offline")!,
+      b = fallbackSolution(quiz, "offline")!;
+    expect(a.answers).toEqual(b.answers);
+    expect(a.answers[0].choices[0]).toBeGreaterThanOrEqual(1);
+    expect(a.answers[0].choices[0]).toBeLessThanOrEqual(4);
+  });
+  it("keeps usable AI answers and never guesses written or checkbox answers", () => {
+    const kept = { id: "q2", choices: [2], text: "" };
+    expect(fallbackSolution(two, "x", "", [null, kept])!.answers[1]).toEqual(
+      kept,
+    );
+    expect(fallbackSolution(word, "x")).toBeUndefined();
+    const boxes: Quiz = {
+      ...quiz,
+      questions: [{ ...quiz.questions[0], kind: "multiple" }],
+    };
+    expect(fallbackSolution(boxes, "x")).toBeUndefined();
+  });
+  it("strips choice marks for labels", () => {
+    expect(choiceLabel("① 論文")).toBe("論文");
+    expect(choiceLabel("2. Mass")).toBe("Mass");
+    expect(choiceLabel("(a) Mass")).toBe("Mass");
+  });
+});
+
+describe("constrained answer schema", () => {
+  it("allows only valid one-based choices and an empty text for choice questions", () => {
+    const schema = answerSchema(two) as any;
+    const [q1, q2] = schema.properties.answers.prefixItems;
+    expect(q1.properties.choices).toMatchObject({
+      minItems: 1,
+      maxItems: 1,
+      items: { enum: [1, 2, 3, 4] },
+    });
+    expect(q1.properties.text).toEqual({ const: "" });
+    expect(q2.properties.id).toEqual({ const: "q2" });
+    expect(schema.properties.answers).toMatchObject({
+      minItems: 2,
+      maxItems: 2,
+    });
+    // llama.cpp rejects `items: false` (measured), so it is not used.
+    expect(schema.properties.answers.items).toBeUndefined();
+  });
+});
+
+describe("lecture text over the budget", () => {
+  it("sends the complete text when it fits", () => {
+    expect(fitQuizNotes(quiz, "short", [12000])).toEqual({
+      notes: "short",
+      excerpted: false,
+    });
+  });
+  it("sends the most related passages for a single-choice quiz, within budget", () => {
+    const filler = "関係のない雑談です。\n".repeat(3000);
+    const notes = `[S1] 講義\nSource: x\n\n${filler}研究が一区切りつくのは論文を発表したときです。\n${filler}`;
+    const fitted = fitQuizNotes(quiz, notes, [12000]);
+    expect(fitted.excerpted).toBe(true);
+    expect(
+      JSON.stringify({ quiz, notes: fitted.notes }).length,
+    ).toBeLessThanOrEqual(12000);
+    expect(fitted.notes).toContain("論文を発表したとき");
+    expect(fitted.notes).toContain("[S1] 講義");
+  });
+  it("still refuses to shorten text for a written answer", () => {
+    expect(() => fitQuizNotes(word, "x".repeat(20000), [12000])).toThrow(
+      "No text was omitted or sent",
+    );
+  });
+});
+
+describe("cooling-down connections", () => {
+  it("fails instead of waiting when asked not to wait", async () => {
+    const profile = {
+      id: "free",
+      label: "Free",
+      provider: {
+        protocol: "openai" as const,
+        baseUrl: "https://openrouter.ai/api/v1",
+        model: "x:free",
+        freeOnly: true,
+        maxTokens: 100,
+        contextChars: 12000,
+        instruction: "",
+      },
+    };
+    const record = newRun({
+      course: "/courses/1",
+      chapters: [],
+      originChapter: "/courses/1/chapters/1",
+      start: 0,
+      scope: "chapter",
+      quizzes: true,
+    });
+    record.checkpoint.retries = {
+      free: { failures: 1, until: Date.now() + 3600000, exhausted: false },
+    };
+    let waited = false;
+    await expect(
+      solveWithPool(
+        [profile],
+        quiz,
+        record,
+        "",
+        new AbortController().signal,
+        async () => {},
+        {
+          noWait: true,
+          wait: async () => {
+            waited = true;
+          },
+        },
+      ),
+    ).rejects.toThrow("cooling down");
+    expect(waited).toBe(false);
+  });
+});

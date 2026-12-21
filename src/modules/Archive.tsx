@@ -13,6 +13,7 @@ import {
 } from "../archive/runner";
 import { hasNativeArchive } from "../archive/native";
 import { safeSourceUrl } from "../archive/model";
+import { materialCounts, materialSummary } from "../archive/titles";
 import { importCollection } from "../archive/import";
 import { discoverAndSaveCourse } from "../archive/save";
 import { buildReportPrompt, promptZip } from "../archive/prompt";
@@ -530,6 +531,16 @@ export function Archive() {
                               ? ` · ${i.text.length.toLocaleString()} characters`
                               : ""}
                           </small>
+                          {i.kind === "audio" &&
+                            materialSummary(
+                              materialCounts(archive.items, i.id),
+                            ) && (
+                              <small className="archive-material-count">
+                                {materialSummary(
+                                  materialCounts(archive.items, i.id),
+                                )}
+                              </small>
+                            )}
                           {i.error && (
                             <span className="form-error">{i.error}</span>
                           )}

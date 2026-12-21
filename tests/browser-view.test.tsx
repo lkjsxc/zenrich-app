@@ -775,7 +775,10 @@ it("opens a saved chapter with Study beside the page", async () => {
   expect(calls.find((c) => c.command === "browser_open")?.args).toEqual({
     url: chapter,
   });
-  const toggle = host.querySelector(".browser-study-toggle")!;
-  expect(toggle.textContent).toContain("Study");
+  const toggle = host.querySelector("[aria-label='Study helper']")!;
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  // Auto-study is a primary action in the page toolbar itself, not a menu away.
+  const auto = host.querySelector(".browser-toolbar .auto-study")!;
+  expect(auto.textContent).toContain("Auto-study");
+  expect(auto.className).toContain("primary");
 });

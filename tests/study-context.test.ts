@@ -100,11 +100,8 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.unstubAllGlobals());
-const prepare = (
-  r = makeRun(),
-  budget = 16000,
-  signal = new AbortController().signal,
-) => prepareQuizContext(r, quiz, [budget], signal, async () => {});
+const prepare = (r = makeRun(), signal = new AbortController().signal) =>
+  prepareQuizContext(r, quiz, signal, async () => {});
 it("refuses erasure during offscreen context preparation before a collection job exists", async () => {
   let entered!: () => void, release!: () => void;
   const started = new Promise<void>((resolve) => (entered = resolve));
@@ -112,7 +109,6 @@ it("refuses erasure during offscreen context preparation before a collection job
   const work = prepareQuizContext(
     makeRun(),
     quiz,
-    [16000],
     new AbortController().signal,
     async () => {
       entered();
@@ -199,14 +195,11 @@ it("fails closed for missing/ambiguous quiz identity, no preceding lecture and c
   });
   await expect(prepare(r)).rejects.toThrow("does not belong");
 });
-it("does not shorten oversized context or call collection after cancellation", async () => {
-  await expect(prepare(makeRun(), 10)).rejects.toThrow(
-    "No text was omitted or sent",
-  );
+it("does not call collection after cancellation", async () => {
   vi.clearAllMocks();
   const c = new AbortController();
   c.abort();
-  await expect(prepare(makeRun(), 16000, c.signal)).rejects.toThrow();
+  await expect(prepare(makeRun(), c.signal)).rejects.toThrow();
   expect(fetcher).not.toHaveBeenCalled();
   expect(runCollection).not.toHaveBeenCalled();
 });
@@ -294,4 +287,17 @@ it("re-extracts an extensionless attachment when only its document selector chan
   references = ["https://www.nnn.ed.nico/download?id=2&token=rotated"];
   await prepare();
   expect(runCollection).toHaveBeenCalledTimes(2);
+});
+it("titles several lecture references by position instead of repeating Materials 1", async () => {
+  references = [
+    "https://www.nnn.ed.nico/reference.pdf",
+    "https://www.nnn.ed.nico/second.pdf",
+  ];
+  const result = await prepare();
+  expect(result.context.sources.map((s) => s.title)).toEqual([
+    "Same title",
+    "Same title · Lecture materials 1 of 2",
+    "Same title · Lecture materials 2 of 2",
+  ]);
+  expect(result.notes).not.toContain("Materials 1\n");
 });

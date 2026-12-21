@@ -1441,8 +1441,7 @@ main#main:focus {
   height: 36px;
   border-radius: var(--radius-s);
 }
-.browser-toolbar .icon-button[aria-expanded="true"],
-.browser-study-toggle[aria-expanded="true"] {
+.browser-toolbar .icon-button[aria-expanded="true"] {
   background: var(--accent);
   color: var(--action);
 }
@@ -1450,13 +1449,28 @@ main#main:focus {
   opacity: 0.4;
   cursor: default;
 }
-.browser-study-toggle {
-  min-height: 36px;
+/* Auto-study sits in the toolbar of every Study page: the one place a student
+   is when they want the course to play. Primary while idle, calm while running. */
+.browser-toolbar .auto-study {
+  min-height: 34px;
   gap: 6px;
-  padding: 6px 12px;
+  margin: 0 4px;
+  padding: 6px 14px;
+  white-space: nowrap;
 }
-.browser-study-toggle:hover:not(:disabled) {
-  background: var(--chrome-hover);
+.browser-toolbar .auto-study.running {
+  background: var(--accent);
+  color: var(--action);
+}
+.browser-toolbar .auto-study.running:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.auto-study-count {
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid currentColor;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 .browser-address {
   display: flex;
@@ -1697,6 +1711,29 @@ main#main:focus {
 }
 .study-run-message {
   font-size: 13px;
+}
+.study-start {
+  display: grid;
+  gap: 8px;
+}
+.study-start-button {
+  width: 100%;
+  min-height: 46px;
+  font-size: 15px;
+}
+.study-notices ul {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.study-notices li {
+  display: grid;
+  gap: 4px;
+}
+.study-notices li .badge {
+  justify-self: start;
 }
 .study-run details,
 .study-new {
@@ -3849,7 +3886,7 @@ kbd {
     width: 42px;
     height: 42px;
   }
-  .browser-study-toggle {
+  .browser-toolbar .auto-study {
     min-height: 42px;
   }
   /* Library keeps its own search field at this width. */

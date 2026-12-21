@@ -6,8 +6,11 @@ import {
   refreshDocumentExtraction,
 } from "../archive/documents";
 import type { ArchiveItem, CourseArchive } from "../archive/model";
+import { privateText } from "../archive/desktop-runtime";
+import { retitleMaterials, syncNoteTitles } from "../archive/titles";
 import type { Quiz } from "../ai/study";
 import type { RunRecord, StudyContext } from "./model";
+import { fitQuizNotes } from "./excerpts";
 
 export async function contextFingerprint(text: string) {
   const digest = await crypto.subtle.digest(
@@ -18,20 +21,6 @@ export async function contextFingerprint(text: string) {
     v.toString(16).padStart(2, "0"),
   ).join("");
 }
-export function assertContextBudget(
-  quiz: Quiz,
-  notes: string,
-  budgets: number[],
-) {
-  const prompt = JSON.stringify({ quiz, notes });
-  const budget = Math.min(4_000_000, ...budgets);
-  if (prompt.length > budget)
-    throw new Error(
-      `The complete question and lecture materials need ${prompt.length.toLocaleString()} source characters; a Study connection allows ${budget.toLocaleString()}. Choose an online connection with a larger source budget, or answer this quiz on the page and resume. No text was omitted or sent.`,
-    );
-  return prompt;
-}
-
 /**
  * Desktop app: the private collector prepared this quiz's context and saved
  * it on the run (the exact request text). Check it still belongs to this
@@ -60,15 +49,13 @@ export async function preparedQuizNotes(
     throw new Error(
       "The prepared lecture text belongs to another question. Nothing was sent.",
     );
-  assertContextBudget(quiz, saved.notes, budgets);
-  return saved.notes;
+  return fitQuizNotes(quiz, saved.notes, budgets);
 }
 
 /** The collection lock covers discovery, merging and extraction, not just downloads. */
 export async function prepareQuizContext(
   record: RunRecord,
   quiz: Quiz,
-  budgets: number[],
   signal: AbortSignal,
   progress: (message: string) => Promise<void>,
 ): Promise<{ notes: string; context: StudyContext }> {
@@ -141,6 +128,10 @@ export async function prepareQuizContext(
         const old = archive.items.find((i) => i.id === id);
         const sourceUrl = url.split("?")[0];
         const sourceIdentity = await documentSourceIdentity(url);
+        const heading = privateText(media.referenceTitles[index] ?? "").slice(
+          0,
+          200,
+        );
         // A changed attachment at the same index must not reuse the old extracted text.
         if (
           old &&
@@ -156,7 +147,9 @@ export async function prepareQuizContext(
             id,
             materialId: `${lecture.materialId}-ref${index}`,
             kind: "document",
-            title: `${lecture.title} · Materials ${index + 1}`,
+            // Final titles come from retitleMaterials below.
+            title: `${lecture.title} · Lecture materials`,
+            ...(heading ? { heading } : {}),
             sourceUrl,
             sourceIdentity,
             order:
@@ -172,8 +165,10 @@ export async function prepareQuizContext(
         throw new Error(
           "The collection exceeds 10,000 sources. Review it before resuming.",
         );
+      const renamed = retitleMaterials(archive);
       archive.updatedAt = Date.now();
       await db.courseArchives.put(archive);
+      await syncNoteTitles(renamed);
       if (archive.items.some((i) => included(i) && i.status !== "done")) {
         // Use each exact root, not the lecture prefix: obsolete references are excluded.
         await runCollection(archive.id, {
@@ -231,7 +226,9 @@ export async function prepareQuizContext(
         );
       }
       const notes = parts.join("\n\n---\n\n");
-      const prompt = assertContextBudget(quiz, notes, budgets);
+      // The budget is checked when answering: a single-choice quiz over budget
+      // is answered from the most related passages (fitQuizNotes).
+      const prompt = JSON.stringify({ quiz, notes });
       return {
         notes,
         context: {

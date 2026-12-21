@@ -204,7 +204,17 @@ describe("desktop Study controller", () => {
    * the private collector (faked here) saves the lecture text on the run and
    * local AI (the helper, faked here) answers from it.
    */
-  async function quizRun(notes: string, setup = true) {
+  async function quizRun(
+    notes: string,
+    setup = true,
+    options: {
+      quiz?: Quiz;
+      reply?: (params: any) => string;
+    } = {},
+  ) {
+    const asked = options.quiz ?? quiz;
+    const reply = options.reply ?? (() => JSON.stringify(answer));
+    const params: any[] = [];
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
     const { localProvider } = await import("../src/ai/local-provider");
     const { contextFingerprint } = await import("../src/study/context");
@@ -234,8 +244,11 @@ describe("desktop Study controller", () => {
       if (command === "desktop_local_ai") {
         if (args.method === "ai-info")
           return { state: setup ? "ready" : "missing" };
-        if (args.method === "ai-generate") prompts.push(args.params.prompt);
-        return { state: "done", result: JSON.stringify(answer) };
+        if (args.method === "ai-generate") {
+          prompts.push(args.params.prompt);
+          params.push(args.params);
+        }
+        return { state: "done", result: reply(args.params) };
       }
       return page_(command, args);
     };
@@ -246,12 +259,12 @@ describe("desktop Study controller", () => {
     });
     // The runner asks exactly as it does in front of an official quiz.
     const solved = tab
-      .world!.runner.solve(quiz, record, new AbortController().signal)
+      .world!.runner.solve(asked, record, new AbortController().signal)
       .then(
         (value) => ({ value }),
         (error: Error) => ({ error: error.message }),
       );
-    return { record, tasks, prompts, solved: await solved };
+    return { record, tasks, prompts, params, solved: await solved };
   }
 
   it("answers the runner's quiz from the collected lecture with local AI", async () => {
@@ -266,18 +279,92 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
-  it("asks for local AI setup before collecting the lecture", async () => {
+  it("picks a fallback choice instead of stopping when local AI is not set up", async () => {
     const { tasks, prompts, solved } = await quizRun("Lecture", false);
-    expect(solved).toEqual({
-      error: expect.stringMatching(/^Local AI is not set up/),
-    });
+    // Nothing is collected or sent, and the run still gets a valid choice.
     expect(tasks).toEqual([]);
     expect(prompts).toEqual([]);
+    const value = (solved as { value: Solution }).value;
+    expect(value.basis).toBe("guess");
+    expect(value.explanation).toMatch(/Fallback pick.*Local AI is not set up/);
+    expect(value.answers[0].choices).toHaveLength(1);
     await study.haltDesktopRun(false);
   });
 
-  it("sends nothing when the lecture exceeds the connection's budget", async () => {
-    const { record, prompts, solved } = await quizRun("x".repeat(13000));
+  it("still stops for a written answer it cannot get from AI", async () => {
+    const word: Quiz = {
+      ...quiz,
+      questions: [{ id: "q1", text: "Write it.", kind: "word", options: [] }],
+    };
+    const { solved } = await quizRun("Lecture", false, { quiz: word });
+    expect(solved).toEqual({
+      error: expect.stringMatching(/^Local AI is not set up/),
+    });
+    await study.haltDesktopRun(false);
+  });
+
+  it("repairs the measured local-model slip of copying the option into text", async () => {
+    // Observed with the bundled model on a real quiz (redacted): the right
+    // choice number plus the option label in `text`, which used to pause
+    // the run with "AI returned an invalid choice".
+    const { solved, params } = await quizRun(
+      "[S1] Lecture\n\n2 + 2 = 4.",
+      true,
+      {
+        reply: () =>
+          JSON.stringify({
+            ...answer,
+            answers: [{ id: "q1", choices: [2], text: "4" }],
+          }),
+      },
+    );
+    expect(solved).toEqual({ value: answer });
+    // One unconstrained request was enough.
+    expect(params).toHaveLength(1);
+    expect(params[0].schema).toBeUndefined();
+    await study.haltDesktopRun(false);
+  });
+
+  it("retries once with a JSON schema, then picks from the lecture text", async () => {
+    const notes = "[S1] Lecture\n\nThe lecturer says the answer is 4.";
+    const { solved, params } = await quizRun(notes, true, {
+      reply: () => "I think it is probably the second one.",
+    });
+    expect(params).toHaveLength(2);
+    expect(
+      params[1].schema.properties.answers.prefixItems[0].properties.choices
+        .items.enum,
+    ).toEqual([1, 2]);
+    const value = (solved as { value: Solution }).value;
+    expect(value.basis).toBe("guess");
+    expect(value.answers).toEqual([{ id: "q1", choices: [2], text: "" }]);
+    expect(value.explanation).toContain("matching the lecture text");
+    await study.haltDesktopRun(false);
+  });
+
+  it("answers a single-choice quiz from related excerpts when the lecture exceeds the budget", async () => {
+    const filler = "これは関係のない話です。".repeat(1200);
+    const notes = `[S1] Lecture\n\n${filler}\nThe lecturer says 2 + 2 = 4.\n${filler}`;
+    const { record, prompts, solved } = await quizRun(notes);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].length).toBeLessThanOrEqual(12000);
+    expect(prompts[0]).toContain("2 + 2 = 4");
+    const value = (solved as { value: Solution }).value;
+    expect(value.basis).toBe("excerpts");
+    expect(value.answers).toEqual(answer.answers);
+    const saved = (await core.db.studyRuns.get(record.id))!;
+    expect(saved.checkpoint.attempts).toBe(1);
+    await study.haltDesktopRun(false);
+  });
+
+  it("sends nothing when a written-answer lecture exceeds the connection's budget", async () => {
+    const word: Quiz = {
+      ...quiz,
+      questions: [{ id: "q1", text: "Write it.", kind: "word", options: [] }],
+    };
+    const { record, prompts, solved } = await quizRun("x".repeat(13000), true, {
+      quiz: word,
+    });
     expect(solved).toEqual({
       error: expect.stringMatching(/a Study connection allows 12,000/),
     });

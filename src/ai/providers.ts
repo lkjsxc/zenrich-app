@@ -189,6 +189,8 @@ export async function generate(
   parentSignal: AbortSignal,
   instruction?: string,
   credential?: string,
+  /** Constrains local decoding to this JSON schema. Online formats differ, so they get the prompt alone. */
+  schema?: object,
 ) {
   if (isLocalProvider(p)) {
     const { generateLocal } = await import("./local");
@@ -197,6 +199,7 @@ export async function generate(
       prompt,
       p.maxTokens,
       parentSignal,
+      schema,
     );
   }
   const secret = credential ?? credentials.key("primary", p.baseUrl);

@@ -5,6 +5,7 @@ import { db } from "../core/db";
 import { useApp } from "../ui/context";
 import { Empty, PageTitle } from "../ui/shared";
 import { safeSourceUrl } from "../archive/model";
+import { materialCounts, materialSummary } from "../archive/titles";
 import { SourceSummary } from "../ui/Summary";
 
 function SummarizeButton({
@@ -99,7 +100,10 @@ export function ArchiveBrowse() {
             }
             action={
               !needle && (
-                <button className="button primary" onClick={() => go("collect")}>
+                <button
+                  className="button primary"
+                  onClick={() => go("collect")}
+                >
                   Collect courses
                 </button>
               )
@@ -113,7 +117,10 @@ export function ArchiveBrowse() {
       ) : (
         <>
           {visibleCourses.length > 0 && (
-            <section className="archive-browse-section" aria-labelledby="archive-courses">
+            <section
+              className="archive-browse-section"
+              aria-labelledby="archive-courses"
+            >
               <h2 id="archive-courses">Course materials</h2>
               <p className="muted small">
                 Collected text is stored here. Original files remain on the
@@ -133,6 +140,14 @@ export function ArchiveBrowse() {
                   >
                     <summary>
                       {course.title} · {items.length} materials
+                      <span className="muted small">
+                        {" "}
+                        ·{" "}
+                        {
+                          course.items.filter((i) => i.status === "done").length
+                        }{" "}
+                        of {course.items.length} saved
+                      </span>
                     </summary>
                     {chapters.map(([chapterId, chapterTitle]) => (
                       <section key={chapterId}>
@@ -146,6 +161,12 @@ export function ArchiveBrowse() {
                             );
                             const text = note?.body ?? item.text;
                             const source = safeSourceUrl(item.sourceUrl);
+                            const attached =
+                              item.kind === "audio"
+                                ? materialSummary(
+                                    materialCounts(course.items, item.id),
+                                  )
+                                : "";
                             return (
                               <details
                                 key={item.id}
@@ -157,6 +178,11 @@ export function ArchiveBrowse() {
                                     · {item.kind} · {item.status}
                                   </span>
                                 </summary>
+                                {attached && (
+                                  <p className="small archive-material-count">
+                                    {attached}
+                                  </p>
+                                )}
                                 <p className="muted small">
                                   {item.files.length
                                     ? `${item.files.length} original file reference${item.files.length === 1 ? "" : "s"} recorded on the collection computer.`
@@ -232,7 +258,10 @@ export function ArchiveBrowse() {
           )}
           {archivedNotes.length + archivedTasks.length + archivedCards.length >
             0 && (
-            <section className="archive-browse-section" aria-labelledby="archive-work">
+            <section
+              className="archive-browse-section"
+              aria-labelledby="archive-work"
+            >
               <h2 id="archive-work">Archived work</h2>
               <div className="panel archive-work-panel">
                 {archivedNotes.map((n) => (

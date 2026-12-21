@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Pause, Play, RefreshCw, Square } from "lucide-react";
 import type { UniversityBrowserView } from "../core/desktop-browser";
 import {
+  desktopStudyState,
   follower,
   haltDesktopRun,
   inspectTab,
@@ -17,9 +18,45 @@ import {
 import { useApp } from "./context";
 import { ConnectionSummary } from "./Connections";
 import { chapterTitle, materialTitle, runState } from "../study/presentation";
+import type { RunRecord } from "../study/model";
 
 const text = (e: unknown, fallback: string) =>
   typeof e === "string" ? e : e instanceof Error ? e.message : fallback;
+
+const resumable = (
+  r: RunRecord | undefined,
+  course: string | null | undefined,
+) =>
+  !!r &&
+  !!course &&
+  r.plan.course === course &&
+  !["done", "stopped"].includes(r.status);
+
+/**
+ * One-click auto-study for a tab (toolbar and panel): resume this course's
+ * saved run, else start one from the first unfinished material to the end
+ * of the course, the same defaults the panel shows.
+ */
+export async function autoStudy(label: string) {
+  const page = await selectTab(label);
+  const record = desktopStudyState().record;
+  if (resumable(record, page.course))
+    return resumeDesktopRun(label, record!.id);
+  if (!page.chapter)
+    throw new Error(
+      "Open a chapter’s material list on ZEN Study, then start auto-study.",
+    );
+  if (!page.items.length)
+    throw new Error("Wait for the material list, then try again.");
+  const first = page.items.find((item) => !item.complete);
+  return startDesktopRun(label, { scope: "course", start: first?.index ?? 0 });
+}
+
+const basisName = {
+  unsure: "AI unsure",
+  excerpts: "From excerpts",
+  guess: "Fallback pick",
+} as const;
 
 /**
  * Study beside the university page: start, resume, pause or stop a run that
@@ -69,9 +106,17 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
   };
 
   const items = page?.items ?? [];
+  const notices = record?.checkpoint.notices ?? [];
+  const guesses = notices.filter((n) => n.basis === "guess").length;
   const counts =
     record &&
-    `${record.checkpoint.completed} processed · ${record.checkpoint.skipped} already complete`;
+    `${record.checkpoint.completed} processed · ${record.checkpoint.skipped} already complete` +
+      (guesses
+        ? ` · ${guesses} fallback ${guesses === 1 ? "pick" : "picks"}`
+        : "");
+  const canResume = resumable(record, page?.course);
+  const first = items.find((item) => !item.complete);
+  const ready = !study.active && !elsewhere && !!page?.chapter && !canResume;
 
   return (
     <div className="helper-study">
@@ -147,12 +192,55 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
               </ul>
             </details>
           )}
+          {notices.length > 0 && (
+            <details className="study-notices">
+              <summary>Answers to check ({notices.length})</summary>
+              <ul>
+                {notices.map((n, i) => (
+                  <li key={i}>
+                    <strong>{n.title}</strong>{" "}
+                    <span className="badge">{basisName[n.basis]}</span>
+                    <span className="small muted">{n.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+      {ready && (
+        <section className="study-start" aria-label="Start auto-study">
+          <button
+            type="button"
+            className="button primary study-start-button"
+            disabled={busy || view.loading || !items.length}
+            onClick={() =>
+              void act(() =>
+                startDesktopRun(view.label, {
+                  scope: "course",
+                  start: first?.index ?? 0,
+                }),
+              )
+            }
+          >
+            <Play size={18} aria-hidden="true" />
+            Start auto-study
+          </button>
+          <p className="small muted">
+            {items.length
+              ? `From ${first ? `${first.index + 1}. ${first.label}` : "the first material"} to the end of this course.`
+              : "Waiting for the material list…"}
+          </p>
         </section>
       )}
       <RunQuizzes />
       {!study.active && !elsewhere && (
-        <details className="study-new" open={!record}>
-          <summary>Start a new run</summary>
+        <details className="study-new">
+          <summary>
+            {canResume
+              ? "Start over from another material"
+              : "Choose where it starts and stops"}
+          </summary>
           {page?.chapter ? (
             <>
               <div className="field">
@@ -212,14 +300,15 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
             </>
           ) : (
             <p className="small muted">
-              Open a chapter&rsquo;s material list on ZEN Study to start.
+              Open a chapter&rsquo;s material list on ZEN Study, then choose
+              Auto-study in the toolbar.
             </p>
           )}
         </details>
       )}
       <p className="small muted helper-foot">
         {study.quizzes
-          ? "An uncertain answer, a failed result or an unsupported question pauses the run for you. Reports are never submitted for you."
+          ? "A single-choice quiz the AI cannot answer gets a fallback pick so the run keeps going; it is listed under Answers to check. A failed result or another kind of question pauses the run. Reports are never submitted for you."
           : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (

@@ -1,4 +1,9 @@
-import { validateSolution, type Quiz, type Solution } from "../src/ai/study";
+import {
+  fallbackSolution,
+  validateSolution,
+  type Quiz,
+  type Solution,
+} from "../src/ai/study";
 import {
   MAX_MATERIALS,
   MIN_ACTION_INTERVAL_MS,
@@ -737,10 +742,23 @@ export class CourseRunner {
         await this.persist(
           "Preparing the lecture and materials before answering…",
         );
-        const answer = validateSolution(
-          await this.solve(o.quiz, r, signal),
-          o.quiz,
-        );
+        let answer: Solution;
+        try {
+          answer = validateSolution(
+            await this.solve(o.quiz, r, signal),
+            o.quiz,
+          );
+        } catch (error) {
+          // Pause and Stop end the run; any other failure on a single-choice
+          // quiz gets a fallback pick so the run continues (owner, 2026-12-21).
+          if (signal.aborted) throw error;
+          const fallback = fallbackSolution(
+            o.quiz,
+            error instanceof Error ? error.message : String(error),
+          );
+          if (!fallback) throw error;
+          answer = fallback;
+        }
         guard();
         const fresh = observe();
         if (
@@ -755,6 +773,18 @@ export class CourseRunner {
             "The question or selection changed during AI work. Nothing was submitted.",
           );
         c.answer = answer;
+        if (answer.basis)
+          c.notices = [
+            ...c.notices,
+            {
+              title: (o.quiz.title || c.labels[c.index] || "Quiz").slice(
+                0,
+                500,
+              ),
+              basis: answer.basis,
+              detail: answer.explanation.slice(0, 1000),
+            },
+          ].slice(-200);
         c.phase = "prepared";
         await this.persist();
         guard();

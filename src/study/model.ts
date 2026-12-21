@@ -79,6 +79,17 @@ export const checkpointSchema = z
       .array(z.object({ chapter, title: z.string().max(500) }))
       .max(500),
     message: z.string().max(5000),
+    /** Quizzes answered without a confident AI answer, newest last, for the run log. */
+    notices: z
+      .array(
+        z.object({
+          title: z.string().max(500),
+          basis: z.enum(["unsure", "excerpts", "guess"]),
+          detail: z.string().max(1000),
+        }),
+      )
+      .max(200)
+      .default([]),
     resumeAt: z.number().finite().nonnegative().default(0),
     nextActionAt: z.number().finite().nonnegative().default(0),
     question: z.string().max(100).default(""),
@@ -129,6 +140,7 @@ export function newRun(plan: RunPlan): RunRecord {
       attempts: 0,
       reports: [],
       message: "Preparing the course…",
+      notices: [],
       resumeAt: 0,
       nextActionAt: 0,
       question: "",

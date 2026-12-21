@@ -116,7 +116,10 @@ export async function solveWithPool(
   context: string,
   signal: AbortSignal,
   save: (state: State) => Promise<unknown>,
-  overrides: Partial<PoolDependencies> = {},
+  overrides: Partial<PoolDependencies> & {
+    /** Fail instead of waiting when every connection is cooling down. */
+    noWait?: boolean;
+  } = {},
 ) {
   if (!profiles.length || profiles.some((p) => !isAutomaticFreeProfile(p)))
     throw new Error(
@@ -149,6 +152,18 @@ export async function solveWithPool(
     );
     if (!available.length) {
       const until = Math.min(...profiles.map((p) => retries[p.id].until));
+      if (overrides.noWait) {
+        await save({
+          retries,
+          message: "Every free connection is cooling down.",
+        });
+        throw new ProviderError(
+          `Every free connection is cooling down until ${new Date(until).toLocaleString()}.`,
+          429,
+          "transient",
+          until,
+        );
+      }
       await save({
         retries,
         until,

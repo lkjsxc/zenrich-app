@@ -96,10 +96,11 @@ export function generateLocal(
   prompt: string,
   maxTokens: number,
   signal: AbortSignal,
+  schema?: object,
 ) {
   return operation<string>(
     "ai-generate",
-    { system, prompt, maxTokens },
+    { system, prompt, maxTokens, ...(schema ? { schema } : {}) },
     signal,
   );
 }

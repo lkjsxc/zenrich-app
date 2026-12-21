@@ -23,6 +23,13 @@ import {
 } from "./source";
 import { parseHls } from "./hls";
 import { LocalArchive } from "./native";
+import {
+  documentHeading,
+  fileFormat,
+  retitleMaterials,
+  syncNoteTitles,
+  type TitleChange,
+} from "./titles";
 import { type CourseArchive, type ArchiveItem, type ArchiveJob } from "./model";
 
 const controllers = new Map<string, AbortController>();
@@ -121,7 +128,9 @@ export async function runCollection(
       const archive = await db.courseArchives.get(id);
       if (!archive) throw new Error("Collection not found.");
       refreshDocumentExtraction(archive, selected);
+      const renamed: TitleChange[] = retitleMaterials(archive);
       await db.courseArchives.put(archive);
+      await syncNoteTitles(renamed.splice(0));
       const previous = await db.archiveJobs.get(id);
       if (previous?.resumeAt && previous.resumeAt > Date.now())
         throw new Error(
@@ -174,8 +183,10 @@ export async function runCollection(
         if (!signal.aborted) await options.progress?.(job.message);
       };
       const save = async () => {
+        renamed.push(...retitleMaterials(archive));
         archive.updatedAt = Date.now();
         await db.courseArchives.put(structuredClone(archive));
+        await syncNoteTitles(renamed.splice(0));
       };
       await progress(job.message);
       const sourceCache = new Map<string, Promise<string>>();
@@ -267,6 +278,7 @@ export async function runCollection(
             if (item.kind === "audio") {
               const sources = await getMovie(item);
               for (const [r, url] of sources.references.entries()) {
+                const heading = privateText(sources.referenceTitles[r] ?? "");
                 const childId = `${item.id}-ref${r}`;
                 sourceCache.set(childId, Promise.resolve(url));
                 if (!archive.items.some((i) => i.id === childId))
@@ -275,7 +287,9 @@ export async function runCollection(
                     id: childId,
                     materialId: `${item.materialId}-ref${r}`,
                     kind: "document",
-                    title: `${item.title} · Materials ${r + 1}`,
+                    // Final titles come from retitleMaterials on save.
+                    title: `${item.title} · Lecture materials`,
+                    ...(heading ? { heading: heading.slice(0, 200) } : {}),
                     order: item.order + r + 1,
                     sourceUrl: privateSource(
                       url,
@@ -382,6 +396,7 @@ export async function runCollection(
                 type: contentType,
               });
               const identified = await identifyDocument(file);
+              item.format = identified.extension.slice(0, 20);
               if (identified.format === "html") {
                 const html = decodeDocumentText(
                   await blob.arrayBuffer(),
@@ -392,6 +407,10 @@ export async function runCollection(
                   response.url || resolvedUrl,
                 );
                 htmlCache.set(item.id, Promise.resolve(extracted));
+                if (/-ref\d+$/.test(item.id) && !item.heading) {
+                  const heading = privateText(documentHeading(html));
+                  if (heading) item.heading = heading;
+                }
                 if (/<title[^>]*>[^<]*(ログイン|sign.?in)/i.test(html))
                   throw new CollectionPause(
                     "Sign in to Study, then choose Resume.",
@@ -470,7 +489,9 @@ export async function runCollection(
                       id: childId,
                       kind: "document",
                       materialId: `${item.materialId}-a${a}`,
-                      title: `${item.title} · Page or attachment ${a + 1}`,
+                      title: `${item.title} · Attachment`,
+                      heading: undefined,
+                      format: fileFormat(url),
                       order: item.order + (a + 1) / 100,
                       sourceUrl: privateSource(
                         url,

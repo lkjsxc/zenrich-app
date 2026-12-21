@@ -124,7 +124,9 @@ class LocalAI:
         if request is not None:
             if (type(request.get('maxTokens')) is not int or not 1 <= request['maxTokens'] <= 4096
                     or any(not isinstance(request.get(k), str) or not request[k].strip()
-                           for k in ('prompt', 'system'))):
+                           for k in ('prompt', 'system'))
+                    or not isinstance(request.get('schema', {}), dict)
+                    or len(json.dumps(request.get('schema', {}))) > 20000):
                 raise ValueError('Invalid local AI request.')
         self.root.mkdir(mode=0o700, exist_ok=True)
         try:
@@ -162,7 +164,7 @@ class LocalAI:
         env['LLAMA_API_KEY'] = auth
         args = [str(binary), '-m', str(model), '--host', '127.0.0.1', '--port', '0',
                 '--offline', '--no-ui', '--no-context-shift', '--no-repack', '-np', '1',
-                '--cache-ram', '0', '-c', '8192', '-b', '256', '-ub', '128',
+                '--cache-ram', '0', '-c', '16384', '-b', '256', '-ub', '128',
                 '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on',
                 '-t', str(min(8, os.cpu_count() or 1))]
         with subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
@@ -209,6 +211,12 @@ def complete(port, auth, request):
         body = dict(messages=[dict(role='system', content=request['system']),
                               dict(role='user', content=request['prompt'])],
                     max_tokens=request['maxTokens'], temperature=0, stream=False)
+        # A JSON schema constrains decoding with llama.cpp's grammar, so small
+        # models cannot emit fields outside the answer format (measured: the
+        # bundled model copied option text into the word-answer field).
+        if request.get('schema'):
+            body['response_format'] = dict(type='json_schema',
+                                           json_schema=dict(name='answer', schema=request['schema']))
         conn.request('POST', '/v1/chat/completions', json.dumps(body),
                      {'Authorization': 'Bearer ' + auth, 'Content-Type': 'application/json'})
         response = conn.getresponse()

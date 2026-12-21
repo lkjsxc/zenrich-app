@@ -189,7 +189,8 @@ describe("course continuation and checkpoints", () => {
     });
     await finish(f.runner, f.runner.run(f.record, true));
     expect(retryAtSolve).toEqual(retries);
-    expect(f.submit).not.toHaveBeenCalled();
+    // A failed AI answer on a single-choice quiz no longer stops the run.
+    expect(f.saved().checkpoint.notices.at(-1)?.basis).toBe("guess");
     f.d.window.close();
   });
   it("keeps the user-selected start when the list is reordered", async () => {
@@ -571,15 +572,15 @@ describe("course continuation and checkpoints", () => {
     });
     f.solve.mockImplementation(async () => {
       expect(f.runner.record!.checkpoint.retries).toEqual(retries);
+      expect(f.runner.record!.checkpoint.materialUrl).toBe(
+        "/courses/1/chapters/1/exercise/1",
+      );
       throw new Error("Reached the same quiz.");
     });
     await finish(f.runner, f.runner.run(f.record, true));
     expect(f.open.mock.calls.map((call) => call[1])).toEqual([1]);
     expect(f.solve).toHaveBeenCalledOnce();
-    expect(f.saved().checkpoint.materialUrl).toBe(
-      "/courses/1/chapters/1/exercise/1",
-    );
-    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().checkpoint.notices.at(-1)?.basis).toBe("guess");
     f.d.window.close();
   });
   it("does not resubmit an uncertain duplicate quiz after multiple resumes", async () => {

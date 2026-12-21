@@ -508,3 +508,62 @@ it("reassembles every local text chunk including content beyond the first 32000 
   expect(await localText({ call } as any, "job", "text.md")).toBe(text);
   expect(call).toHaveBeenCalledTimes(3);
 });
+
+it("names a reference by its page heading and each attachment by kind and position", async () => {
+  const archive = sample();
+  const lecture = { ...archive.items[0], id: "L", title: "01. Guidance" };
+  archive.items = [
+    { ...lecture, status: "done", text: "Transcript" },
+    {
+      ...lecture,
+      id: "L-ref0",
+      kind: "document",
+      title: "01. Guidance · Materials 1",
+      sourceUrl: "https://www.nnn.ed.nico/reference",
+    },
+  ];
+  await db.courseArchives.add(archive);
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/movies/"))
+      return new Response(
+        JSON.stringify({
+          progress_status: "passed",
+          permissions: { section_use: { active: true } },
+          videos: [],
+          references: [{ content_urls: ["https://www.nnn.ed.nico/reference"] }],
+        }),
+        { headers: { "Content-Type": "application/json" } },
+      );
+    if (url.endsWith("/reference"))
+      return new Response(
+        '<html><head><title>{{SUBJECT}}</title></head><body><h1>Week 1 handout</h1><main>Overview</main><a download href="/notes.txt">Notes</a><a download href="/scores.csv">Scores</a></body></html>',
+        { headers: { "Content-Type": "text/html" } },
+      );
+    return new Response(`Attachment ${url}`, {
+      headers: { "Content-Type": "text/plain" },
+    });
+  });
+  await runCollection(archive.id);
+  const saved = (await db.courseArchives.get(archive.id))!;
+  expect(saved.items.map((i) => [i.status, i.error])).toEqual(
+    saved.items.map(() => ["done", undefined]),
+  );
+  expect(saved.items.map((i) => i.title)).toEqual([
+    "01. Guidance",
+    "01. Guidance · Week 1 handout",
+    "01. Guidance · Week 1 handout · Document 1 of 2",
+    "01. Guidance · Week 1 handout · Spreadsheet 2 of 2",
+  ]);
+  const notes = await db.notes.toArray();
+  expect(notes.map((n) => n.title).sort()).toEqual([
+    "01. Guidance · Week 1 handout",
+    "01. Guidance · Week 1 handout · Document 1 of 2",
+    "01. Guidance · Week 1 handout · Spreadsheet 2 of 2",
+  ]);
+  expect(saved.items.map((i) => i.id)).toEqual([
+    "L",
+    "L-ref0",
+    "L-ref0-a0",
+    "L-ref0-a1",
+  ]);
+});

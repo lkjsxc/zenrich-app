@@ -229,7 +229,14 @@ export async function movieSources(item: ArchiveItem, signal: AbortSignal) {
         }),
       ),
       references: z
-        .array(z.object({ content_urls: z.array(z.string()) }))
+        .array(
+          z.object({
+            content_urls: z.array(z.string()),
+            // Optional and unverified: used only to name the material.
+            title: z.string().max(500).nullish(),
+            name: z.string().max(500).nullish(),
+          }),
+        )
         .default([]),
     })
     .parse(raw);
@@ -242,7 +249,17 @@ export async function movieSources(item: ArchiveItem, signal: AbortSignal) {
       url: v.files.mp4?.url || v.files.hls?.url || "",
       hls: !v.files.mp4?.url,
     })),
+    // Every URL of every reference is collected; a reference with several
+    // files names each part.
     references: m.references.flatMap((r) => r.content_urls),
+    referenceTitles: m.references.flatMap((r) => {
+      const title = (r.title || r.name || "").replace(/\s+/g, " ").trim();
+      return r.content_urls.map((_, part) =>
+        title && r.content_urls.length > 1
+          ? `${title} (part ${part + 1} of ${r.content_urls.length})`
+          : title,
+      );
+    }),
   };
 }
 export function extractHtml(html: string, url: string) {

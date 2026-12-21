@@ -17,6 +17,7 @@ import {
 import { preparedQuizNotes } from "./context";
 import { checkStudyProfiles, studyProfiles } from "./connections";
 import { solveWithPool } from "./pool";
+import { answerOrFallback, noteExcerpts, waitsForCooldown } from "./answer";
 import {
   coursePath,
   runPlanSchema,
@@ -505,48 +506,61 @@ async function answerQuiz(
   const quiz = quizSchema.parse(raw);
   const record = await db.studyRuns.get(runId);
   if (!record || record.status !== "running") throw new Error("Run paused.");
-  const settings = await getSettings();
-  if (!isLocalProvider(settings.provider)) await credentials.restore();
-  signal.throwIfAborted();
-  const profiles = studyProfiles(settings);
-  checkStudyProfiles(profiles);
-  // Say so before the lecture is collected and transcribed for nothing.
-  if (isLocalProvider(settings.provider)) {
-    const { localStatus } = await import("../ai/local");
-    if ((await localStatus()).state !== "ready")
-      throw new Error(
-        "Local AI is not set up. Download it in Settings → AI and transcription, or turn off Answer quizzes with AI, then resume.",
-      );
-  }
-  solvingProfiles = profiles
-    .filter((p) => !isLocalProvider(p.provider))
-    .map((p) => p.id);
-  await aiState(runId, {
-    context: { status: "preparing", sources: [], fingerprint: "", prompt: "" },
-    message: "Preparing the preceding lecture…",
+  const solution = await answerOrFallback(quiz, signal, async (seen) => {
+    const settings = await getSettings();
+    if (!isLocalProvider(settings.provider)) await credentials.restore();
+    signal.throwIfAborted();
+    const profiles = studyProfiles(settings);
+    checkStudyProfiles(profiles);
+    // Say so before the lecture is collected and transcribed for nothing.
+    if (isLocalProvider(settings.provider)) {
+      const { localStatus } = await import("../ai/local");
+      if ((await localStatus()).state !== "ready")
+        throw new Error(
+          "Local AI is not set up. Download it in Settings → AI and transcription, or turn off Answer quizzes with AI, then resume.",
+        );
+    }
+    solvingProfiles = profiles
+      .filter((p) => !isLocalProvider(p.provider))
+      .map((p) => p.id);
+    await aiState(runId, {
+      context: {
+        status: "preparing",
+        sources: [],
+        fingerprint: "",
+        prompt: "",
+      },
+      message: "Preparing the preceding lecture…",
+    });
+    await prepareLecture(record, quiz, signal);
+    const ready = await db.studyRuns.get(runId);
+    if (!ready) throw new Error("Run paused.");
+    const fitted = await preparedQuizNotes(
+      ready.checkpoint.context,
+      quiz,
+      profiles.map((p) => p.provider.contextChars),
+    );
+    seen.notes = fitted.notes;
+    signal.throwIfAborted();
+    await aiState(runId, {
+      message: fitted.excerpted
+        ? "The lecture exceeds the connection's budget. Solving with its most related passages…"
+        : "Lecture and materials ready. Solving with the complete source text…",
+    });
+    const answer = await solveWithPool(
+      profiles,
+      quiz,
+      ready,
+      fitted.notes,
+      signal,
+      (s) => aiState(runId, s),
+      { noWait: !waitsForCooldown(quiz) },
+    );
+    return noteExcerpts(answer, fitted);
   });
-  await prepareLecture(record, quiz, signal);
-  const ready = await db.studyRuns.get(runId);
-  if (!ready) throw new Error("Run paused.");
-  const notes = await preparedQuizNotes(
-    ready.checkpoint.context,
-    quiz,
-    profiles.map((p) => p.provider.contextChars),
-  );
   signal.throwIfAborted();
-  await aiState(runId, {
-    message:
-      "Lecture and materials ready. Solving with the complete source text…",
-  });
-  const solution = await solveWithPool(
-    profiles,
-    quiz,
-    ready,
-    notes,
-    signal,
-    (s) => aiState(runId, s),
-  );
-  signal.throwIfAborted();
+  if (solution.basis === "guess")
+    await aiState(runId, { message: solution.explanation }).catch(() => {});
   return solution;
 }
 

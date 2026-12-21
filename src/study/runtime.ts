@@ -6,6 +6,8 @@ import { prepareQuizContext } from "./context";
 import { STUDY_VERSION, type RunRecord } from "./model";
 import { checkStudyProfiles, studyProfiles } from "./connections";
 import { solveWithPool } from "./pool";
+import { answerOrFallback, noteExcerpts, waitsForCooldown } from "./answer";
+import { fitQuizNotes } from "./excerpts";
 import { portRPC } from "./rpc";
 
 /** Owned by the offscreen document, never a React view or a workspace tab. */
@@ -66,45 +68,56 @@ export function startStudyRuntime() {
         control.signal,
       );
     try {
-      const settings = await getSettings();
-      if (!isLocalProvider(settings.provider)) await credentials.restore();
-      control.signal.throwIfAborted();
-      const profiles = studyProfiles(settings);
-      checkStudyProfiles(profiles);
-      activeProfiles = profiles
-        .filter((p) => !isLocalProvider(p.provider))
-        .map((p) => p.id);
       const quiz = quizSchema.parse(message.quiz);
-      await save({
-        context: {
-          status: "preparing",
-          sources: [],
-          fingerprint: "",
-          prompt: "",
-        },
-        message: "Preparing the preceding lecture…",
+      const signal = control.signal;
+      const solution = await answerOrFallback(quiz, signal, async (seen) => {
+        const settings = await getSettings();
+        if (!isLocalProvider(settings.provider)) await credentials.restore();
+        signal.throwIfAborted();
+        const profiles = studyProfiles(settings);
+        checkStudyProfiles(profiles);
+        activeProfiles = profiles
+          .filter((p) => !isLocalProvider(p.provider))
+          .map((p) => p.id);
+        await save({
+          context: {
+            status: "preparing",
+            sources: [],
+            fingerprint: "",
+            prompt: "",
+          },
+          message: "Preparing the preceding lecture…",
+        });
+        const { notes, context } = await prepareQuizContext(
+          record,
+          quiz,
+          signal,
+          (message) => save({ message }).then(() => {}),
+        );
+        const fitted = fitQuizNotes(
+          quiz,
+          notes,
+          profiles.map((p) => p.provider.contextChars),
+        );
+        seen.notes = fitted.notes;
+        signal.throwIfAborted();
+        await save({
+          context,
+          message: fitted.excerpted
+            ? "The lecture exceeds the connection's budget. Solving with its most related passages…"
+            : "Lecture and materials ready. Solving with the complete source text…",
+        });
+        const answer = await solveWithPool(
+          profiles,
+          quiz,
+          record,
+          fitted.notes,
+          signal,
+          save,
+          { noWait: !waitsForCooldown(quiz) },
+        );
+        return noteExcerpts(answer, fitted);
       });
-      const { notes, context } = await prepareQuizContext(
-        record,
-        quiz,
-        profiles.map((p) => p.provider.contextChars),
-        control.signal,
-        (message) => save({ message }).then(() => {}),
-      );
-      control.signal.throwIfAborted();
-      await save({
-        context,
-        message:
-          "Lecture and materials ready. Solving with the complete source text…",
-      });
-      const solution = await solveWithPool(
-        profiles,
-        quiz,
-        record,
-        notes,
-        control.signal,
-        save,
-      );
       control.signal.throwIfAborted();
       port.postMessage({ type: "answer", request: message.id, solution });
     } catch (error) {

@@ -89,7 +89,6 @@ async function quizContext(
   const { context } = await prepareQuizContext(
     record,
     quiz,
-    [],
     signal,
     async (message) => progress(message),
   );

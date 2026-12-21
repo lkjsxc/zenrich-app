@@ -23,10 +23,17 @@ export const archiveItemSchema = z.object({
   text: z.string(),
   noteId: z.string().optional(),
   outline: z.string().optional(),
+  // Presentation hints for titles (`titles.ts`): a reference page's heading
+  // and an attachment's file kind. IDs and order never depend on them.
+  heading: z.string().max(200).optional(),
+  format: z.string().max(20).optional(),
   warning: z.string().optional(),
   error: z.string().optional(),
   extractionVersion: z.number().int().positive().optional(),
-  sourceIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  sourceIdentity: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   files: z.array(z.string()).default([]),
 });
 export type ArchiveItem = z.infer<typeof archiveItemSchema>;

@@ -103,17 +103,36 @@ it("prepares complete lecture context before invoking AI, independently of a wor
     "lecture and attachment",
     expect.any(AbortSignal),
     expect.any(Function),
+    { noWait: true },
   );
   const contexts = sends.filter((m) => m.type === "ai-state" && m.context);
   expect(contexts.map((m) => m.context.status)).toEqual(["preparing", "ready"]);
   expect(sends.find((m) => m.type === "answer")?.request).toBe("question");
 });
-it("does not invoke AI when lecture preparation fails", async () => {
+it("does not invoke AI when lecture preparation fails, and picks a choice instead", async () => {
   mocks.prepare.mockRejectedValueOnce(new Error("Transcript missing"));
   event({ type: "progress", record });
   event({ type: "solve", id: "question", record, quiz });
   await vi.advanceTimersByTimeAsync(0);
   expect(mocks.solve).not.toHaveBeenCalled();
+  const answer = sends.find((m) => m.type === "answer");
+  expect(answer?.error).toBeUndefined();
+  expect(answer?.solution.basis).toBe("guess");
+  expect(answer?.solution.explanation).toContain("Transcript missing");
+});
+it("still reports a failure for a written answer", async () => {
+  mocks.prepare.mockRejectedValueOnce(new Error("Transcript missing"));
+  event({ type: "progress", record });
+  event({
+    type: "solve",
+    id: "question",
+    record,
+    quiz: {
+      ...quiz,
+      questions: [{ id: "q1", text: "Write", kind: "word", options: [] }],
+    },
+  });
+  await vi.advanceTimersByTimeAsync(0);
   expect(sends.find((m) => m.type === "answer")?.error).toBe(
     "Transcript missing",
   );
@@ -129,7 +148,7 @@ it("Stop aborts collection and suppresses a late result", async () => {
   event({ type: "progress", record });
   event({ type: "solve", id: "question", record, quiz });
   await vi.advanceTimersByTimeAsync(0);
-  const signal = mocks.prepare.mock.calls[0][3] as AbortSignal;
+  const signal = mocks.prepare.mock.calls[0][2] as AbortSignal;
   event({ type: "cancel" });
   expect(signal.aborted).toBe(true);
   complete({ notes: "late", context });
@@ -141,7 +160,7 @@ it("Stop aborts collection and suppresses a late result", async () => {
 });
 it("key invalidation cancels an active request and requests a durable Stop", async () => {
   mocks.prepare.mockImplementationOnce(
-    (_r, _q, _b, signal) =>
+    (_r, _q, signal) =>
       new Promise((_resolve, reject) =>
         signal.addEventListener("abort", () => reject(new Error("aborted"))),
       ),
@@ -151,7 +170,7 @@ it("key invalidation cancels an active request and requests a durable Stop", asy
   await vi.advanceTimersByTimeAsync(0);
   mocks.invalidate!("primary");
   await vi.advanceTimersByTimeAsync(0);
-  expect(mocks.prepare.mock.calls[0][3].aborted).toBe(true);
+  expect(mocks.prepare.mock.calls[0][2].aborted).toBe(true);
   expect(sends.some((m) => m.type === "stop")).toBe(true);
   expect(mocks.solve).not.toHaveBeenCalled();
 });

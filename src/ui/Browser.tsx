@@ -17,6 +17,8 @@ import {
   Landmark,
   Lock,
   MonitorPlay,
+  Pause,
+  Play,
   RotateCw,
   TriangleAlert,
   X,
@@ -45,9 +47,9 @@ import {
 import { chapterTitle, runTitle } from "../study/presentation";
 import { DownloadImport } from "./DownloadImport";
 import { SavePanel } from "./SavePanel";
-import { StudyPanel } from "./StudyPanel";
+import { autoStudy, StudyPanel } from "./StudyPanel";
 import { TranscriptPanel } from "./TranscriptPanel";
-import { useDesktopStudy } from "../study/desktop";
+import { haltDesktopRun, useDesktopStudy } from "../study/desktop";
 import { TabIcon } from "./BrowserTabs";
 import {
   openUniversity,
@@ -211,17 +213,21 @@ export function PageTile({
           >
             <AudioLines size={18} />
           </button>
+          {siteOf(shown.address) === "study" && (
+            <AutoStudyButton
+              view={shown}
+              onOpen={() => setSide("study")}
+              onError={(e) => setError(e)}
+            />
+          )}
           <button
             type="button"
-            className="button quiet browser-study-toggle"
-            title="Play this chapter's videos and keep your place"
+            className="icon-button"
+            aria-label="Study helper"
+            title="Study helper: progress, options and quiz answers"
             {...sideButton("study")}
           >
             <MonitorPlay size={18} aria-hidden="true" />
-            Study
-            {study.active && (
-              <span className="open-dot" role="img" aria-label="running" />
-            )}
           </button>
           <button
             type="button"
@@ -280,6 +286,90 @@ export function PageTile({
         </div>
       </div>
     </section>
+  );
+}
+
+/** The tab's Study course from its address, e.g. "/courses/12". */
+const courseOf = (address: string) =>
+  address.match(
+    /^https:\/\/(?:www\.)?nnn\.ed\.nico(\/courses\/\d+)(?:[/?#]|$)/,
+  )?.[1];
+
+/**
+ * Auto-study in the page toolbar, where the student already is: start,
+ * resume or pause the run that plays this course's videos and answers its
+ * quizzes, in one click. The Study helper opens beside the page to show it.
+ */
+function AutoStudyButton({
+  view,
+  onOpen,
+  onError,
+}: {
+  view: UniversityBrowserView;
+  onOpen: () => void;
+  onError: (message: string) => void;
+}) {
+  const study = useDesktopStudy();
+  const [busy, setBusy] = useState(false);
+  const course = courseOf(view.address);
+  const saved = useLiveQuery(
+    () => db.studyRuns.where("plan.course").equals(course ?? "").toArray(),
+    [course],
+  );
+  const here = study.active && study.label === view.label;
+  const elsewhere = study.active && !here;
+  const resumable = (saved ?? []).some(
+    (r) => !["done", "stopped"].includes(r.status),
+  );
+  const act = (work: () => Promise<unknown>) => {
+    onOpen();
+    setBusy(true);
+    onError("");
+    void work()
+      .catch((e) =>
+        onError(
+          e instanceof Error
+            ? e.message
+            : String(e || "Study could not start."),
+        ),
+      )
+      .finally(() => setBusy(false));
+  };
+  if (here)
+    return (
+      <button
+        type="button"
+        className="button auto-study running"
+        disabled={busy}
+        title="Pause auto-study; your place is kept"
+        onClick={() => act(() => haltDesktopRun(false))}
+      >
+        <Pause size={16} aria-hidden="true" />
+        Pause
+        <span className="auto-study-count">
+          {study.record?.checkpoint.completed ?? 0} done
+        </span>
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      className="button primary auto-study"
+      disabled={busy || view.loading || elsewhere}
+      title={
+        elsewhere
+          ? "Auto-study is running in another tab"
+          : "Plays this course's videos in order and answers its short quizzes, from the first unfinished material"
+      }
+      onClick={() => act(() => autoStudy(view.label))}
+    >
+      <Play size={16} aria-hidden="true" />
+      {elsewhere
+        ? "Running elsewhere"
+        : resumable
+          ? "Resume auto-study"
+          : "Auto-study"}
+    </button>
   );
 }
 
