@@ -234,11 +234,13 @@ function Chat() {
         <Sparkles size={16} aria-hidden="true" />
         <p className="small">
           <strong>Context: automatic.</strong>{" "}
-          {focus
+          {focus?.noteIds.length
             ? `Starts from the open lecture (${focus.label}) and looks up your other ${usable.length === 1 ? "page" : "pages"} as needed.`
-            : isDesktop()
-              ? `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed. Open a lecture on ZEN Study to start from it.`
-              : `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`}
+            : focus
+              ? `The open lecture (${focus.label}) is not in Library yet, so it looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`
+              : isDesktop()
+                ? `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed. Open a lecture on ZEN Study to start from it.`
+                : `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`}
           {pinned.length > 0 && ` ${pinned.length} pinned.`}
         </p>
         <button

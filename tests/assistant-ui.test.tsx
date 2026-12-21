@@ -446,7 +446,11 @@ describe("Assistant chat on the study agent", () => {
   });
 
   it("tells what the assistant may read before sending", async () => {
+    focus.value = { label: "倫理 · 第9回", noteIds: [] };
     await render();
+    expect(q(".chat-context p")?.textContent).toContain(
+      "The open lecture (倫理 · 第9回) is not in Library yet, so it looks up your 2 Library pages as needed.",
+    );
     const preview = q(".agent-preview")!.textContent!;
     expect(preview).toContain("your 2 Library pages (archived pages excluded)");
     expect(preview).toContain("search_materials");
