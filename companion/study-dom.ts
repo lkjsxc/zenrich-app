@@ -156,6 +156,26 @@ export type Observation =
   | { kind: "result"; passed: boolean }
   | { kind: "blocked"; reason: string };
 
+/**
+ * Whether two reads show different materials. Study keeps its material modal
+ * mounted while the side list switches materials, and renders videos in the
+ * modal itself rather than in a material frame, so a frame or modal change
+ * alone cannot show that a quiz gave way to the next video.
+ */
+export function differentMaterial(before: Observation, after: Observation) {
+  // Only a material that was fully read before can be told apart.
+  if (!["video", "quiz", "result"].includes(before.kind)) return false;
+  if (before.kind !== after.kind) return true;
+  if (before.kind === "video" && after.kind === "video")
+    return (
+      before.video !== after.video ||
+      before.video.currentSrc !== after.video.currentSrc
+    );
+  if (before.kind === "quiz" && after.kind === "quiz")
+    return JSON.stringify(before.quiz) !== JSON.stringify(after.quiz);
+  return false;
+}
+
 export class StudyDOM {
   constructor(readonly doc: Document = document) {}
   courseChapters() {
@@ -527,6 +547,74 @@ export class StudyDOM {
           : input.checked === solution.answers[i].choices.includes(j + 1),
       ),
     );
+  }
+  /**
+   * Study collapses a choice list to the selected option once it saves the
+   * choice, so a full re-read no longer sees the other options or may fail
+   * outright. Confirm the prepared answer from what the exercise shows: its
+   * statement is displayed, and either the inputs that were filled in still
+   * hold the answer, or the chosen options are shown and none of the others.
+   * Returns the enabled answer button, or null while that is not certain.
+   */
+  answered(
+    quiz: Quiz,
+    solution: Solution,
+    inputs: HTMLInputElement[][] = [],
+  ): HTMLElement | null {
+    if (solution.answers.length !== quiz.questions.length) return null;
+    for (const doc of this.documents()) {
+      const section = [
+        ...doc.querySelectorAll<HTMLElement>("section.exercise"),
+      ].find(visible);
+      if (!section) continue;
+      const submit = namedButton(doc, ["答え合わせ"]);
+      let text = renderedText(section);
+      if (!submit || !text.includes(quiz.statement)) return null;
+      if (
+        inputs.length === quiz.questions.length &&
+        inputs.every(
+          (fields, i) =>
+            fields.length > 0 &&
+            fields.every(
+              (input, j) =>
+                section.contains(input) &&
+                (quiz.questions[i].kind === "word"
+                  ? input.value === solution.answers[i].text
+                  : input.checked ===
+                    solution.answers[i].choices.includes(j + 1)),
+            ),
+        )
+      )
+        return submit;
+      // A word answer is only ever confirmed from its own field.
+      if (quiz.questions.some((q) => q.kind === "word")) return null;
+      const chosen = quiz.questions.flatMap((q, i) =>
+        solution.answers[i].choices.map((n) => q.options[n - 1] ?? ""),
+      );
+      const others = quiz.questions.flatMap((q, i) =>
+        q.options.filter(
+          (_, j) => !solution.answers[i].choices.includes(j + 1),
+        ),
+      );
+      if (
+        !chosen.length ||
+        chosen.some((label) => !label || !text.includes(label))
+      )
+        return null;
+      // Remove the question and the chosen labels first, longest first, so an
+      // option quoted in the statement or contained in a chosen label is not
+      // mistaken for an unchosen option still on display.
+      for (const known of [
+        quiz.statement,
+        ...quiz.questions.map((q) => q.text),
+        ...chosen,
+      ]
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length))
+        text = text.split(known).join("\n");
+      return others.some((label) => text.includes(label)) ? null : submit;
+    }
+    return null;
   }
   submit(button: HTMLElement) {
     if (!enabled(button))

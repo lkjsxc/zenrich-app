@@ -33,6 +33,11 @@ function fixture(
     /** Real StudyDOM reads of a quiz page that re-renders while it saves a selection. */
     slowSave?: boolean;
     unreadable?: boolean;
+    /** With slowSave: Study then shows only the chosen option, as it does
+     * once it saves a choice. Its label sits outside the input's own box. */
+    collapse?: boolean;
+    /** With slowSave: the quiz opens already showing this saved choice. */
+    savedChoice?: number;
   } = {},
 ) {
   const d = new JSDOM("", {
@@ -75,11 +80,15 @@ function fixture(
       live = true;
       observation = { kind: "loading" };
       const doc = d.window.document;
+      const badge = `<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>`;
       const item = (checked: number) =>
-        `<div class="question">${quiz.questions[0].text}</div>${quiz.questions[0].options.map((o, i) => `<label><input type="radio" name="q"${i === checked ? " checked" : ""}/>${o}</label>`).join("")}`;
+        options.collapse && checked >= 0
+          ? `${badge}<div class="question">${quiz.questions[0].text}</div><p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="q" checked/></span><span aria-hidden="true">${quiz.questions[0].options[checked]}</span></div>`
+          : `${checked >= 0 ? badge : ""}<div class="question">${quiz.questions[0].text}</div>${quiz.questions[0].options.map((o, i) => `<label><input type="radio" name="q"${i === checked ? " checked" : ""}/>${o}</label>`).join("")}`;
+      const saved = options.savedChoice ?? -1;
       doc.body.insertAdjacentHTML(
         "beforeend",
-        `<div role="dialog" aria-label="教材モーダル"><h3>${quiz.title}</h3><section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item">${item(-1)}</li></ul></section><button id="check" disabled>答え合わせ</button></div>`,
+        `<div role="dialog" aria-label="教材モーダル"><h3>${quiz.title}</h3><section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item">${item(saved)}</li></ul></section><button id="check"${saved >= 0 ? "" : " disabled"}>答え合わせ</button></div>`,
       );
       const section = doc.querySelector("section.exercise")!;
       if (options.unreadable)
@@ -93,8 +102,7 @@ function fixture(
         section.querySelector(".statement")!.textContent = "";
         setTimeout(() => {
           section.querySelector(".statement")!.textContent = quiz.statement;
-          section.querySelector(".exercise-item")!.innerHTML =
-            `<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>${item(checked)}`;
+          section.querySelector(".exercise-item")!.innerHTML = item(checked);
           doc.querySelector<HTMLButtonElement>("#check")!.disabled = false;
         }, 12000);
       });
@@ -741,6 +749,52 @@ describe("course continuation and checkpoints", () => {
       f.d.window.close();
     },
   );
+  it("confirms the next video that Study opens in the quiz's own modal", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML("beforeend", "<li><button>Next video</button></li>");
+    f.record.checkpoint.labels = ["Practice", "Next video"];
+    // The modal stays mounted and a video has no material frame: the view
+    // the runner compares does not change when the side list opens it.
+    const modal = f.d.window.document.body;
+    vi.spyOn(f.dom, "materialView").mockImplementation(() => [modal]);
+    vi.spyOn(f.dom, "inlineNext").mockImplementation((_plan, index) =>
+      index === 1 ? f.d.window.document.querySelectorAll("button")[1] : null,
+    );
+    const video = {
+      ended: false,
+      paused: false,
+      currentTime: 0,
+      currentSrc: "blob:next",
+      error: null,
+      play: vi.fn(async () => {
+        setTimeout(() => {
+          video.currentTime = 2;
+          video.ended = true;
+          f.d.window.document.querySelectorAll("li")[1].append("視聴済み");
+        }, 1000);
+      }),
+      pause: vi.fn(),
+    };
+    const inline = vi.spyOn(f.dom, "openInline").mockImplementation(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/2",
+      });
+      f.setObservation({
+        kind: "video",
+        video: video as unknown as HTMLVideoElement,
+      });
+    });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(inline).toHaveBeenCalledOnce();
+    expect(video.play).toHaveBeenCalledOnce();
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().checkpoint.completed).toBe(2);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
   it("does not repeat an interrupted direct transition or double-count completion", async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -880,6 +934,52 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().checkpoint.message).toContain("finished");
     expect(f.submit).toHaveBeenCalledTimes(1);
     expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("submits once when Study shows only the saved choice after the redraw", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { slowSave: true, collapse: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.solve).toHaveBeenCalledOnce();
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.saved().checkpoint.completed).toBe(1);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it.each([false, true])(
+    "submits this run's saved, collapsed choice once on resume (reconcile %s)",
+    async (reconcile) => {
+      vi.useFakeTimers();
+      const f = fixture(1, { slowSave: true, collapse: true, savedChoice: 1 });
+      const c = f.record.checkpoint;
+      c.labels = ["Practice"];
+      c.phase = "prepared";
+      c.materialUrl = "/courses/1/chapters/1/exercise/1";
+      c.question = await questionHash(quiz);
+      c.answer = answer;
+      c.quiz = quiz;
+      await finish(f.runner, f.runner.run(f.record, reconcile));
+      expect(f.solve).not.toHaveBeenCalled();
+      expect(f.submit).toHaveBeenCalledTimes(1);
+      expect(f.saved().status).toBe("done");
+      f.d.window.close();
+    },
+  );
+  it("never submits a saved choice that differs from this run's answer", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { slowSave: true, collapse: true, savedChoice: 0 });
+    const c = f.record.checkpoint;
+    c.labels = ["Practice"];
+    c.phase = "prepared";
+    c.materialUrl = "/courses/1/chapters/1/exercise/1";
+    c.answer = answer;
+    c.quiz = quiz;
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toBe(
+      "Could not read the complete question. Continue manually.",
+    );
     f.d.window.close();
   });
   it("pauses with the reading problem when a question stays unreadable", async () => {

@@ -65,10 +65,15 @@ function open(index: number) {
       doc.addEventListener("change", () => {
         // A slow save: Study re-renders the exercise after a choice is
         // selected, and its text stays missing past the 5-second answer
-        // countdown before it returns with the solved badge.
+        // countdown before it returns with the solved badge, showing only
+        // the chosen option.
+        const chosen = doc.querySelector<HTMLInputElement>("input:checked")!;
+        const label = chosen.parentElement!.textContent!;
         statement.textContent = "";
         setTimeout(() => {
           statement.textContent = "What is 2 + 2?";
+          doc.querySelector(".choice-options")!.innerHTML =
+            `<p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
           doc
             .querySelector(".exercise-item")!
             .insertAdjacentHTML(

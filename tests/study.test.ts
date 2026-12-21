@@ -13,6 +13,7 @@ import {
   createPlan,
   lessons,
   chapterPath,
+  differentMaterial,
   type Observation,
 } from "../companion/study-dom";
 
@@ -189,6 +190,103 @@ describe("Study DOM boundary", () => {
     list.style.display = "none";
     expect(lessons(doc)[0].complete).toBe(false);
     d.window.close();
+  });
+  it("confirms Study's saved, collapsed choice and nothing else", () => {
+    const d = page(),
+      doc = d.window.document,
+      adapter = new StudyDOM(doc);
+    const view = (choices: string, statement = "2 + 2?", enabled = true) => {
+      doc.querySelector('[role="dialog"]')?.remove();
+      doc.body.insertAdjacentHTML(
+        "beforeend",
+        `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">${statement}</div><ul><li class="exercise-item"><div class="question">Choose one</div><p>【選択肢】</p>${choices}</li></ul></section><button${enabled ? "" : " disabled"}>答え合わせ</button></div>`,
+      );
+    };
+    const selected = (label: string) =>
+      `<div class="choice-selected"><span><input type="radio" checked/></span><span aria-hidden="true">${label}</span></div>`;
+    view(selected("4"));
+    expect(adapter.answered(quiz, solution)?.textContent).toBe("答え合わせ");
+    view(selected("4"), "2 + 2?", false);
+    expect(adapter.answered(quiz, solution)).toBeNull();
+    view(selected("4"), "");
+    expect(adapter.answered(quiz, solution)).toBeNull();
+    view(selected("3"));
+    expect(adapter.answered(quiz, solution)).toBeNull();
+    view(selected("4") + "<label><input type='radio'/>5</label>");
+    expect(adapter.answered(quiz, solution)).toBeNull();
+    // An option quoted in the statement is not an option still on display.
+    const quoted = { ...quiz, statement: "Is 3 or 4 equal to 2 + 2?" };
+    view(selected("4"), quoted.statement);
+    expect(adapter.answered(quoted, solution)).not.toBeNull();
+    // The inputs that were filled in still prove the answer while displayed.
+    view(
+      ["3", "4", "5", "6"]
+        .map((o) => `<label><input type="radio" name="q"/>${o}</label>`)
+        .join(""),
+    );
+    const inputs = [[...doc.querySelectorAll("input")]];
+    expect(adapter.answered(quiz, solution, inputs)).toBeNull();
+    inputs[0][1].checked = true;
+    expect(adapter.answered(quiz, solution, inputs)).not.toBeNull();
+    // A word answer is confirmed only from its own field.
+    const word: Quiz = {
+      ...quiz,
+      questions: [{ ...quiz.questions[0], kind: "word", options: [] }],
+    };
+    const typed: Solution = {
+      ...solution,
+      answers: [{ id: "q1", choices: [], text: "four" }],
+    };
+    view(`<span>four</span>`);
+    expect(adapter.answered(word, typed)).toBeNull();
+    view(`<input type="text" value="four"/>`);
+    expect(
+      adapter.answered(word, typed, [[doc.querySelector("input")!]]),
+    ).not.toBeNull();
+    d.window.close();
+  });
+  it("tells a newly opened material from the last one in the same modal", () => {
+    const video = (src: string) =>
+      ({ currentSrc: src }) as unknown as HTMLVideoElement;
+    const first = video("blob:1");
+    const read = (o: Partial<Observation> & { kind: Observation["kind"] }) =>
+      o as Observation;
+    expect(
+      differentMaterial(
+        read({ kind: "result", passed: true }),
+        read({ kind: "video", video: first }),
+      ),
+    ).toBe(true);
+    expect(
+      differentMaterial(
+        read({ kind: "result", passed: true }),
+        read({ kind: "result", passed: true }),
+      ),
+    ).toBe(false);
+    expect(
+      differentMaterial(
+        read({ kind: "video", video: first }),
+        read({ kind: "video", video: first }),
+      ),
+    ).toBe(false);
+    expect(
+      differentMaterial(
+        read({ kind: "video", video: first }),
+        read({ kind: "video", video: video("blob:2") }),
+      ),
+    ).toBe(true);
+    expect(
+      differentMaterial(
+        read({ kind: "loading" }),
+        read({ kind: "result", passed: true }),
+      ),
+    ).toBe(false);
+    expect(
+      differentMaterial(
+        read({ kind: "quiz", quiz }),
+        read({ kind: "quiz", quiz: { ...quiz, title: "Next" } }),
+      ),
+    ).toBe(true);
   });
   it("reads rendered questions and choices without reading embedded answer keys", () => {
     const d = page(),

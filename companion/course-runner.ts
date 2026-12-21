@@ -13,6 +13,7 @@ import {
 import {
   StudyDOM,
   chapterPath,
+  differentMaterial,
   lessons,
   lessonUnlocked,
   type LessonPlan,
@@ -321,6 +322,7 @@ export class CourseRunner {
             c.materialUrl = "";
             c.question = "";
             c.answer = null;
+            c.quiz = null;
             if (this.dom.scope()) {
               await pace();
               this.dom.close();
@@ -428,7 +430,12 @@ export class CourseRunner {
             c.materialUrl = "";
             c.question = "";
           }
-          c.answer = null;
+          // An answer filled in but not submitted stays with its own material:
+          // Study may show it saved and collapsed when the quiz is reopened.
+          if (!sameMaterial || previousPhase !== "prepared") {
+            c.answer = null;
+            c.quiz = null;
+          }
         }
         c.labels = labels;
         c.reconciling = false;
@@ -508,6 +515,7 @@ export class CourseRunner {
             ) {
               const previousPath = this.dom.doc.location.pathname;
               const previousView = this.dom.materialView();
+              const previousRead = this.dom.observe(plan());
               c.phase = "opening-next";
               await this.persist(
                 "Opening the next material from Study's visible side list…",
@@ -522,9 +530,12 @@ export class CourseRunner {
                     path,
                   ) &&
                   !["list", "loading"].includes(o.kind) &&
-                  this.dom
+                  // A new frame or modal shows the next material, and so does
+                  // a different read: a quiz's modal is kept for the video.
+                  (this.dom
                     .materialView()
-                    .some((view) => !previousView.includes(view))
+                    .some((view) => !previousView.includes(view)) ||
+                    differentMaterial(previousRead, o))
                 );
               }, 30000);
               nextUrl = this.dom.doc.location.pathname;
@@ -539,6 +550,7 @@ export class CourseRunner {
           c.materialUrl = nextUrl;
           c.question = "";
           c.answer = null;
+          c.quiz = null;
           c.phase = "ready";
           await this.persist();
         }
@@ -648,13 +660,42 @@ export class CourseRunner {
             this.dom.open(plan(), c.index);
           }
         }
-        let o = await until((s) => !["loading", "list"].includes(s.kind));
+        // This run's own answer, filled in earlier but not submitted, may be
+        // shown saved and collapsed when its quiz is reopened.
+        const saved = () =>
+          c.answer && c.quiz && c.materialUrl === this.dom.doc.location.pathname
+            ? this.dom.answered(c.quiz, c.answer)
+            : null;
+        let o = await until(
+          (s) => !["loading", "list"].includes(s.kind) || !!saved(),
+        );
         const path = this.dom.doc.location.pathname;
         if (c.materialUrl && c.materialUrl !== path)
           throw new Error(
             "The open material differs from the saved position. Close it and resume.",
           );
         c.materialUrl = path;
+        const submitOnce = async (button: HTMLElement) => {
+          c.phase = "submitting";
+          await this.persist("Submitting once; awaiting the official result…");
+          guard();
+          this.dom.submit(button);
+          const result = await until((s) => s.kind === "result");
+          if (result.kind !== "result" || !result.passed)
+            throw new Error(
+              "The official result was not a pass. Review it manually; no retry was made.",
+            );
+          c.phase = "passed";
+          await this.persist();
+        };
+        if (o.kind === "loading" && c.phase !== "submitting") {
+          await pace();
+          const button = saved();
+          if (!button)
+            throw new Error("The saved answer changed. Nothing was submitted.");
+          await submitOnce(button);
+          continue;
+        }
         if (c.phase === "submitting") {
           if (o.kind !== "result") o = await until((s) => s.kind === "result");
           if (o.kind !== "result" || !o.passed)
@@ -740,6 +781,7 @@ export class CourseRunner {
         const hash = await questionHash(o.quiz);
         if (c.question !== hash) {
           c.answer = null;
+          c.quiz = null;
           c.retries = {};
           c.question = hash;
         }
@@ -778,6 +820,7 @@ export class CourseRunner {
             "The question or selection changed during AI work. Nothing was submitted.",
           );
         c.answer = answer;
+        c.quiz = o.quiz;
         if (answer.basis)
           c.notices = [
             ...c.notices,
@@ -799,27 +842,31 @@ export class CourseRunner {
         );
         await delay(5000, signal);
         await pace();
-        const final = await settled();
-        if (
-          final.kind !== "quiz" ||
-          this.dom.doc.location.pathname !== path ||
-          JSON.stringify(final.quiz) !== signature ||
-          !this.dom.matches(final, answer)
-        )
+        // Study redraws the exercise while it saves the choice, then may show
+        // only the chosen option. Accept the full question with the answer
+        // selected, or that saved view of it; never anything else.
+        const deadline = Date.now() + 30000;
+        let button: HTMLElement | null = null,
+          reason: string | undefined;
+        for (;;) {
+          const s = observe();
+          if (this.dom.doc.location.pathname !== path) break;
+          button =
+            s.kind === "quiz" &&
+            JSON.stringify(s.quiz) === signature &&
+            this.dom.matches(s, answer)
+              ? s.submit
+              : this.dom.answered(o.quiz, answer, fresh.inputs);
+          reason = s.kind === "loading" ? s.reason : undefined;
+          if (button || !["loading", "quiz"].includes(s.kind)) break;
+          if (Date.now() >= deadline) break;
+          await delay(500, signal);
+        }
+        if (!button)
           throw new Error(
-            "The prepared answer changed. Nothing was submitted.",
+            reason ?? "The prepared answer changed. Nothing was submitted.",
           );
-        c.phase = "submitting";
-        await this.persist("Submitting once; awaiting the official result…");
-        guard();
-        this.dom.submit(final.submit);
-        const result = await until((s) => s.kind === "result");
-        if (result.kind !== "result" || !result.passed)
-          throw new Error(
-            "The official result was not a pass. Review it manually; no retry was made.",
-          );
-        c.phase = "passed";
-        await this.persist();
+        await submitOnce(button);
       }
     } catch (error) {
       if (!signal.aborted) {

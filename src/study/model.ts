@@ -1,7 +1,7 @@
 import { isLocalProvider } from "../ai/local-provider";
 import { z } from "zod";
 import type { Provider } from "../core/schema";
-import { solutionSchema } from "../ai/study";
+import { quizSchema, solutionSchema } from "../ai/study";
 import { version } from "../../package.json";
 
 export const STUDY_VERSION = version;
@@ -94,6 +94,10 @@ export const checkpointSchema = z
     nextActionAt: z.number().finite().nonnegative().default(0),
     question: z.string().max(100).default(""),
     answer: solutionSchema.nullable().default(null),
+    /** The question the prepared answer was chosen for. Study can collapse a
+     * saved choice so its other options are no longer shown; this lets the
+     * runner still confirm that view before submitting it. */
+    quiz: quizSchema.nullable().default(null),
     context: studyContextSchema.optional(),
     retries: z
       .record(
@@ -145,6 +149,7 @@ export function newRun(plan: RunPlan): RunRecord {
       nextActionAt: 0,
       question: "",
       answer: null,
+      quiz: null,
       retries: {},
     },
   };
