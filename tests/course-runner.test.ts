@@ -30,6 +30,9 @@ function fixture(
     locked?: boolean;
     failed?: boolean;
     delayed?: boolean;
+    /** Real StudyDOM reads of a quiz page that re-renders while it saves a selection. */
+    slowSave?: boolean;
+    unreadable?: boolean;
   } = {},
 ) {
   const d = new JSDOM("", {
@@ -44,6 +47,7 @@ function fixture(
   d.window.Element.prototype.getClientRects = () =>
     [{ width: 20, height: 20 }] as unknown as DOMRectList;
   let chapter = 1,
+    live = false,
     observation: Observation = { kind: "list" };
   const list = () => {
     d.window.document.body.innerHTML = `<ul aria-label="必修教材リスト"><li><button>Practice</button>${options.completed ? "合格" : ""}</li></ul><ul aria-label="レポートリスト"><li><button>Report ${chapter}</button></li></ul>`;
@@ -67,7 +71,34 @@ function fixture(
     const ready = () => {
       observation = { kind: "quiz", quiz, inputs, submit: {} as HTMLElement };
     };
-    if (options.delayed) {
+    if (options.slowSave) {
+      live = true;
+      observation = { kind: "loading" };
+      const doc = d.window.document;
+      const item = (checked: number) =>
+        `<div class="question">${quiz.questions[0].text}</div>${quiz.questions[0].options.map((o, i) => `<label><input type="radio" name="q"${i === checked ? " checked" : ""}/>${o}</label>`).join("")}`;
+      doc.body.insertAdjacentHTML(
+        "beforeend",
+        `<div role="dialog" aria-label="教材モーダル"><h3>${quiz.title}</h3><section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item">${item(-1)}</li></ul></section><button id="check" disabled>答え合わせ</button></div>`,
+      );
+      const section = doc.querySelector("section.exercise")!;
+      if (options.unreadable)
+        section.querySelector(".statement")!.textContent = "";
+      section.addEventListener("change", () => {
+        const checked = [...section.querySelectorAll("input")].findIndex(
+          (i) => i.checked,
+        );
+        // Saving the choice re-renders the exercise: its text is briefly
+        // missing, then it returns with new inputs and the solved badge.
+        section.querySelector(".statement")!.textContent = "";
+        setTimeout(() => {
+          section.querySelector(".statement")!.textContent = quiz.statement;
+          section.querySelector(".exercise-item")!.innerHTML =
+            `<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>${item(checked)}`;
+          doc.querySelector<HTMLButtonElement>("#check")!.disabled = false;
+        }, 12000);
+      });
+    } else if (options.delayed) {
       observation = { kind: "loading" };
       setTimeout(ready, 2000);
     } else ready();
@@ -75,10 +106,25 @@ function fixture(
   vi.spyOn(dom, "scope").mockImplementation(() =>
     observation.kind === "list" ? null : (d.window.document.body as any),
   );
-  vi.spyOn(dom, "observe").mockImplementation(() => observation);
-  vi.spyOn(dom, "apply").mockImplementation(() => {});
-  vi.spyOn(dom, "matches").mockReturnValue(true);
-  const submit = vi.spyOn(dom, "submit").mockImplementation(() => {
+  const real = {
+    observe: dom.observe.bind(dom),
+    apply: dom.apply.bind(dom),
+    matches: dom.matches.bind(dom),
+  };
+  vi.spyOn(dom, "observe").mockImplementation((plan) =>
+    live ? real.observe(plan) : observation,
+  );
+  vi.spyOn(dom, "apply").mockImplementation((o, s) => {
+    if (live) real.apply(o, s);
+  });
+  vi.spyOn(dom, "matches").mockImplementation((o, s) =>
+    live ? real.matches(o, s) : true,
+  );
+  const submit = vi.spyOn(dom, "submit").mockImplementation((button) => {
+    if (live && !button.matches(":enabled"))
+      throw new Error("Submitted before the answer button was available.");
+    live = false;
+    d.window.document.querySelector('[role="dialog"]')?.remove();
     observation = { kind: "result", passed: !options.failed };
   });
   const close = vi.spyOn(dom, "close").mockImplementation(() => {
@@ -827,6 +873,27 @@ describe("course continuation and checkpoints", () => {
       f.d.window.close();
     },
   );
+  it("submits the selected choice after Study finishes re-rendering it", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { slowSave: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().checkpoint.message).toContain("finished");
+    expect(f.submit).toHaveBeenCalledTimes(1);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("pauses with the reading problem when a question stays unreadable", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { slowSave: true, unreadable: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.solve).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toBe(
+      "Could not read the complete question. Continue manually.",
+    );
+    f.d.window.close();
+  });
   it("waits for delayed loading", async () => {
     vi.useFakeTimers();
     const f = fixture(1, { delayed: true });

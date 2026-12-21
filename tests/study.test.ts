@@ -219,6 +219,15 @@ describe("Study DOM boundary", () => {
         '<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>',
       );
     expect(adapter.observe(plan).kind).toBe("quiz");
+    // Saving the choice re-renders the exercise; missing text is not final.
+    const statement = doc.querySelector(".statement")!;
+    statement.textContent = "";
+    expect(adapter.observe(plan)).toEqual({
+      kind: "loading",
+      reason: "Could not read the complete question. Continue manually.",
+    });
+    statement.textContent = "2 + 2?";
+    expect(adapter.observe(plan).kind).toBe("quiz");
     expect(() => adapter.submit(o.submit)).toThrow("available");
     o.inputs[0][1].checked = false;
     expect(adapter.matches(o, solution)).toBe(false);

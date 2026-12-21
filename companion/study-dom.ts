@@ -143,7 +143,8 @@ export function createPlan(doc: Document, start: number): LessonPlan {
   return { chapter, labels: items.map((x) => x.label), start };
 }
 export type Observation =
-  | { kind: "loading" }
+  /** reason: why the page is not ready yet, shown if it never becomes ready. */
+  | { kind: "loading"; reason?: string }
   | { kind: "list" }
   | { kind: "video"; video: HTMLVideoElement }
   | {
@@ -459,9 +460,14 @@ export class StudyDOM {
           statement: renderedText(section.querySelector(".statement")),
           questions,
         });
+        // Study re-renders the exercise while it saves a selected choice, and
+        // while a material first loads, so text can be missing for a moment.
+        // An incomplete read is a page that is not ready yet, not a final
+        // state: the runner waits for it and pauses with this reason only if
+        // the question stays unreadable.
         if (!parsed.success)
           return {
-            kind: "blocked",
+            kind: "loading",
             reason: "Could not read the complete question. Continue manually.",
           };
         const button =

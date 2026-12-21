@@ -115,16 +115,21 @@ export class CourseRunner {
     };
     const until = async (ready: (s: Observation) => boolean, ms = 60000) => {
       const deadline = Date.now() + ms;
+      let reason: string | undefined;
       for (;;) {
         const o = observe();
         if (ready(o)) return o;
+        reason = o.kind === "loading" ? o.reason : undefined;
         if (Date.now() >= deadline) break;
         await delay(500, signal);
       }
       throw new Error(
-        "The page did not confirm the expected state. Resume after checking it; no submission was repeated.",
+        reason ??
+          "The page did not confirm the expected state. Resume after checking it; no submission was repeated.",
       );
     };
+    // The quiz re-renders while Study saves a selection; read it once settled.
+    const settled = () => until((s) => s.kind !== "loading", 30000);
     const pace = async () => {
       if (c.nextActionAt > Date.now())
         await this.persist(
@@ -760,7 +765,7 @@ export class CourseRunner {
           answer = fallback;
         }
         guard();
-        const fresh = observe();
+        const fresh = await settled();
         if (
           fresh.kind !== "quiz" ||
           this.dom.doc.location.pathname !== path ||
@@ -794,7 +799,7 @@ export class CourseRunner {
         );
         await delay(5000, signal);
         await pace();
-        const final = observe();
+        const final = await settled();
         if (
           final.kind !== "quiz" ||
           this.dom.doc.location.pathname !== path ||

@@ -61,8 +61,22 @@ function open(index: number) {
     } else {
       doc.body.innerHTML = `<section class="exercise"><div class="statement">What is 2 + 2?</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
       const submit = doc.querySelector("button")!;
+      const statement = doc.querySelector(".statement")!;
       doc.addEventListener("change", () => {
-        submit.disabled = false;
+        // A slow save: Study re-renders the exercise after a choice is
+        // selected, and its text stays missing past the 5-second answer
+        // countdown before it returns with the solved badge.
+        statement.textContent = "";
+        setTimeout(() => {
+          statement.textContent = "What is 2 + 2?";
+          doc
+            .querySelector(".exercise-item")!
+            .insertAdjacentHTML(
+              "afterbegin",
+              '<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>',
+            );
+          submit.disabled = false;
+        }, 12000);
       });
       submit.onclick = () => {
         submissions++;
