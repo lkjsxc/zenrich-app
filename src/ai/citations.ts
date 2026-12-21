@@ -115,23 +115,29 @@ export function parseCitations(
     if (seen.has(key)) continue;
     seen.add(key);
     const count = source?.lines.length ?? 0;
-    const startLine = Math.min(count, Math.max(1, start));
-    const endLine = Math.min(count, Math.max(startLine, end));
+    let startLine = Math.min(count, Math.max(1, start));
+    let endLine = Math.min(count, Math.max(startLine, end));
     let verified =
       !!first &&
       !!source &&
       startLine === start &&
       endLine === end &&
       start <= end;
-    if (verified && evidence) {
-      let next = startLine;
-      for (const r of evidence
-        .filter((r) => r.noteId === note?.id)
-        .sort((a, b) => a.startLine - b.startLine)) {
-        if (r.startLine > next) break;
-        next = Math.max(next, r.endLine + 1);
-      }
-      verified = next > endLine;
+    // Blank lines carry no claim. [S1 L1-L2] on a one-line transcript that
+    // ends with a newline cites L1, and a blank line between two read lines
+    // need not have been read itself.
+    const blank = (n: number) => !source!.lines[n - 1].trim();
+    if (verified) {
+      let a = startLine,
+        b = endLine;
+      while (a < b && blank(a)) a++;
+      while (b > a && blank(b)) b--;
+      const read = evidence?.filter((r) => r.noteId === note?.id);
+      for (let n = a; verified && read && n <= b; n++)
+        verified =
+          (n > a && blank(n)) ||
+          read.some((r) => r.startLine <= n && n <= r.endLine);
+      if (verified) [startLine, endLine] = [a, b];
     }
     // A hit in a single-line transcript may be far beyond the first screenful.
     const offset =

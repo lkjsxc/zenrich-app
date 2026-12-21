@@ -65,9 +65,12 @@ describe("line coordinates", () => {
       startLine: 3,
       endLine: 3,
     });
+    // The trailing blank line L5 is trimmed from the checked range.
     expect(citations[2]).toMatchObject({
       verified: true,
-      excerpt: "1 kilogram\n",
+      startLine: 4,
+      endLine: 4,
+      excerpt: "1 kilogram",
     });
   });
   it("clamps but never verifies bad, bare, unknown or unseen ranges", () => {
@@ -89,6 +92,44 @@ describe("line coordinates", () => {
       [1, 1],
       [2, 4],
     ]);
+  });
+});
+
+describe("blank lines in a cited range", () => {
+  it("trims blank edges and does not require reading inner blank lines", () => {
+    const citations = parseCitations(
+      "[S1 L4-L5] [S1 L1-L3] [S1 L2-L3]",
+      tools.materials,
+      [
+        { noteId: note.id, startLine: 1, endLine: 1 },
+        { noteId: note.id, startLine: 3, endLine: 4 },
+      ],
+    );
+    expect(
+      citations.map((c) => [c.startLine, c.endLine, c.verified, c.excerpt]),
+    ).toEqual([
+      [4, 4, true, "1 kilogram"],
+      [1, 3, true, "序章\n\n質量の単位"],
+      [3, 3, true, "質量の単位"],
+    ]);
+    // A range of nothing but blank lines is never a checked citation.
+    expect(
+      parseCitations("[S1 L2]", tools.materials, [
+        { noteId: note.id, startLine: 1, endLine: 1 },
+      ])[0].verified,
+    ).toBe(false);
+  });
+  it("keeps the hit offset of a one-line transcript cited with its trailing newline", () => {
+    const body = "あ".repeat(5000) + "要点" + "\n";
+    const m = new StudyTools({
+      notes: [{ ...note, id: "t", body }],
+      pinned: [],
+    }).materials;
+    const [c] = parseCitations("[S1 L1-L2]", m, [
+      { noteId: "t", startLine: 1, endLine: 1, offset: 4990 },
+    ]);
+    expect(c).toMatchObject({ verified: true, startLine: 1, endLine: 1 });
+    expect(c.excerpt.startsWith("ああああああああああ要点")).toBe(true);
   });
 });
 
