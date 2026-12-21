@@ -375,6 +375,24 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
+  it("starts auto-study in one click from the first unfinished material, or resumes", async () => {
+    fakeNative(
+      page([{ label: "Intro", done: true }, { label: "Video" }]).window
+        .document,
+    );
+    const { autoStudy } = await import("../src/ui/StudyPanel");
+    await autoStudy(LABEL);
+    const [record] = await core.db.studyRuns.toArray();
+    expect(record.plan).toMatchObject({ scope: "course", start: 1 });
+    await study.haltDesktopRun(false);
+    await until(() => !study.desktopStudyState().active);
+    // The same click on the same course continues the saved run.
+    await autoStudy(LABEL);
+    expect(await core.db.studyRuns.count()).toBe(1);
+    expect(study.desktopStudyState().record?.id).toBe(record.id);
+    await study.haltDesktopRun(false);
+  });
+
   it("runs a chapter in the tab and saves progress under a desktop session", async () => {
     const tab = fakeNative(
       page([

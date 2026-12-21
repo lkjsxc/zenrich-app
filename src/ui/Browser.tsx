@@ -313,7 +313,11 @@ function AutoStudyButton({
   const [busy, setBusy] = useState(false);
   const course = courseOf(view.address);
   const saved = useLiveQuery(
-    () => db.studyRuns.where("plan.course").equals(course ?? "").toArray(),
+    () =>
+      db.studyRuns
+        .where("plan.course")
+        .equals(course ?? "")
+        .toArray(),
     [course],
   );
   const here = study.active && study.label === view.label;
@@ -341,20 +345,27 @@ function AutoStudyButton({
         type="button"
         className="button auto-study running"
         disabled={busy}
+        aria-label="Pause auto-study"
         title="Pause auto-study; your place is kept"
         onClick={() => act(() => haltDesktopRun(false))}
       >
         <Pause size={16} aria-hidden="true" />
-        Pause
+        <span className="auto-study-label">Pause</span>
         <span className="auto-study-count">
           {study.record?.checkpoint.completed ?? 0} done
         </span>
       </button>
     );
+  const label = elsewhere
+    ? "Running elsewhere"
+    : resumable
+      ? "Resume auto-study"
+      : "Auto-study";
   return (
     <button
       type="button"
       className="button primary auto-study"
+      aria-label={label}
       disabled={busy || view.loading || elsewhere}
       title={
         elsewhere
@@ -364,11 +375,7 @@ function AutoStudyButton({
       onClick={() => act(() => autoStudy(view.label))}
     >
       <Play size={16} aria-hidden="true" />
-      {elsewhere
-        ? "Running elsewhere"
-        : resumable
-          ? "Resume auto-study"
-          : "Auto-study"}
+      <span className="auto-study-label">{label}</span>
     </button>
   );
 }
