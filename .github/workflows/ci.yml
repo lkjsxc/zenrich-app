@@ -186,7 +186,14 @@ jobs:
           source scripts/checked-build.sh
           checked cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol,browser-fixture
           checked python tests/desktop-fixture/run.py
+          ZENRICH_FIXTURE_AI=fail checked python tests/desktop-fixture/run.py
           echo "Desktop fixture passed including synthetic Study playback and quiz"
+      - name: Rust unit tests
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          source scripts/checked-build.sh
+          checked cargo test --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol,browser-fixture
       - name: macOS type-check only (no link, no run)
         if: runner.os == 'Linux'
         shell: bash

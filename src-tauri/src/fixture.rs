@@ -148,7 +148,7 @@ fn press(app: &AppHandle, view: &Webview, letter: char) {
     }
 }
 /// Saved Study runs, read from the workspace database.
-const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')&&r.checkpoint.context.prompt.includes('Synthetic CDN attachment text.')}}))})().catch(e=>window.__runs={error:String(e)})";
+const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,notices:r.checkpoint.notices.map(n=>n.basis),context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')&&r.checkpoint.context.prompt.includes('Synthetic CDN attachment text.')}}))})().catch(e=>window.__runs={error:String(e)})";
 fn study_runs(main: &Webview) -> Result<Value, String> {
     main.eval(STUDY_RUNS).map_err(|_| "read runs")?;
     wait(main, "JSON.stringify(window.__runs)")
@@ -218,12 +218,20 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         }
     }
     let run = &runs[0];
+    // The stand-in answers only the retry with an answer schema. When it
+    // always fails, the four-choice question gets a fallback pick instead.
+    let notices = if std::env::var("ZENRICH_FIXTURE_AI").as_deref() == Ok("fail") {
+        serde_json::json!(["guess"])
+    } else {
+        serde_json::json!([])
+    };
     if runs.as_array().map(Vec::len) != Some(1)
         || run["status"] != "done"
         || run["completed"] != 2
         || run["index"] != 2
         || run["attempts"] != 1
         || run["quizzes"] != true
+        || run["notices"] != notices
         || run["chapters"] != serde_json::json!(["/courses/1/chapters/2"])
         || run["context"]
             != serde_json::json!({"status": "ready", "sources": [

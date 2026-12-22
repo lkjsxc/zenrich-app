@@ -4,9 +4,14 @@ The desktop fixture cannot download the 5 GB local model. Every other helper
 method (speech, files, OCR) is the real one. The stand-in answers a Study
 quiz only from the lecture text in the request: it chooses the option the
 lecture states ("... is <option>") and reports uncertainty otherwise, so the
-fixture proves that the collected lecture reached the model.
+fixture proves that the collected lecture reached the model. Its first reply
+is unusable and only the retry that carries an answer schema is answered, so
+the run also proves that the desktop bridge passes the schema on. With
+ZENRICH_FIXTURE_AI=fail it never answers and the run must continue with a
+fallback pick.
 """
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -22,6 +27,10 @@ class FixtureAI(local_ai.LocalAI):
     def run(self, state, request=None):
         if request is None:
             return self.info()
+        if os.environ.get('ZENRICH_FIXTURE_AI') == 'fail':
+            raise ValueError('The fixture model failed.')
+        if not request.get('schema'):
+            return 'The answer is probably the second one.'
         data = json.loads(request['prompt'])
         notes, answers = data['notes'], []
         for question in data['quiz']['questions']:
