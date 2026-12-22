@@ -782,3 +782,29 @@ it("opens a saved chapter with Study beside the page", async () => {
   expect(auto.textContent).toContain("Auto-study");
   expect(auto.className).toContain("primary");
 });
+
+it("drops a toolbar error once the tab shows another page", async () => {
+  const { refreshBrowser } = await import("../src/ui/browser-state");
+  tabs = [view("https://www.nnn.ed.nico/home")];
+  active = "university-tab-1";
+  seed({ tabs: ["page:university-tab-1"] });
+  await act(async () => root.render(<Browser />));
+  await settle(() =>
+    expect(
+      host.querySelector(".browser-address span")?.getAttribute("title"),
+    ).toBe(tabs[0].address),
+  );
+  page = { url: tabs[0].address, title: "ZEN Study" };
+  await act(async () => button("Auto-study")!.click());
+  const alert = () => host.querySelector('.browser-error[role="alert"]');
+  await settle(() => expect(alert()?.textContent).toBeTruthy());
+
+  tabs = [view("https://www.nnn.ed.nico/courses/9/chapters/3")];
+  await act(async () => refreshBrowser());
+  await settle(() =>
+    expect(
+      host.querySelector(".browser-address span")?.getAttribute("title"),
+    ).toBe(tabs[0].address),
+  );
+  expect(alert()).toBeNull();
+});

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   ArrowLeft,
@@ -109,6 +109,9 @@ export function PageTile({
   const study = useDesktopStudy();
   const covered = useBrowserCovered();
   const [error, setError] = useState("");
+  // An action's error is about the page it ran on: drop it when the tab
+  // shows another page, or it stays over every later page (seen on 0.6.17).
+  useEffect(() => setError(""), [shown.label, shown.address]);
   const [side, setSide] = useState<Side | null>(null);
   useStudyPanelRequest(shown.label, () => setSide("study"));
   const toggles = {
