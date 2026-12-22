@@ -246,8 +246,8 @@ export class StudyTools {
     });
   }
   /**
-   * The lines shown for a hit: itself, or for a small context also the line
-   * before and the two after it, so that one search can carry an answer.
+   * The lines shown for a hit: itself, or for a small context also the two
+   * lines before and after it, so that one search can carry an answer.
    */
   private around({ lines }: Material, index: number) {
     if (!this.compact) return [index, index];
@@ -261,7 +261,7 @@ export class StudyTools {
         }
       return at;
     };
-    return [step(-1, 1), step(1, 2)];
+    return [step(-1, 2), step(1, 2)];
   }
   private shown(line: string) {
     return this.compact ? line.replace(TIMES, "") : line;

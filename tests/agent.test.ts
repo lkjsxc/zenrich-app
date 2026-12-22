@@ -631,6 +631,22 @@ describe("bundled helper", () => {
     await new StudyAgent(localProvider).run("20行目", long);
     expect(request(1).chat.tool_choice).toBe("auto");
   });
+  it("answers thanks without looking anything up", async () => {
+    for (const [message, choice] of [
+      ["ありがとう！よくわかりました", "none"],
+      ["Thank you so much!", "none"],
+      ["ありがとう。C4植物は？", "required"],
+      ["なぜ？", "required"],
+    ] as const) {
+      invoke.mockReset();
+      invoke.mockResolvedValueOnce(done("はい"));
+      await new StudyAgent(localProvider).run(message, library);
+      expect(request(0).chat.tool_choice).toBe(choice);
+      expect(request(0).chat.messages[0].content.includes("list_mat")).toBe(
+        choice === "required",
+      );
+    }
+  });
   it("lets a repeated lookup recover and answers after the last round", async () => {
     invoke
       .mockResolvedValueOnce(fn("a", "list_materials", {}))

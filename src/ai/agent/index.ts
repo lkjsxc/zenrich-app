@@ -81,6 +81,12 @@ export function agentInstruction(provider: Provider) {
   );
 }
 
+const PLEASANTRIES =
+  /どうも|本当に|とても|すごく|よく|大変|ありがとう(?:ございま(?:す|した))?|助かりました|[わ分]かりました|[わ分]かった|了解(?:です|しました)?|なるほど|おはよう(?:ございます)?|こんにちは|こんばんは|はじめまして|よろしく(?:お願いします|おねがいします)?|\b(?:thanks?(?: you)?(?: (?:so|very) much| a lot)?|got it|ok(?:ay)?|great|hello|hi|hey|good (?:morning|evening))\b/giu;
+/** Only thanks or a greeting: nothing to look up. */
+const isPleasantry = (message: string) =>
+  !message.replace(PLEASANTRIES, "").replace(/[^\p{L}\p{N}]/gu, "");
+
 function recent(history: ChatTurn[], limit: number) {
   let start = history.length;
   while (start > 0 && history[start - 1].text.length <= limit)
@@ -237,7 +243,8 @@ export class StudyAgent {
       budget - message.length - prior.reduce((n, t) => n + t.text.length, 0);
     const evidence: Evidence[] = [];
     const seen = new Set<string>();
-    let remaining = tools.materials.length || !local ? limits.rounds : 0;
+    const plain = local && (!tools.materials.length || isPleasantry(message));
+    let remaining = plain ? 0 : limits.rounds;
     let callsLeft = limits.calls;
     let auto = 0;
     const execute = async (call: Call, cap: number, automatic = false) => {
@@ -307,7 +314,7 @@ export class StudyAgent {
     // The local model starts from the list of pages and reads what it needs:
     // its context is too small for guesses, and it answers from what it read.
     if (local) {
-      if (tools.materials.length) await initial("list_materials", {}, 2000);
+      if (!plain) await initial("list_materials", {}, 2000);
       const note = [
         `The library has ${tools.materials.length} materials in total.`,
         tools.openLabel,
@@ -329,7 +336,7 @@ export class StudyAgent {
         {},
         Math.min(1600, Math.floor(budget / 5)),
       );
-    for (const id of tools.pinnedIds.slice(0, 4))
+    for (const id of plain ? [] : tools.pinnedIds.slice(0, 4))
       await initial(
         "read_material",
         { noteId: id },
