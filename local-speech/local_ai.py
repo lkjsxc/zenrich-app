@@ -50,6 +50,8 @@ BLOCK = 1024 * 1024
 # model stays loaded between them and for a follow-up, then its memory is freed.
 IDLE_SECONDS = 90
 REQUEST_SECONDS = 600
+# A chat streams, and the app stops waiting for one that stalls.
+CHAT_SECONDS = 1800
 
 
 class LocalAI:
@@ -148,6 +150,7 @@ class LocalAI:
                 self.ensure(state, self.runtime, True)
                 self.ensure(state, MODEL, True)
                 return self.info()
+            state['limit'] = CHAT_SECONDS if 'chat' in request else REQUEST_SECONDS
             with self.lock:
                 server = self.server
                 if not server or not server.claim(state):
@@ -207,7 +210,7 @@ class Server:
         self.closed = closed
         self.guard = threading.Lock()
         self.state = state
-        self.deadline = time.monotonic() + REQUEST_SECONDS
+        self.deadline = time.monotonic() + state.get('limit', REQUEST_SECONDS)
         # Ignore user llama.cpp server settings, including listen addresses,
         # proxies and prompt logging. Keep the ephemeral token off the argv.
         retained = ('PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE',
@@ -253,7 +256,7 @@ class Server:
             if self.process.poll() is not None or time.monotonic() > self.deadline:
                 return False
             self.state = state
-            self.deadline = time.monotonic() + REQUEST_SECONDS
+            self.deadline = time.monotonic() + state.get('limit', REQUEST_SECONDS)
             return True
 
     def release(self):
