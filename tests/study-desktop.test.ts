@@ -342,6 +342,43 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
+  it("keeps the usable answer and picks the rest when the retry itself fails", async () => {
+    const two: Quiz = {
+      ...quiz,
+      questions: [
+        quiz.questions[0],
+        { id: "q2", text: "Unit", kind: "single", options: ["m", "kg"] },
+      ],
+    };
+    const { solved, params } = await quizRun(
+      "[S1] Lecture\n\nThe lecturer says the answer is 4.",
+      true,
+      {
+        quiz: two,
+        reply: (request) => {
+          // The desktop bridge rejects with plain text, not an Error.
+          if (request.schema) throw "Local inference failed.";
+          return JSON.stringify({
+            ...answer,
+            answers: [
+              { id: "q1", choices: [9], text: "" },
+              { id: "q2", choices: [1], text: "" },
+            ],
+          });
+        },
+      },
+    );
+    expect(params).toHaveLength(2);
+    const value = (solved as { value: Solution }).value;
+    expect(value.basis).toBe("guess");
+    expect(value.answers).toEqual([
+      { id: "q1", choices: [2], text: "" },
+      { id: "q2", choices: [1], text: "" },
+    ]);
+    expect(value.explanation).toContain("Local inference failed.");
+    await study.haltDesktopRun(false);
+  });
+
   it("answers a single-choice quiz from related excerpts when the lecture exceeds the budget", async () => {
     const filler = "これは関係のない話です。".repeat(1200);
     const notes = `[S1] Lecture\n\n${filler}\nThe lecturer says 2 + 2 = 4.\n${filler}`;

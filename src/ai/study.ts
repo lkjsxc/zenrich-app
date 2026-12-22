@@ -345,24 +345,26 @@ export async function solveQuiz(
       throw error;
     // Constrained decoding always yields the format but chose worse answers
     // in measurements with the bundled model, so it is only the second try.
-    const second = await generate(
-      p,
-      prompt,
-      signal,
-      QUIZ_PROMPT,
-      credential,
-      answerSchema(quiz),
-    );
     try {
+      const second = await generate(
+        p,
+        prompt,
+        signal,
+        QUIZ_PROMPT,
+        credential,
+        answerSchema(quiz),
+      );
       return readSolution(parseReply(second), quiz);
     } catch (retry) {
-      if (!(retry instanceof QuizAnswerError)) throw retry;
+      if (signal.aborted) throw retry;
+      // Answers the first reply did give survive a retry that failed outright.
+      const later = retry instanceof QuizAnswerError ? retry : undefined;
       throw new QuizAnswerError(
-        retry.message,
+        retry instanceof Error ? retry.message : String(retry),
         quiz.questions.map(
-          (_, i) => retry.partial[i] ?? error.partial[i] ?? null,
+          (_, i) => later?.partial[i] ?? error.partial[i] ?? null,
         ),
-        retry.reason,
+        later?.reason,
       );
     }
   }

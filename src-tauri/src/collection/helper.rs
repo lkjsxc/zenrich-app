@@ -95,19 +95,7 @@ impl Helper {
         self.exchange(method, params)
     }
     pub(super) fn call_ai(&mut self, method: &str, params: &Value) -> Result<Value, String> {
-        let keys: &[&str] = match method {
-            "ai-info" => &[],
-            "ai-prepare" | "status" | "cancel" => &["job"],
-            "ai-generate" if params.get("chat").is_some() => {
-                &["job", "system", "chat", "maxTokens"]
-            }
-            "ai-generate" => &["job", "system", "prompt", "maxTokens"],
-            _ => return Err("Unsupported local AI method.".into()),
-        };
-        let object = params.as_object().ok_or("Invalid local AI request.")?;
-        if object.len() != keys.len() || keys.iter().any(|k| !object.contains_key(*k)) {
-            return Err("Invalid local AI request.".into());
-        }
+        check_ai(method, params)?;
         self.exchange(method, params)
     }
     fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, String> {
@@ -144,6 +132,29 @@ impl Helper {
             .ok_or("Invalid local response.".into())
     }
 }
+/// The exact fields of each local AI request. The helper checks their values.
+fn check_ai(method: &str, params: &Value) -> Result<(), String> {
+    let (required, optional): (&[&str], &[&str]) = match method {
+        "ai-info" => (&[], &[]),
+        "ai-prepare" | "status" | "cancel" => (&["job"], &[]),
+        "ai-generate" if params.get("chat").is_some() => {
+            (&["job", "system", "chat", "maxTokens"], &[])
+        }
+        // A quiz retry constrains the reply to the answer format.
+        "ai-generate" => (&["job", "system", "prompt", "maxTokens"], &["schema"]),
+        _ => return Err("Unsupported local AI method.".into()),
+    };
+    let object = params.as_object().ok_or("Invalid local AI request.")?;
+    if required.iter().any(|k| !object.contains_key(*k))
+        || object
+            .keys()
+            .any(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str()))
+    {
+        return Err("Invalid local AI request.".into());
+    }
+    Ok(())
+}
+
 impl Drop for Helper {
     fn drop(&mut self) {
         drop(self.input.take());
@@ -156,5 +167,30 @@ impl Drop for Helper {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiz_retry_may_carry_an_answer_schema() {
+        let mut request = json!({"job": "a", "system": "s", "prompt": "p", "maxTokens": 1});
+        assert!(check_ai("ai-generate", &request).is_ok());
+        request["schema"] = json!({"type": "object"});
+        assert!(check_ai("ai-generate", &request).is_ok());
+        request["path"] = json!("/etc");
+        assert!(check_ai("ai-generate", &request).is_err());
+    }
+
+    #[test]
+    fn other_local_ai_requests_keep_their_exact_fields() {
+        let chat = json!({"job": "a", "system": "s", "chat": {"messages": []}, "maxTokens": 1});
+        assert!(check_ai("ai-generate", &chat).is_ok());
+        assert!(check_ai("ai-generate", &json!({"job": "a", "system": "s"})).is_err());
+        assert!(check_ai("status", &json!({"job": "a", "schema": {}})).is_err());
+        assert!(check_ai("ai-info", &json!({})).is_ok());
+        assert!(check_ai("transcribe", &json!({"job": "a"})).is_err());
     }
 }
