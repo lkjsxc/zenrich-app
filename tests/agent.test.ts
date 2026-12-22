@@ -601,6 +601,36 @@ describe("bundled helper", () => {
     ).toEqual([{ noteId: note.id }, { noteId: note.id }]);
     expect(http).not.toHaveBeenCalled();
   });
+  it("must read on when a whole page did not fit, but not for a part of it", async () => {
+    const body = Array.from(
+      { length: 200 },
+      (_, i) => `${i + 1}行目 ` + "あ".repeat(40),
+    ).join("\n");
+    const long = { notes: [{ ...note, body }] };
+    invoke
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockImplementationOnce(async (_, { params }) => {
+        const shown = params.chat.messages.at(-1).content as string;
+        const [, next] = /startLine (\d+)/.exec(shown)!;
+        return fn("b", "read_material", { noteId: "S1", startLine: +next });
+      })
+      .mockResolvedValueOnce(done("[S1 L200]"));
+    const [a] = await new StudyAgent(localProvider).run("要約", long);
+    expect([0, 1, 2].map((i) => request(i).chat.tool_choice)).toEqual([
+      "required",
+      "required",
+      "auto",
+    ]);
+    expect(a.citations[0].verified).toBe(true);
+    invoke.mockReset();
+    invoke
+      .mockResolvedValueOnce(
+        fn("a", "read_material", { noteId: "S1", startLine: 20 }),
+      )
+      .mockResolvedValueOnce(done("[S1 L30]"));
+    await new StudyAgent(localProvider).run("20行目", long);
+    expect(request(1).chat.tool_choice).toBe("auto");
+  });
   it("lets a repeated lookup recover and answers after the last round", async () => {
     invoke
       .mockResolvedValueOnce(fn("a", "list_materials", {}))

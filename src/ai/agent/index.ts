@@ -39,10 +39,10 @@ type AgentOptions = { history?: ChatTurn[] };
 /**
  * How far one question may go. The model on this computer has a 16,384-token
  * context: Japanese lecture text without its times takes about 0.7 tokens per
- * character, so 14,000 characters leave room for the tools and a full answer.
+ * character, so 16,000 characters leave room for the tools and a full answer.
  */
 const LIMITS = {
-  local: { chars: 14_000, tokens: 1536, rounds: 5, calls: 6, result: 6000 },
+  local: { chars: 16_000, tokens: 1536, rounds: 5, calls: 6, result: 6000 },
   online: { rounds: 6, calls: 16, result: 4000 },
 };
 
@@ -311,6 +311,10 @@ export class StudyAgent {
       const note = [
         `The library has ${tools.materials.length} materials in total.`,
         tools.openLabel,
+        // The English list above otherwise tips short questions into English.
+        /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(message)
+          ? "Answer in Japanese unless the question asks for another language."
+          : "",
       ]
         .filter(Boolean)
         .join(" ");
@@ -335,6 +339,8 @@ export class StudyAgent {
     let cap = 0;
     let fresh = true;
     let initialRequest = true;
+    // The line where a read of a whole page stopped for lack of room.
+    let resume = 0;
     const text = await runStudyLoop({
       provider: this.provider,
       signal,
@@ -372,7 +378,9 @@ export class StudyAgent {
             transcript,
             enabled,
             delta,
-            local && !evidence.length && remaining === limits.rounds,
+            local &&
+              ((!evidence.length && remaining === limits.rounds) ||
+                (resume > 0 && room >= 2000)),
           );
         } catch (error) {
           if (
@@ -398,7 +406,9 @@ export class StudyAgent {
           if (share < 32) throw new Error("context_limit");
           cap = Math.min(
             share - 16,
-            remaining ? Math.max(128, Math.floor(room / 2)) : limits.result,
+            remaining && !local
+              ? Math.max(128, Math.floor(room / 2))
+              : limits.result,
           );
           fresh = false;
         }
@@ -406,6 +416,14 @@ export class StudyAgent {
       },
       execute: async (call) => {
         const result = await execute(call, cap);
+        // It would summarize the part it got, so a whole read goes on.
+        const from = (call.args as { startLine?: number }).startLine ?? 1;
+        resume =
+          call.name === "read_material" &&
+          result.truncated &&
+          (from === 1 || from === resume)
+            ? result.ranges[0].endLine + 1
+            : 0;
         // A small model may repeat a lookup and still recover from the reminder.
         if (!result.error || local) fresh = true;
         return result;
