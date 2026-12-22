@@ -1,4 +1,4 @@
-import { DOCUMENT_EXTRACTION_VERSION } from "../core/document-formats";
+import { extractionIsCurrent } from "../core/document-formats";
 import type { ArchiveItem, CourseArchive } from "./model";
 
 export async function documentSourceIdentity(source: string) {
@@ -34,7 +34,7 @@ export function refreshDocumentExtraction(
       included(item) &&
       item.kind !== "audio" &&
       item.status === "done" &&
-      item.extractionVersion !== DOCUMENT_EXTRACTION_VERSION,
+      !extractionIsCurrent(item),
   );
   const roots = stale.filter(
     (item) => !stale.some((other) => item.id.startsWith(other.id + "-a")),

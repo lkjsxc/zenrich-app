@@ -1,5 +1,16 @@
 // Bump when previously cached documents need another complete extraction.
-export const DOCUMENT_EXTRACTION_VERSION = 2;
+export const DOCUMENT_EXTRACTION_VERSION = 3;
+/** Version 3 changed only these: PDF character maps, and furigana in Word and ODF. */
+const CHANGED_IN_3 = ["pdf", "docx", "odt", "odp", "ods"];
+/** Whether the current extractor would read a collected file the same way. */
+export const extractionIsCurrent = (item: {
+  extractionVersion?: number;
+  format?: string;
+}) =>
+  item.extractionVersion === DOCUMENT_EXTRACTION_VERSION ||
+  (item.extractionVersion === 2 &&
+    !!item.format &&
+    !CHANGED_IN_3.includes(item.format));
 export const DOCUMENT_EXTENSIONS = [
   "pdf",
   "docx",

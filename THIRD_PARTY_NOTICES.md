@@ -4,7 +4,7 @@ Zenrich's original code is licensed under Apache-2.0. The application is indepen
 
 This implementation was informed by the functionality of lkjsxc/zenbukko (Apache-2.0) and a user-supplied zen-patch archive by sim1222. No source or media assets were copied from either project. The supplied zen-patch archive contained no license file; its code is not redistributed.
 
-Runtime dependencies include React/React DOM (MIT), Dexie/dexie-react-hooks (Apache-2.0), Zod (MIT), Lucide (ISC), fflate (MIT), ts-fsrs (MIT), Papa Parse (MIT), PDF.js (Apache-2.0), lava89-tiles (Apache-2.0, by Zenrich's author; the tiled workspace's layout tree, installed from its GitHub release and pinned by SHA-512 in package-lock.json), and Tauri (MIT OR Apache-2.0). Packaged notices live under `licenses/`. EmbeddingGemma and Transformers.js are removed from 0.6.
+Runtime dependencies include React/React DOM (MIT), Dexie/dexie-react-hooks (Apache-2.0), Zod (MIT), Lucide (ISC), fflate (MIT), ts-fsrs (MIT), Papa Parse (MIT), PDF.js (Apache-2.0) with the Adobe CMap resources it ships (BSD-3-Clause; their license is in `runtime/cmaps/LICENSE`), lava89-tiles (Apache-2.0, by Zenrich's author; the tiled workspace's layout tree, installed from its GitHub release and pinned by SHA-512 in package-lock.json), and Tauri (MIT OR Apache-2.0). Packaged notices live under `licenses/`. EmbeddingGemma and Transformers.js are removed from 0.6.
 
 ## Local processing distribution
 

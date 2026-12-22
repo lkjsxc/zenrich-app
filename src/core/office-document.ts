@@ -27,6 +27,16 @@ function xmlText(node: Node): string {
   if (node.nodeType !== 1) return "";
   const el = node as Element;
   if (["del", "instrText", "rPh"].includes(el.localName)) return "";
+  if (el.localName === "ruby") {
+    // Word stores the reading before its base text.
+    const part = (name: string) =>
+      [...el.children]
+        .filter((c) => c.localName === name)
+        .map(xmlText)
+        .join("");
+    const reading = part("rt");
+    return part("rubyBase") + (reading && `(${reading})`);
+  }
   if (el.localName === "t") return el.textContent ?? "";
   if (["br", "cr"].includes(el.localName)) return "\n";
   if (el.localName === "tab") return "\t";
@@ -53,6 +63,7 @@ function odfText(node: Node): string {
   if (el.localName === "tab") return "\t";
   if (el.localName === "line-break") return "\n";
   const body = [...el.childNodes].map(odfText).join("");
+  if (el.localName === "ruby-text") return body && `(${body})`;
   return (
     body +
     (["p", "h", "table-row"].includes(el.localName)

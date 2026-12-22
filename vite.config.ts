@@ -32,11 +32,11 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern: /\/runtime\/.*\.(wasm|js|gz)$/,
+            urlPattern: /\/runtime\/.*\.(wasm|js|gz|bcmap)$/,
             handler: "CacheFirst",
             options: {
               cacheName: "zenrich-inference-runtime",
-              expiration: { maxEntries: 24 },
+              expiration: { maxEntries: 64 },
             },
           },
         ],

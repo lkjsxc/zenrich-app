@@ -48,7 +48,12 @@ export async function extractDocument(
         "pdfjs-dist/build/pdf.worker.min.mjs",
         import.meta.url,
       ).href;
-      const loading = pdf.getDocument({ data: await file.arrayBuffer() });
+      const loading = pdf.getDocument({
+        data: await file.arrayBuffer(),
+        // Japanese PDFs often name a predefined CMap (90ms-RKSJ-H, UniJIS-…)
+        // instead of embedding one. Without these files their text is lost.
+        cMapUrl: "./runtime/cmaps/",
+      });
       const cancel = () => {
         void loading.destroy();
       };

@@ -12,7 +12,8 @@ import { DOCUMENT_EXTRACTION_VERSION } from "../src/core/document-formats";
 import { precedingLecture } from "../src/archive/source";
 import { prepareQuizContext } from "../src/study/context";
 import { runCollection } from "../src/archive/runner";
-import type { ArchiveItem } from "../src/archive/model";
+import type { ArchiveItem, CourseArchive } from "../src/archive/model";
+import { refreshDocumentExtraction } from "../src/archive/documents";
 vi.mock("../src/archive/runner", () => ({
   runCollection: vi.fn(async (id, options) => {
     const a = (await db.courseArchives.get(id))!;
@@ -276,6 +277,34 @@ it("refreshes legacy partial documents while preserving earlier edited notes", a
     "My old corrections",
   );
   expect(runCollection).toHaveBeenCalledTimes(2);
+});
+
+it("reads a collected file again only if the new extractor reads its kind differently", () => {
+  const item = (id: string, extractionVersion: number, format?: string) =>
+    ({
+      id,
+      kind: "document",
+      status: "done",
+      text: "old",
+      noteId: id,
+      extractionVersion,
+      format,
+    }) as ArchiveItem;
+  const archive = {
+    items: [
+      item("page", 2, "html"),
+      item("page-a1", 2, "pdf"),
+      item("slides", 2, "pptx"),
+      item("unknown", 2),
+      item("older", 1, "html"),
+      item("new", 3, "pdf"),
+    ],
+  } as CourseArchive;
+  refreshDocumentExtraction(archive, () => true);
+  expect(
+    archive.items.filter((i) => i.status === "pending").map((i) => i.id),
+  ).toEqual(["page-a1", "unknown", "older"]);
+  expect(archive.items).toHaveLength(6);
 });
 
 it("re-extracts an extensionless attachment when only its document selector changes", async () => {

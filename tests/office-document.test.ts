@@ -115,6 +115,25 @@ it.each(["text", "presentation", "spreadsheet"])(
     if (type !== "text") expect(body).toContain("2/2");
   },
 );
+it("keeps furigana after the word it reads instead of inside the sentence", async () => {
+  const word = await extractOffice(
+    packageFile({
+      "word/document.xml":
+        '<w:document xmlns:w="word"><w:body><w:p><w:r><w:t>明日は</w:t></w:r><w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt><w:rubyBase><w:r><w:t>東京</w:t></w:r></w:rubyBase></w:ruby></w:r><w:r><w:t>へ行く。</w:t></w:r></w:p></w:body></w:document>',
+    }),
+    options(),
+  );
+  expect(word).toContain("明日は東京(とうきょう)へ行く。");
+  const odt = await extractOffice(
+    packageFile({
+      mimetype: "application/vnd.oasis.opendocument.text",
+      "content.xml":
+        '<office:document-content xmlns:office="office" xmlns:text="text"><office:body><office:text><text:p>明日は<text:ruby><text:ruby-base>東京</text:ruby-base><text:ruby-text>とうきょう</text:ruby-text></text:ruby>へ行く。</text:p></office:text></office:body></office:document-content>',
+    }),
+    options(),
+  );
+  expect(odt).toContain("明日は東京(とうきょう)へ行く。");
+});
 it("stops on missing later parts, embedded legacy objects and aborted extraction", async () => {
   const files = {
     "word/document.xml":

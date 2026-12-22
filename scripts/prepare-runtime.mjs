@@ -1,4 +1,4 @@
-import { mkdir, copyFile, readdir, rm } from "node:fs/promises";
+import { mkdir, copyFile, readdir, rm, cp } from "node:fs/promises";
 // OCR code and Japanese/English data ship locally; documents never go to a CDN.
 await rm("public/runtime/ocr", { recursive: true, force: true });
 await mkdir("public/runtime/ocr", { recursive: true });
@@ -18,6 +18,11 @@ for (const lang of ["eng", "jpn"])
     `public/runtime/ocr/${lang}.traineddata.gz`,
   );
 await mkdir("public/runtime", { recursive: true });
+// Character maps that PDF text extraction needs for many Japanese PDFs.
+await rm("public/runtime/cmaps", { recursive: true, force: true });
+await cp("node_modules/pdfjs-dist/cmaps", "public/runtime/cmaps", {
+  recursive: true,
+});
 
 // Retire the removed embedding runtime without touching local OCR resources.
 for (const suffix of ["mjs", "wasm"])
