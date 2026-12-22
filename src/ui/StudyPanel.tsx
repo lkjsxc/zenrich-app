@@ -17,7 +17,12 @@ import {
 } from "../study/desktop";
 import { useApp } from "./context";
 import { ConnectionSummary } from "./Connections";
-import { chapterTitle, materialTitle, runState } from "../study/presentation";
+import {
+  chapterTitle,
+  failedQuizzes,
+  materialTitle,
+  runState,
+} from "../study/presentation";
 import type { RunRecord } from "../study/model";
 
 const text = (e: unknown, fallback: string) =>
@@ -107,13 +112,16 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
 
   const items = page?.items ?? [];
   const notices = record?.checkpoint.notices ?? [];
+  const failed = record ? failedQuizzes(record) : [];
+  const unchecked = notices.filter((n) => !n.failed);
   const guesses = notices.filter((n) => n.basis === "guess").length;
   const counts =
     record &&
     `${record.checkpoint.completed} processed · ${record.checkpoint.skipped} already complete` +
       (guesses
         ? ` · ${guesses} fallback ${guesses === 1 ? "pick" : "picks"}`
-        : "");
+        : "") +
+      (failed.length ? ` · ${failed.length} not passed` : "");
   const canResume = resumable(record, page?.course);
   const first = items.find((item) => !item.complete);
   const ready = !study.active && !elsewhere && !!page?.chapter && !canResume;
@@ -141,6 +149,28 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
           <p className="study-run-message" role="status">
             {record.checkpoint.message}
           </p>
+          {failed.length > 0 && (
+            <section className="study-failed" aria-label="Quizzes not passed">
+              <h4>
+                {failed.length === 1
+                  ? "1 quiz was not passed"
+                  : `${failed.length} quizzes were not passed`}
+              </h4>
+              <p className="small">
+                The AI could not answer, so Zenrich picked a choice and it was
+                wrong. It will not try again; redo{" "}
+                {failed.length === 1 ? "it" : "them"} yourself on ZEN Study.
+              </p>
+              <ul>
+                {failed.map((n) => (
+                  <li key={n.url}>
+                    <strong>{n.title}</strong>
+                    <span className="small muted">{n.detail}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div className="browser-save-actions">
             {study.active ? (
               <button
@@ -192,11 +222,11 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
               </ul>
             </details>
           )}
-          {notices.length > 0 && (
+          {unchecked.length > 0 && (
             <details className="study-notices">
-              <summary>Answers to check ({notices.length})</summary>
+              <summary>Answers to check ({unchecked.length})</summary>
               <ul>
-                {notices.map((n, i) => (
+                {unchecked.map((n, i) => (
                   <li key={i}>
                     <strong>{n.title}</strong>{" "}
                     <span className="badge">{basisName[n.basis]}</span>
@@ -308,7 +338,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
       )}
       <p className="small muted helper-foot">
         {study.quizzes
-          ? "A single-choice quiz the AI cannot answer gets a fallback pick so the run keeps going; it is listed under Answers to check. A failed result or another kind of question pauses the run. Reports are never submitted for you."
+          ? "A single-choice quiz the AI cannot answer gets a fallback pick so the run keeps going; it is listed under Answers to check. If that pick is wrong, the quiz is listed as not passed and the run goes on. Any other failed result, or another kind of question the AI cannot answer, pauses the run. Reports are never submitted for you."
           : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (

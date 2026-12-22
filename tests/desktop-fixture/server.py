@@ -9,6 +9,9 @@ from socketserver import TCPServer
 from urllib.parse import urlsplit
 
 LECTURE = os.environ.get('ZENRICH_FIXTURE_LECTURE')
+# With no AI, the fallback pick gets this extra quiz wrong: the run must record
+# that and still go on to the ordinary quiz after it.
+MISLEADING = os.environ.get('ZENRICH_FIXTURE_AI') == 'fail'
 
 
 class LoopbackServer(ThreadingHTTPServer):
@@ -68,6 +71,10 @@ def chapter():
     page = '<script src="/companion/study-page.js"></script>'
     html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON)
     assert page in html, "synthetic Study page changed"
+    if MISLEADING:
+        row = '<li><button>Four-choice practice</button></li>'
+        assert row in html, "synthetic Study page changed"
+        html = html.replace(row, '<li><button>Misleading practice</button></li>' + row)
     return html.encode()
 class Server(BaseHTTPRequestHandler):
     lecture_files = {"mp4": {
@@ -102,7 +109,7 @@ class Server(BaseHTTPRequestHandler):
                 data={"course":{"title":"Synthetic course","chapters":[{"id":7,"title":"Chapter one"}]}}
             elif path=="/v2/material/courses/1/chapters/2":
                 # The synthetic chapter page: a watched lecture, then its quiz.
-                data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},{"id":2,"title":"Four-choice practice","resource_type":"exercise"}]}}
+                data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},*[{"id":i,"title":title,"resource_type":"exercise"} for i, title in enumerate(["Misleading practice"] * MISLEADING + ["Four-choice practice"], 2)]]}}
             elif path=="/v2/material/courses/1/chapters/2/movies/1":
                 # The lecture's materials page lives on www and embeds an
                 # attachment on the CDN, as real Study references do.

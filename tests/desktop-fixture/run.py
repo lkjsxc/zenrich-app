@@ -76,7 +76,7 @@ def main():
                         if server.poll() is not None or time.monotonic() >= deadline:
                             raise
                         time.sleep(.1)
-                result = subprocess.run(cmd, cwd=ROOT, env=env, timeout=1800 if lecture else 240,
+                result = subprocess.run(cmd, cwd=ROOT, env=env, timeout=1800 if lecture else 360,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         encoding="utf-8", errors="replace")
                 print(result.stdout)

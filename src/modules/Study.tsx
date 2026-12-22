@@ -17,6 +17,7 @@ import {
   chooseRun,
   runTitle,
   chapterTitle,
+  failedQuizzes,
   materialTitle,
   runState,
   runNext,
@@ -198,6 +199,30 @@ export function Study() {
               </p>
             )}
           </section>
+          {!!current && failedQuizzes(current).length > 0 && (
+            <section className="panel reports">
+              <h2>Quizzes to redo yourself</h2>
+              <p className="muted small">
+                The AI could not answer, so Zenrich picked a choice and it was
+                wrong. Zenrich will not submit these again.
+              </p>
+              <ul className="report-list">
+                {failedQuizzes(current).map((n) => (
+                  <li key={n.url}>
+                    <a
+                      href={STUDY_ORIGIN + n.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {n.title}
+                      <ArrowUpRight size={14} />
+                    </a>
+                    <span className="badge">Not passed</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {!!current?.checkpoint.reports.length && (
             <section className="panel reports">
               <h2>Reports to submit yourself</h2>

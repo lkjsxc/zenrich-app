@@ -637,6 +637,88 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().checkpoint.notices.at(-1)?.basis).toBe("guess");
     f.d.window.close();
   });
+  it("records a failed fallback pick, goes on and never submits that quiz again", async () => {
+    vi.useFakeTimers();
+    const f = fixture(2, { failed: true });
+    f.solve.mockRejectedValue(new Error("AI is not set up."));
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML("beforeend", "<li><button>Second</button></li>");
+    await finish(f.runner, f.runner.run(f.record));
+    const c = f.saved().checkpoint;
+    expect(f.saved().status).toBe("done");
+    // The synthetic site gives every quiz of a chapter the same address, so
+    // the second row is recognized as the failed one and not submitted.
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(c.completed).toBe(0);
+    expect(c.notices.map((n) => [n.basis, n.failed, n.url])).toEqual([
+      ["guess", true, "/courses/1/chapters/1/exercise/1"],
+      ["guess", true, "/courses/1/chapters/2/exercise/1"],
+    ]);
+    expect(c.message).toContain("2 quizzes were not passed");
+    f.d.window.close();
+  });
+  it("records a failed fallback pick found after an interrupted submission", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { failed: true });
+    Object.assign(f.record.checkpoint, {
+      phase: "submitting",
+      labels: ["Practice"],
+      materialUrl: "/courses/1/chapters/1/exercise/1",
+      quiz,
+      answer: { ...answer, certain: false, basis: "guess" },
+    });
+    f.open.mockImplementationOnce(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+      f.setObservation({ kind: "result", passed: false });
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.saved().status).toBe("done");
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved().checkpoint.notices).toMatchObject([{ failed: true }]);
+    f.d.window.close();
+  });
+  it("resumes after a recorded failure without opening that quiz again", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.d.window.document
+      .querySelector("ul")!
+      .insertAdjacentHTML("beforeend", "<li><button>Second</button></li>");
+    const url = "/courses/1/chapters/1/exercise/9";
+    Object.assign(f.record.checkpoint, {
+      phase: "advancing",
+      labels: ["Practice", "Second"],
+      materialUrl: url,
+      notices: [
+        { title: "Practice", basis: "guess", detail: "", url, failed: true },
+      ],
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.open.mock.calls.map((call) => call[1])).toEqual([1]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it.each([undefined, "unsure", "excerpts"] as const)(
+    "pauses on a failed answer the AI gave (%s)",
+    async (basis) => {
+      vi.useFakeTimers();
+      const f = fixture(1, { failed: true });
+      f.solve.mockResolvedValue({
+        ...answer,
+        certain: !basis,
+        ...(basis ? { basis } : {}),
+      });
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.saved().status).toBe("paused");
+      expect(f.saved().checkpoint.message).toContain("not a pass");
+      expect(f.saved().checkpoint.notices.some((n) => n.failed)).toBe(false);
+      expect(f.submit).toHaveBeenCalledOnce();
+      f.d.window.close();
+    },
+  );
   it("does not resubmit an uncertain duplicate quiz after multiple resumes", async () => {
     vi.useFakeTimers();
     const f = fixture();

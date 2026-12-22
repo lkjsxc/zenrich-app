@@ -1,6 +1,8 @@
 // A synthetic ZEN Study chapter: a two-second video and a four-choice
 // practice in a modal, as the real page renders them. No runner here; the
-// web demo (study.ts) and the desktop fixture each drive it.
+// web demo (study.ts) and the desktop fixture each drive it. When its AI always
+// fails, the fixture server lists a second practice before the first one, whose
+// answer the lecture's words do not give.
 export {};
 const path = "/courses/1/chapters/2";
 history.replaceState(null, "", path);
@@ -31,7 +33,15 @@ view.setUint16(34, 16, true);
 chars(36, "data");
 view.setUint32(40, data.length - 44, true);
 const media = URL.createObjectURL(new Blob([data], { type: "audio/wav" }));
+const buttons = [...chapter.querySelectorAll("button")].filter((b) =>
+  b.closest("li"),
+);
+const quizzes: Record<string, { statement: string; correct: string }> = {
+  "Four-choice practice": { statement: "What is 2 + 2?", correct: "2" },
+  "Misleading practice": { statement: "What is 3 + 3?", correct: "4" },
+};
 function open(index: number) {
+  const title = buttons[index].textContent!;
   if (material.childElementCount) directMoves++;
   navigationCounts();
   history.replaceState(
@@ -40,7 +50,7 @@ function open(index: number) {
     `${path}/${index === 0 ? "movie" : "exercise"}/${index + 1}`,
   );
   chapter.setAttribute("aria-hidden", "true");
-  material.innerHTML = `<div role="dialog" aria-label="教材モーダル"><h3>${index === 0 ? "Short video" : "Four-choice practice"}</h3><iframe title="教材" src="/companion/study-material.html"></iframe><button id="close">閉じる</button></div>`;
+  material.innerHTML = `<div role="dialog" aria-label="教材モーダル"><h3>${title}</h3><iframe title="教材" src="/companion/study-material.html"></iframe><button id="close">閉じる</button></div>`;
   material.querySelector<HTMLButtonElement>("#close")!.onclick = () => {
     listReturns++;
     navigationCounts();
@@ -59,7 +69,8 @@ function open(index: number) {
         document.querySelector("#watched")!.textContent = "視聴済み";
       };
     } else {
-      doc.body.innerHTML = `<section class="exercise"><div class="statement">What is 2 + 2?</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+      const quiz = quizzes[title];
+      doc.body.innerHTML = `<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
       const submit = doc.querySelector("button")!;
       const statement = doc.querySelector(".statement")!;
       doc.addEventListener("change", () => {
@@ -71,7 +82,7 @@ function open(index: number) {
         const label = chosen.parentElement!.textContent!;
         statement.textContent = "";
         setTimeout(() => {
-          statement.textContent = "What is 2 + 2?";
+          statement.textContent = quiz.statement;
           doc.querySelector(".choice-options")!.innerHTML =
             `<p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
           doc
@@ -88,17 +99,16 @@ function open(index: number) {
         document.querySelector("#counts")!.textContent =
           `Submissions: ${submissions}`;
         const correct =
-          doc.querySelector<HTMLInputElement>("input:checked")?.value === "2";
+          doc.querySelector<HTMLInputElement>("input:checked")?.value ===
+          quiz.correct;
         frame.contentWindow!.history.replaceState(
           null,
           "",
-          `${path}/exercises/2/result`,
+          `${path}/exercises/${index + 1}/result`,
         );
-        doc.body.innerHTML = `<ul><li>初回 ${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)</li></ul><p>Expected answer: 4</p>`;
+        doc.body.innerHTML = `<ul><li>初回 ${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)</li></ul><p>Expected answer: ${Number(quiz.correct) + 2}</p>`;
       };
     }
   };
 }
-chapter
-  .querySelectorAll("button")
-  .forEach((b, i) => (b.onclick = () => open(i)));
+buttons.forEach((b, i) => (b.onclick = () => open(i)));

@@ -148,7 +148,7 @@ fn press(app: &AppHandle, view: &Webview, letter: char) {
     }
 }
 /// Saved Study runs, read from the workspace database.
-const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,notices:r.checkpoint.notices.map(n=>n.basis),context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')&&r.checkpoint.context.prompt.includes('Synthetic CDN attachment text.')}}))})().catch(e=>window.__runs={error:String(e)})";
+const STUDY_RUNS: &str = "window.__runs=null;(async()=>{const db=await new Promise((ok,no)=>{const q=indexedDB.open('zenrich');q.onsuccess=()=>ok(q.result);q.onerror=no});const all=await new Promise((ok,no)=>{const q=db.transaction('studyRuns').objectStore('studyRuns').getAll();q.onsuccess=()=>ok(q.result);q.onerror=no});db.close();window.__runs=all.map(r=>({status:r.status,phase:r.checkpoint.phase,completed:r.checkpoint.completed,skipped:r.checkpoint.skipped,attempts:r.checkpoint.attempts,index:r.checkpoint.index,message:r.checkpoint.message,session:r.session,chapters:r.plan.chapters.map(c=>c.path),quizzes:r.plan.quizzes,labels:r.checkpoint.labels,notices:r.checkpoint.notices.map(n=>n.failed?n.basis+' failed':n.basis),context:r.checkpoint.context&&{status:r.checkpoint.context.status,sources:r.checkpoint.context.sources.map(s=>s.title),sent:r.checkpoint.context.prompt.includes('two plus two is 4.')&&r.checkpoint.context.prompt.includes('Synthetic CDN attachment text.')}}))})().catch(e=>window.__runs={error:String(e)})";
 fn study_runs(main: &Webview) -> Result<Value, String> {
     main.eval(STUDY_RUNS).map_err(|_| "read runs")?;
     wait(main, "JSON.stringify(window.__runs)")
@@ -162,7 +162,9 @@ const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promis
 /// video through the official player. At the short quiz the private
 /// collector prepares the lecture, local AI (a stand-in that answers only
 /// from the lecture text: quiz_helper.py) answers, and the runner checks the
-/// answer once on the synthetic page; the run then finishes. The page world
+/// answer once on the synthetic page; the run then finishes. When local AI
+/// always fails, an extra quiz comes first and the fallback pick gets it wrong:
+/// the run records it, does not submit it again and goes on. The page world
 /// tampers with play() and querySelectorAll and never sees the runner.
 fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     main.eval(LECTURE).map_err(|_| "seed lecture")?;
@@ -192,7 +194,9 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         let shown = evaluate(main, "JSON.stringify({hash:location.hash,tabs:[...document.querySelectorAll('[role=tab]')].map(t=>t.id+(t.getAttribute('aria-selected')==='true'?'*':'')),panel:document.querySelector('.browser-side')?.innerText.slice(0,200)??null})");
         format!("study panel: {e} {shown:?}")
     })?;
-    if listed != 2 {
+    let failing = std::env::var("ZENRICH_FIXTURE_AI").as_deref() == Ok("fail");
+    let quizzes = if failing { 2 } else { 1 };
+    if listed != quizzes + 1 {
         return Err(format!("study panel materials: {listed}"));
     }
     let beside = evaluate(
@@ -210,7 +214,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     // Pacing keeps 10 s between page actions: course page, chapter, video,
     // quiz, answer. Allow for all of them and the lecture preparation.
     let mut runs = Value::Null;
-    for _ in 0..240 {
+    for _ in 0..300 {
         thread::sleep(Duration::from_secs(1));
         runs = study_runs(main)?;
         if runs[0]["status"] != "running" && !runs[0]["status"].is_null() {
@@ -219,17 +223,17 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let run = &runs[0];
     // The stand-in answers only the retry with an answer schema. When it
-    // always fails, the four-choice question gets a fallback pick instead.
-    let notices = if std::env::var("ZENRICH_FIXTURE_AI").as_deref() == Ok("fail") {
-        serde_json::json!(["guess"])
+    // always fails, both questions get a fallback pick and the first is wrong.
+    let notices = if failing {
+        serde_json::json!(["guess failed", "guess"])
     } else {
         serde_json::json!([])
     };
     if runs.as_array().map(Vec::len) != Some(1)
         || run["status"] != "done"
         || run["completed"] != 2
-        || run["index"] != 2
-        || run["attempts"] != 1
+        || run["index"] != quizzes + 1
+        || run["attempts"] != quizzes
         || run["quizzes"] != true
         || run["notices"] != notices
         || run["chapters"] != serde_json::json!(["/courses/1/chapters/2"])
@@ -258,11 +262,11 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         &tab,
         "JSON.stringify({runner:typeof window.__zenrichRunner,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
-    // One answer, checked once by the page. The run above finished only on
-    // the page's 合格 result; the finished chapter's material is closed.
+    // Each answer is checked once by the page. The run above counts only a
+    // 合格 result as completed; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
-        || seen["counts"] != "Submissions: 1"
+        || seen["counts"] != format!("Submissions: {quizzes}")
         || seen["watched"] != "視聴済み"
         || seen["path"] != "/courses/1/chapters/2"
     {
@@ -274,6 +278,18 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         "JSON.stringify((p=>{const b=[...(p?.querySelectorAll('button')??[])].map(x=>x.textContent.trim());return p?.innerText.includes('Videos and short quizzes finished')&&p.innerText.includes('Answer quizzes with AI')&&!b.includes('Resume saved run')&&!b.includes('Pause')||null})(document.querySelector('.browser-side[data-side=study]')))",
     )
     .map_err(|e| format!("finished study panel: {e}"))?;
+    let review = evaluate(
+        main,
+        "JSON.stringify(document.querySelector('.study-failed')?.innerText ?? '')",
+    )?;
+    println!("Study run with {quizzes} quiz(zes): {run}; review {review}");
+    if failing
+        != review.as_str().is_some_and(|t| {
+            t.contains("1 quiz was not passed") && t.contains("Misleading practice")
+        })
+    {
+        return Err(format!("quizzes to review: {review}"));
+    }
     screenshot("study-finished.png");
     // Transcription has its own helper tab beside the page; it is on.
     main.eval("document.querySelector('.browser-side [id^=browser-side-transcript]').click()")

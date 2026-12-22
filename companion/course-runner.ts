@@ -145,6 +145,32 @@ export class CourseRunner {
       await this.persist();
       guard();
     };
+    const failed = (url: string) =>
+      !!url && c.notices.some((n) => n.failed && n.url === url);
+    // A fallback pick is a guess, so its failed result is recorded for the
+    // student and the run goes on (lead, 2026-12-23). An answer the AI gave
+    // pauses the run instead. Neither is ever submitted again.
+    const passOver = async (url: string) => {
+      if (!failed(url)) {
+        if (c.answer?.basis !== "guess" || c.materialUrl !== url) return false;
+        const notice = c.notices.find((n) => n.url === url) ?? {
+          title: (c.quiz?.title || c.labels[c.index] || "Quiz").slice(0, 500),
+          basis: "guess" as const,
+          detail: c.answer.explanation.slice(0, 1000),
+          url,
+          failed: true,
+        };
+        c.notices = [
+          ...c.notices.filter((n) => n !== notice),
+          { ...notice, failed: true },
+        ].slice(-MAX_MATERIALS);
+      }
+      c.phase = "advancing";
+      await this.persist(
+        "The fallback pick was not passed. Recorded for your review; continuing without another submission.",
+      );
+      return true;
+    };
     const navigate = async (
       target: string,
       phase: "discovering" | "navigating",
@@ -355,7 +381,7 @@ export class CourseRunner {
               throw new Error(
                 "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
               );
-            if (!items[index].complete) {
+            if (!items[index].complete && !failed(c.materialUrl)) {
               // Study's quiz list can omit the pass text. Inspect the saved
               // material's result without solving or submitting it again.
               if (previousPhase === "video-ended" || !c.materialUrl)
@@ -570,8 +596,9 @@ export class CourseRunner {
               );
             r.status = "done";
             c.phase = "done";
+            const review = c.notices.filter((n) => n.failed).length;
             await this.persist(
-              `Videos and short quizzes finished. ${c.reports.length} reports remain for your review; this is not a claim of full course completion.`,
+              `Videos and short quizzes finished. ${review ? `${review} ${review === 1 ? "quiz was" : "quizzes were"} not passed and ${review === 1 ? "needs" : "need"} your review. ` : ""}${c.reports.length} reports remain for your review; this is not a claim of full course completion.`,
             );
             return;
           }
@@ -681,10 +708,12 @@ export class CourseRunner {
           guard();
           this.dom.submit(button);
           const result = await until((s) => s.kind === "result");
-          if (result.kind !== "result" || !result.passed)
+          if (result.kind !== "result" || !result.passed) {
+            if (await passOver(path)) return;
             throw new Error(
               "The official result was not a pass. Review it manually; no retry was made.",
             );
+          }
           c.phase = "passed";
           await this.persist();
         };
@@ -698,19 +727,23 @@ export class CourseRunner {
         }
         if (c.phase === "submitting") {
           if (o.kind !== "result") o = await until((s) => s.kind === "result");
-          if (o.kind !== "result" || !o.passed)
+          if (o.kind !== "result" || !o.passed) {
+            if (await passOver(path)) continue;
             throw new Error(
               "The previous submission is not confirmed as passed. Review its official result manually; it will not be resubmitted.",
             );
+          }
           c.phase = "passed";
           await this.persist();
           continue;
         }
         if (o.kind === "result") {
-          if (!o.passed)
+          if (!o.passed) {
+            if (failed(path) && (await passOver(path))) continue;
             throw new Error(
               "The official result was not a pass. Review it manually; no retry was made.",
             );
+          }
           c.phase = "passed";
           await this.persist();
           continue;
@@ -772,6 +805,8 @@ export class CourseRunner {
         }
         if (o.kind !== "quiz")
           throw new Error("This material format needs manual review.");
+        // Study may offer a failed quiz again. Trying it again is the student's.
+        if (failed(path) && (await passOver(path))) continue;
         if (!r.plan.quizzes)
           throw new Error("A short quiz is ready. Enable quiz AI to continue.");
         const signature = JSON.stringify(o.quiz),
@@ -821,6 +856,8 @@ export class CourseRunner {
           );
         c.answer = answer;
         c.quiz = o.quiz;
+        // Preparing the same quiz again replaces its earlier entry.
+        c.notices = c.notices.filter((n) => n.url !== path);
         if (answer.basis)
           c.notices = [
             ...c.notices,
@@ -831,8 +868,10 @@ export class CourseRunner {
               ),
               basis: answer.basis,
               detail: answer.explanation.slice(0, 1000),
+              url: path,
+              failed: false,
             },
-          ].slice(-200);
+          ].slice(-MAX_MATERIALS);
         c.phase = "prepared";
         await this.persist();
         guard();

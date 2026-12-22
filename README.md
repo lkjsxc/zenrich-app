@@ -76,7 +76,9 @@ Open a chapter's material list in a Zenrich tab and choose **Auto-study** in the
 - If the lecture exceeds the connection's source budget, the passages most related to the question are sent instead.
 - If no usable answer arrives (AI not set up, an error, a timeout, an unreadable reply, every free connection cooling down), Zenrich picks the choice whose wording best matches the lecture text.
 
-Each such answer is listed under **Answers to check** in the Study helper. A written or checkbox answer the AI cannot give, a failed result, or a question with a diagram or formula still pauses the run: answer that quiz on the page yourself, then choose **Resume saved run**. With the option off, the run stops before every quiz in the same way. Reports and exams are never answered or submitted.
+Each such answer is listed under **Answers to check** in the Study helper. If a pick made without a usable AI answer turns out wrong, the quiz is listed as **not passed** in the Study helper and on the Study page, is never submitted again, and the run goes on to the next material if Study allows it. Redo that quiz yourself.
+
+A written or checkbox answer the AI cannot give, any other failed result, or a question with a diagram or formula still pauses the run: answer that quiz on the page yourself, then choose **Resume saved run**. With the option off, the run stops before every quiz in the same way. Reports and exams are never answered or submitted.
 
 In the desktop app, **Transcripts** also transcribes an imported recording with the same local helper (no speech connection or key). **Planner** keeps Study deadlines up to date, and **Archive** refreshes the course list, through the same signed-in Zenrich browser profile. Nothing is read until a ZEN Study tab is open and past sign-in, or an earlier read succeeded. After that, deadlines are refreshed every 6 hours and courses every day while the app is open.
 

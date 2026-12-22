@@ -30,6 +30,9 @@ export function materialTitle(run: RunRecord) {
     "Ready to read the material list"
   );
 }
+/** Quizzes a fallback pick did not pass: the student redoes them on Study. */
+export const failedQuizzes = (run: RunRecord) =>
+  run.checkpoint.notices.filter((n) => n.failed);
 export function runState(run: RunRecord) {
   if (run.status === "done") return "Videos & quizzes processed";
   if (run.status === "stopped") return "Stopped";
@@ -56,6 +59,8 @@ export function runState(run: RunRecord) {
   );
 }
 export function runNext(run: RunRecord, connected = false) {
+  if (run.status === "done" && failedQuizzes(run).length)
+    return "Redo the quizzes that were not passed and review your unsubmitted reports on ZEN Study. The university determines course completion.";
   if (run.status === "done")
     return "Review your unsubmitted reports on ZEN Study. The university determines course completion.";
   if (/face|認証|authentication/i.test(run.checkpoint.message))

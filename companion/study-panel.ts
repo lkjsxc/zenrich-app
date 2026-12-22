@@ -4,6 +4,7 @@ import { coursePath, STUDY_VERSION, type RunRecord } from "../src/study/model";
 import {
   runState,
   chapterTitle,
+  failedQuizzes,
   materialTitle,
 } from "../src/study/presentation";
 import { portRPC } from "../src/study/rpc";
@@ -14,7 +15,7 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
   )
     return;
   const section = document.createElement("section");
-  section.innerHTML = `<p id="study-connection" class="status" role="status">Connecting to extension…</p><h3 id="study-title">Open a chapter to begin</h3><p id="study-material"></p><div id="study-state" class="state-label">Not started</div><div id="study-status" class="status study-message" role="status"></div><p class="status">Keep this Study tab open. You can switch tabs or close the Zenrich workspace.</p><p id="study-counts" class="counts"></p><div class="controller-actions"><button class="action primary" id="study-resume" disabled>Resume saved run</button><button class="action" id="study-pause" disabled>Pause</button><button class="action danger" id="study-stop" disabled>Stop</button></div><details id="study-new"><summary>Start a new run</summary><p>The preceding lecture and its materials are prepared before AI answers a quiz. Missing text needs the desktop local helper. Reports stay unsubmitted.</p><label for="study-scope">Continue until</label><select id="study-scope"><option value="course">End of this course</option><option value="chapter">End of this chapter</option></select><label for="study-start">Start at</label><select id="study-start"></select><button class="action" id="study-refresh">Refresh material list</button><label class="row"><input id="study-quizzes" type="checkbox" checked/>Answer and submit short quizzes with AI</label><button class="action primary" id="study-run">Start new run</button></details><details><summary>Unsubmitted reports</summary><ul id="study-reports"></ul></details>`;
+  section.innerHTML = `<p id="study-connection" class="status" role="status">Connecting to extension…</p><h3 id="study-title">Open a chapter to begin</h3><p id="study-material"></p><div id="study-state" class="state-label">Not started</div><div id="study-status" class="status study-message" role="status"></div><p class="status">Keep this Study tab open. You can switch tabs or close the Zenrich workspace.</p><p id="study-counts" class="counts"></p><div class="controller-actions"><button class="action primary" id="study-resume" disabled>Resume saved run</button><button class="action" id="study-pause" disabled>Pause</button><button class="action danger" id="study-stop" disabled>Stop</button></div><details id="study-new"><summary>Start a new run</summary><p>The preceding lecture and its materials are prepared before AI answers a quiz. Missing text needs the desktop local helper. Reports stay unsubmitted.</p><label for="study-scope">Continue until</label><select id="study-scope"><option value="course">End of this course</option><option value="chapter">End of this chapter</option></select><label for="study-start">Start at</label><select id="study-start"></select><button class="action" id="study-refresh">Refresh material list</button><label class="row"><input id="study-quizzes" type="checkbox" checked/>Answer and submit short quizzes with AI</label><button class="action primary" id="study-run">Start new run</button></details><div id="study-failed" hidden><h3>Not passed: redo these yourself</h3><ul></ul></div><details><summary>Unsubmitted reports</summary><ul id="study-reports"></ul></details>`;
   shadow.querySelector("#study-pane")!.append(section);
   const get = <T extends HTMLElement>(id: string) =>
     section.querySelector<T>("#study-" + id)!;
@@ -42,13 +43,22 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
     get<HTMLElement>("title").textContent = chapterTitle(r);
     get<HTMLElement>("state").textContent = runState(r);
     get<HTMLElement>("counts").textContent =
-      `Chapter ${chapter + 1 || "?"}/${r.plan.chapters.length || "?"} · ${c.completed} processed · ${c.skipped} already complete`;
+      `Chapter ${chapter + 1 || "?"}/${r.plan.chapters.length || "?"} · ${c.completed} processed · ${c.skipped} already complete${failedQuizzes(r).length ? ` · ${failedQuizzes(r).length} not passed` : ""}`;
     get<HTMLElement>("material").textContent = materialTitle(r);
     start.disabled = running || !connected;
     resume.disabled = running || !connected || r.status === "done";
     pause.disabled = !running;
     stop.disabled = !connected || ["done", "stopped"].includes(r.status);
     select.disabled = scope.disabled = quizzes.disabled = running;
+    const failed = get<HTMLElement>("failed");
+    failed.hidden = !failedQuizzes(r).length;
+    failed.querySelector("ul")!.replaceChildren(
+      ...failedQuizzes(r).map((quiz) => {
+        const li = document.createElement("li");
+        li.textContent = quiz.title;
+        return li;
+      }),
+    );
     get<HTMLElement>("reports").replaceChildren(
       ...c.reports.map((report) => {
         const li = document.createElement("li");

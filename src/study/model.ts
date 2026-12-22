@@ -86,9 +86,13 @@ export const checkpointSchema = z
           title: z.string().max(500),
           basis: z.enum(["unsure", "excerpts", "guess"]),
           detail: z.string().max(1000),
+          /** The quiz's page, so that a resumed run recognizes it. */
+          url: z.string().max(1000).default(""),
+          /** Submitted once and not passed; the student redoes it on Study. */
+          failed: z.boolean().default(false),
         }),
       )
-      .max(200)
+      .max(MAX_MATERIALS)
       .default([]),
     resumeAt: z.number().finite().nonnegative().default(0),
     nextActionAt: z.number().finite().nonnegative().default(0),
