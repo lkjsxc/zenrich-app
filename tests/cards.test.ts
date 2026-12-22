@@ -174,3 +174,19 @@ it("round-trips multilingual, quoted and multiline CSV and can read Anki tab exp
   });
   expect(() => parseCardsCsv('Q,"unterminated')).toThrow(/quoted/);
 });
+
+it("reads tab-separated cards whose questions all contain a comma", () => {
+  expect(
+    parseCardsCsv("Hello, world\tGreeting\nYes, please\tAccepting\n"),
+  ).toEqual({
+    cards: [
+      { front: "Hello, world", back: "Greeting", course: "" },
+      { front: "Yes, please", back: "Accepting", course: "" },
+    ],
+    skipped: 0,
+  });
+  expect(parseCardsCsv('"a\tb",A\n"c\td",B\n').cards).toEqual([
+    { front: "a\tb", back: "A", course: "" },
+    { front: "c\td", back: "B", course: "" },
+  ]);
+});

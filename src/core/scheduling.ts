@@ -26,7 +26,12 @@ const ratings = {
   easy: Rating.Easy,
 } as const;
 
-function memory(card: Card): Memory {
+// ts-fsrs counts UTC midnights between reviews. Due times here are exact, so
+// count whole 24-hour days instead: ten minutes across midnight is not a day.
+const lastReview = (last: number, now: number) =>
+  new Date(now - Math.max(0, Math.floor((now - last) / day)) * day);
+
+function memory(card: Card, now: number): Memory {
   const initial = createEmptyCard(new Date(card.due));
   initial.reps = card.reviews;
   initial.scheduled_days = card.interval;
@@ -39,7 +44,7 @@ function memory(card: Card): Memory {
       difficulty: saved.difficulty,
       learning_steps: saved.learningSteps,
       lapses: saved.lapses,
-      last_review: new Date(saved.lastReview),
+      last_review: lastReview(saved.lastReview, now),
     };
   }
   if (!card.interval) return initial;
@@ -50,7 +55,7 @@ function memory(card: Card): Memory {
     state: State.Review,
     stability: card.interval,
     difficulty: 5,
-    last_review: new Date(card.due - card.interval * day),
+    last_review: lastReview(card.due - card.interval * day, now),
   };
 }
 
@@ -64,7 +69,7 @@ export function reviewCard(
   if (!Number.isFinite(retention) || retention < 0.7 || retention > 0.97)
     throw new Error("Retention must be between 70% and 97%.");
   const next = scheduler(retention).next(
-    memory(card),
+    memory(card, now),
     new Date(now),
     ratings[grade],
   ).card;

@@ -244,3 +244,16 @@ it("imports older cards unfiled and never binds a broken backup to a local deck"
   expect(await db.notes.count()).toBe(0);
   expect(await db.cards.count()).toBe(1);
 });
+
+it("does not count a ten-minute step across UTC midnight as a day", async () => {
+  const intervals = [];
+  for (const start of ["2026-12-23T12:00:00Z", "2026-12-23T23:55:00Z"]) {
+    const [card] = await addCards([draft]);
+    const t = Date.parse(start);
+    await db.cards.update(card.id, { due: t });
+    const first = await gradeCard({ ...card, due: t }, "again", t);
+    expect(first.due).toBe(t + 600_000);
+    intervals.push((await gradeCard(first, "good", first.due)).interval);
+  }
+  expect(intervals[1]).toBe(intervals[0]);
+});

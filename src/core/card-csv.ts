@@ -46,8 +46,19 @@ export function parseCardsCsv(text: string) {
     ["tab", "\t"],
     ["semicolon", ";"],
   ]);
+  // Papa prefers the first delimiter on a tie, so a comma in every question
+  // would split a tab-separated file. Tabs in every row settle it first.
+  const tabbed = Papa.parse<string[]>(input, {
+    delimiter: "\t",
+    skipEmptyLines: "greedy",
+    preview: 10,
+  });
+  const guess =
+    !tabbed.errors.length && tabbed.data.every((row) => row.length > 1)
+      ? "\t"
+      : "";
   const { data, errors, meta } = Papa.parse<string[]>(input, {
-    delimiter: separator ? (delimiters.get(separator) ?? separator) : "",
+    delimiter: separator ? (delimiters.get(separator) ?? separator) : guess,
     delimitersToGuess: [",", "\t", ";"],
     skipEmptyLines: "greedy",
     preview: maxCards + 2,
