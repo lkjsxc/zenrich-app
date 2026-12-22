@@ -63,7 +63,10 @@ const sameSource = /^L(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
  * that are not entirely citations are left alone.
  */
 export function splitCitations(text: string) {
-  return text.replace(/\[([^\[\]\n]{1,400})\]/g, (whole, body: string) => {
+  return text.replace(/\[([^\[\]\n]{1,400})\]/g, (raw, inside: string) => {
+    // The local model sometimes writes a range as L1:L3.
+    const body = inside.replace(/\b(L\d+)\s*:\s*(L\d+)\b/gi, "$1-$2");
+    const whole = body === inside ? raw : `[${body}]`;
     const parts = body.trim().split(/\s*[,;、，；]\s*/);
     if (parts.length < 2) return whole;
     const out: string[] = [];

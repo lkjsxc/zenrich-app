@@ -379,6 +379,89 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
+  // One radio question the reply misses, and one written answer it gives.
+  const mixed: Quiz = {
+    ...quiz,
+    questions: [
+      quiz.questions[0],
+      { id: "q2", text: "Write the sum.", kind: "word", options: [] },
+    ],
+  };
+  const mixedReply = (certain: boolean) => () =>
+    JSON.stringify({
+      certain,
+      explanation: "x",
+      answers: [
+        { id: "q1", choices: [], text: "" },
+        { id: "q2", choices: [], text: "four" },
+      ],
+    });
+
+  it("keeps a written AI answer and picks only the missing choice", async () => {
+    const { solved } = await quizRun("[S1] Lecture\n\nThe answer is 4.", true, {
+      quiz: mixed,
+      reply: mixedReply(true),
+    });
+    expect(solved).toMatchObject({
+      value: {
+        basis: "guess",
+        answers: [
+          { id: "q1", choices: [2], text: "" },
+          { id: "q2", choices: [], text: "four" },
+        ],
+      },
+    });
+    await study.haltDesktopRun(false);
+  });
+
+  it("still stops when the AI is unsure of a quiz with a written answer", async () => {
+    const { solved } = await quizRun("[S1] Lecture\n\nThe answer is 4.", true, {
+      quiz: mixed,
+      reply: mixedReply(false),
+    });
+    expect(solved).toEqual({ error: "AI stopped: x" });
+    await study.haltDesktopRun(false);
+  });
+
+  it("keeps first-reply answers when the second request fails", async () => {
+    const two: Quiz = {
+      ...quiz,
+      questions: [
+        quiz.questions[0],
+        { ...quiz.questions[0], id: "q2", text: "Which is odd?" },
+      ],
+    };
+    const { solved, params } = await quizRun(
+      "[S1] Lecture\n\nThe answer is 4.",
+      true,
+      {
+        quiz: two,
+        reply: (p) => {
+          if (p.schema) throw new Error("Incomplete local answer.");
+          return JSON.stringify({
+            certain: true,
+            explanation: "x",
+            answers: [
+              { id: "q1", choices: [], text: "" },
+              { id: "q2", choices: [1], text: "" },
+            ],
+          });
+        },
+      },
+    );
+    expect(params).toHaveLength(2);
+    expect(solved).toMatchObject({
+      value: {
+        basis: "guess",
+        answers: [
+          { id: "q1", choices: [2] },
+          { id: "q2", choices: [1] },
+        ],
+      },
+    });
+    await study.haltDesktopRun(false);
+  });
+
   it("answers a single-choice quiz from related excerpts when the lecture exceeds the budget", async () => {
     const filler = "これは関係のない話です。".repeat(1200);
     const notes = `[S1] Lecture\n\n${filler}\nThe lecturer says 2 + 2 = 4.\n${filler}`;

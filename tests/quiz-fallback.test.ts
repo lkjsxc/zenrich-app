@@ -68,6 +68,21 @@ describe("reading model replies", () => {
         ).answers,
       ).toEqual([ok]);
   });
+  it.each([
+    [["1.5", "2.5", "3.5"], "2.5", 2],
+    [["① 東京", "② 大阪"], "大阪", 2],
+  ])("matches a label copied into `text`: %j, %s", (options, text, n) => {
+    const q: Quiz = {
+      ...quiz,
+      questions: [{ ...quiz.questions[0], options }],
+    };
+    const reply = JSON.stringify({
+      certain: true,
+      explanation: "x",
+      answers: [{ id: "q1", choices: [], text }],
+    });
+    expect(readSolution(parseReply(reply), q).answers[0].choices).toEqual([n]);
+  });
   it("parses JSON inside Markdown fences or prose", () => {
     const body =
       '{"certain":true,"explanation":"x","answers":[{"id":"q1","choices":[2],"text":""}]}';

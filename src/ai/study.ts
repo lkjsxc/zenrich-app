@@ -114,8 +114,11 @@ const MARK =
   /^\s*(?:[①-⑳]|[(（]?[0-9０-９]{1,2}[)）.．、:：]|[(（][a-zA-Zア-ン][)）]|[a-dA-D][).．])\s*/;
 /** The choice label without its leading ① / 1. / (a) mark. */
 export const choiceLabel = (option: string) => option.replace(MARK, "");
+const squash = (s: string) =>
+  s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
+// Strip ① before NFKC, which turns it into a bare 1 that is not a mark.
 const plain = (s: string) =>
-  choiceLabel(s.normalize("NFKC")).replace(/\s+/g, "").toLowerCase();
+  squash(choiceLabel(/^\s*[①-⑳]/.test(s) ? s : s.normalize("NFKC")));
 
 function choiceNumber(value: unknown): number | undefined {
   if (typeof value === "number")
@@ -146,8 +149,12 @@ function readAnswer(raw: unknown, q: Quiz["questions"][number]): Answer | null {
     numbers = numbers.map((n) => n + 1);
   // Small models often copy the chosen label into text instead of a number.
   if (!numbers.length && text) {
-    const wanted = plain(text);
-    const exact = q.options.findIndex((o) => plain(o) === wanted);
+    // Whole labels first: in "2.5" the "2." is part of the value, not a mark.
+    const whole = q.options.findIndex((o) => squash(o) === squash(text));
+    const same = q.options.flatMap((o, i) =>
+      plain(o) === plain(text) ? [i] : [],
+    );
+    const exact = whole >= 0 ? whole : same.length === 1 ? same[0] : -1;
     const marked = choiceNumber(text);
     if (exact >= 0) numbers = [exact + 1];
     else if (marked) numbers = [marked];
@@ -223,8 +230,13 @@ export function readSolution(raw: unknown, quiz: Quiz): Solution {
 
 export function validateSolution(raw: unknown, quiz: Quiz): Solution {
   const value = solutionSchema.parse(raw);
-  // An unsure or fallback answer is accepted only where a fallback pick is allowed.
-  if (!value.certain && !(value.basis && quiz.questions.every(guessable)))
+  // An unsure answer needs every question to be guessable. A fallback pick may
+  // also sit beside written or checkbox answers the AI did give.
+  const allowed =
+    value.basis === "guess"
+      ? quiz.questions.some(guessable)
+      : value.basis && quiz.questions.every(guessable);
+  if (!value.certain && !allowed)
     throw new Error(`AI stopped: ${value.explanation}`);
   if (value.answers.length !== quiz.questions.length)
     throw new Error("AI did not answer every question. Nothing was submitted.");

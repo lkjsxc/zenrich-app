@@ -138,6 +138,8 @@ describe("compound citation markers", () => {
     expect(splitCitations("同意です[S2 L2, L9]。")).toBe(
       "同意です[S2 L2][S2 L9]。",
     );
+    expect(splitCitations("[S8 L1:L3]")).toBe("[S8 L1-L3]");
+    expect(splitCitations("[S8 L1:L3, L7]")).toBe("[S8 L1-L3][S8 L7]");
     expect(splitCitations("[S1 L5-L7、L9–L10; S2: 3]")).toBe(
       "[S1 L5-L7][S1 L9-L10][S2 L3]",
     );

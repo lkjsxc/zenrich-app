@@ -27,7 +27,10 @@ export async function answerOrFallback(
       quiz,
       error instanceof Error ? error.message : String(error),
       seen.notes,
-      error instanceof QuizAnswerError ? error.partial : [],
+      // Answers the AI declined to stand behind are not kept.
+      error instanceof QuizAnswerError && error.reason !== "stopped"
+        ? error.partial
+        : [],
     );
     if (!fallback) throw error;
     return fallback;
