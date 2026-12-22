@@ -259,6 +259,12 @@ const bigrams = (s: string, short = false) => {
   return out;
 };
 const characters = (s: string) => new Set(plain(s));
+/** The lecture's own words: Zenrich's source labels, links and time marks would match number choices. */
+const spoken = (notes: string) =>
+  notes
+    .replace(/^\[S\d+\].*$/gm, "")
+    .replace(/^Source: .*$/gm, "")
+    .replace(/\[\d+:[\d:]+\s*[–-]\s*\d+:[\d:]+\]/g, "");
 
 /**
  * The fallback pick for one single-choice question: the choice whose wording
@@ -269,7 +275,8 @@ export function guessChoice(
   q: Quiz["questions"][number],
   notes: string,
 ) {
-  const hay = new Set([...bigrams(notes), ...characters(notes)]);
+  const text = spoken(notes);
+  const hay = new Set([...bigrams(text), ...characters(text)]);
   const scores = q.options.map((o) => {
     const grams = [...bigrams(o, true)];
     return grams.length

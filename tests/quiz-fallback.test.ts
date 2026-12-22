@@ -129,6 +129,18 @@ describe("reading model replies", () => {
 });
 
 describe("fallback picks keep a 4-choice run moving", () => {
+  it("matches number choices to the lecture's words, not to source labels, links or time marks", () => {
+    const sum: Quiz = {
+      title: "Quiz",
+      statement: "What is 2 + 2?",
+      questions: [
+        { id: "q1", text: "", kind: "single", options: ["3", "4", "5", "6"] },
+      ],
+    };
+    const notes =
+      "[S1] Short video\nSource: https://example.invalid/3\n\n[00:03–00:35] In this lecture, two plus two is 4.\n\n---\n\n[S3] Handout\nSource: https://example.invalid/5\n\nNo numbers here.";
+    expect(guessChoice(sum, sum.questions[0], notes)).toBe(2);
+  });
   it("picks the choice whose wording appears in the lecture", () => {
     const notes = "研究の最後に最も大事なのは論文を発表することです。";
     expect(guessChoice(quiz, quiz.questions[0], notes)).toBe(1);
