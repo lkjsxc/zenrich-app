@@ -91,7 +91,15 @@ export async function identifyDocument(
   else if (starts(0xff, 0xd8, 0xff)) ext = "jpg";
   else if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP")
     ext = "webp";
-  else if (ascii.startsWith("BM")) ext = "bmp";
+  // "BM" alone also starts ordinary text ("BM25…", "BMI,…"). Every BMP info
+  // header is shorter than 256 bytes, so its size field ends in three zeros.
+  else if (
+    ascii.startsWith("BM") &&
+    bytes[15] === 0 &&
+    bytes[16] === 0 &&
+    bytes[17] === 0
+  )
+    ext = "bmp";
   else if (starts(0xd0, 0xcf, 0x11, 0xe0))
     throw new Error(
       "This is a legacy Office or encrypted document. Save an unencrypted DOCX, PPTX, XLSX, or PDF copy and import it.",

@@ -43,6 +43,25 @@ it("recognizes content signatures, server filenames and Office MIME types", asyn
     ),
   ).rejects.toThrow("legacy Office or encrypted");
 });
+
+it("keeps text that starts with BM as text while recognizing real BMP headers", async () => {
+  for (const [body, name, type, extension] of [
+    ["BM25 is a ranking function.\n", "bm25.txt", "text/plain", "txt"],
+    ["BMI,weight\n22,60\n", "bmi.csv", "text/csv", "csv"],
+  ])
+    expect(await identifyDocument(new File([body], name, { type }))).toEqual({
+      format: "text",
+      extension,
+    });
+  // 1x1 24-bit BMP: 14-byte file header, 40-byte info header, one padded row.
+  const bmp = new Uint8Array(58);
+  bmp.set([0x42, 0x4d, 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40]);
+  bmp.set([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24], 18);
+  expect(await identifyDocument(new File([bmp], "download"))).toEqual({
+    format: "image",
+    extension: "bmp",
+  });
+});
 it("decodes Japanese legacy text and UTF-16 through the final line", () => {
   expect(
     decodeDocumentText(new Uint8Array([0x93, 0xfa, 0x96, 0x7b]).buffer),
