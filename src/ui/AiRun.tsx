@@ -159,8 +159,9 @@ export function AiDestination({ ai, shares }: { ai: AiRun; shares: string }) {
             ? LOCAL_MODEL_NAME
             : p.model || "Choose a model in Settings"}
           <small>
-            {ai.local ? "On this computer" : ai.host} · up to {p.maxTokens}{" "}
-            output tokens
+            {ai.local
+              ? "On this computer"
+              : `${ai.host} · up to ${p.maxTokens} output tokens`}
           </small>
         </span>
       </div>

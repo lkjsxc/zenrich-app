@@ -111,7 +111,11 @@ export function generateLocal(
 type LocalSnapshot = { content: string; reasoning_content: string };
 export function streamLocal(
   system: string,
-  chat: { messages: unknown[]; tools?: unknown[] },
+  chat: {
+    messages: unknown[];
+    tools?: unknown[];
+    tool_choice?: "none" | "auto" | "required";
+  },
   maxTokens: number,
   signal: AbortSignal,
   partial: (snapshot: LocalSnapshot) => void,

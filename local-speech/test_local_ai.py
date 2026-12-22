@@ -3,11 +3,14 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import sys
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
-from local_ai import Asset, LocalAI, complete
+import local_ai
+from local_ai import Asset, LocalAI, Server, complete
 from native_host import Host
 
 
@@ -137,3 +140,93 @@ class LocalAITests(unittest.TestCase):
         params = dict(system='rules', maxTokens=200, chat=dict(messages=[dict(role='user', content='query')]))
         self.assertEqual(complete(10000, 'test', params, self.state)['message']['content'], 'OK')
         self.assertFalse(json.loads(conn.request.call_args.args[2])['stream'])
+
+
+# Stands in for llama-server: announces its port, then answers every request.
+FAKE_SERVER = """
+import http.server, json, sys, time
+class Reply(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        text = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages'][1]['content']
+        if text == 'slow': time.sleep(60)
+        body = json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': text}}]}).encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args): pass
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Reply)
+print('listening on http://127.0.0.1:%d' % server.server_port, file=sys.stderr, flush=True)
+server.serve_forever()
+"""
+
+
+class WarmServerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.host = Host(Path(directory.name))
+        self.ai = self.host.ai
+        self.ai.root.mkdir()
+        self.ai.runtime = fixture('runtime.zip', b'runtime')
+        self.servers = []
+        popen = local_ai.subprocess.Popen
+
+        def start(args, **options):
+            process = popen([sys.executable, '-c', FAKE_SERVER], **options)
+            self.servers.append(process)
+            return process
+
+        def launch(state):
+            stage = tempfile.TemporaryDirectory(dir=self.ai.root)
+            with patch('local_ai.subprocess.Popen', start):
+                server = Server(Path(stage.name) / 'llama-server', 'model', stage, state, self.host.cancelled)
+            self.host.threads.append(server.watcher)
+            server.listen()
+            return server
+        launcher = patch.object(self.ai, 'launch', launch)
+        launcher.start()
+        self.addCleanup(launcher.stop)
+        self.addCleanup(self.close)
+
+    def close(self):
+        self.host.cancelled.set()
+        for thread in self.host.threads:
+            thread.join(5)
+        self.assertTrue(all(p.poll() is not None for p in self.servers))
+        self.assertEqual(list(self.ai.root.iterdir()), [])
+
+    def ask(self, prompt, job):
+        self.host.call('ai-generate', dict(job=job, system='rules', prompt=prompt, maxTokens=20))
+
+    def wait(self, job):
+        for _ in range(100):
+            state = self.host.call('status', {'job': job})
+            if state['state'] != 'running':
+                return state
+            time.sleep(.05)
+        self.fail('No answer.')
+
+    def test_requests_share_one_server_and_finished_text_is_dropped(self):
+        self.ask('one', 'a')
+        self.assertEqual(self.wait('a')['result'], 'one')
+        self.ask('two', 'b')
+        self.assertEqual(self.wait('b')['result'], 'two')
+        self.assertEqual(len(self.servers), 1)
+        self.assertEqual(self.host.call('status', {'job': 'a'}), {'state': 'idle'})
+
+    def test_idle_server_ends_and_the_next_request_starts_again(self):
+        with patch('local_ai.IDLE_SECONDS', 0):
+            self.ask('one', 'a')
+            self.wait('a')
+            self.servers[0].wait(5)
+        self.ask('two', 'b')
+        self.assertEqual(self.wait('b')['result'], 'two')
+        self.assertEqual(len(self.servers), 2)
+
+    def test_cancel_stops_a_running_request_and_a_later_one_works(self):
+        self.ask('slow', 'a')
+        time.sleep(.3)
+        self.host.call('cancel', {'job': 'a'})
+        self.assertNotEqual(self.wait('a')['state'], 'done')
+        self.servers[0].wait(5)
+        self.ask('two', 'b')
+        self.assertEqual(self.wait('b')['result'], 'two')

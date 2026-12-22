@@ -9,12 +9,16 @@ export type Library = {
 };
 
 const line = z.int().min(1).max(2_000_001);
-const noteId = z.string().min(1).max(120);
+const noteId = z
+  .string()
+  .min(1)
+  .max(120)
+  .describe("The material's ref, such as S2");
 const slice = { startLine: line.optional(), endLine: line.optional() };
 const tools = {
   list_materials: {
     description:
-      "List available materials and their line counts. Offset is zero-based.",
+      "List available materials with their ref and line count. Offset is zero-based.",
     schema: z.strictObject({
       offset: z.int().min(0).max(10000).optional(),
       course: z.string().max(200).optional(),
@@ -22,7 +26,7 @@ const tools = {
   },
   search_materials: {
     description:
-      "Find matching lines by keyword or Japanese bigrams. Optional regex supports anchors, classes, alternatives and one bounded .* wildcard.",
+      "Find lines by topic across all materials, or in one. Use one to three key terms in the language of the materials, not the whole question. Optional regex supports anchors, classes, alternatives and one bounded .* wildcard.",
     schema: z.strictObject({
       query: z.string().trim().min(1).max(160),
       regex: z.boolean().optional(),
@@ -31,7 +35,7 @@ const tools = {
   },
   read_material: {
     description:
-      "Read a material's lines, 1-based and inclusive. Use the exact noteId from a result.",
+      "Read a material's numbered lines. Without a range it reads from the start. startLine and endLine are 1-based and inclusive.",
     schema: z.strictObject({ noteId, ...slice }),
   },
   get_open_page: {
@@ -73,7 +77,13 @@ function pattern(query: string) {
 
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
 type Hit = { material: Material; index: number; offset: number; score: number };
+type Candidate = Hit & { found: number[]; named: number[] };
+const MAX_HITS = 12;
 
+/**
+ * Every line sharing a term with the query, best first. Rare terms weigh more,
+ * so 「…について講義で」 around the real topic does not decide the ranking.
+ */
 async function search(
   materials: Material[],
   query: string,
@@ -85,15 +95,21 @@ async function search(
   if (regex && !re) return;
   const needle = normalize(query);
   const terms = [...grams(query)];
-  const hits: Hit[] = [];
+  const seen = terms.map(() => 0);
+  const found: Candidate[] = [];
   let truncated = false;
-  let scanned = 0,
+  let windows = 0,
+    scanned = 0,
     checkpoint = 0;
-  for (const material of materials) {
-    const title = !regex && normalize(material.note.title).includes(needle);
+  scan: for (const material of materials) {
+    // A page's own name says what all of it is about.
+    const title = regex
+      ? ""
+      : normalize(`${material.note.course} ${material.note.title}`);
+    const named = terms.flatMap((term, t) => (title.includes(term) ? [t] : []));
     for (const [index, text] of material.lines.entries()) {
       // Search long transcripts in overlapping windows to find interior matches.
-      let best: Hit | undefined;
+      let best: Candidate | undefined;
       for (let i = 0; i < Math.max(1, text.length); i += 1800) {
         if (scanned >= checkpoint) {
           if (checkpoint)
@@ -101,48 +117,80 @@ async function search(
           signal.throwIfAborted();
           checkpoint = scanned + 100_000;
         }
-        if (fast && scanned >= 1_000_000) return { hits, truncated: true };
+        if (fast && scanned >= 1_000_000) {
+          truncated = true;
+          break scan;
+        }
         const chunk = re ? text : text.slice(i, i + 2048);
         scanned += chunk.length + 16;
+        windows++;
         const value = re ? chunk : normalize(chunk);
         const pos = re ? value.search(re) : value.indexOf(needle);
-        let score = pos >= 0 ? 2 : title && index === 0 ? 0.1 : 0;
+        const matched: number[] = [];
         let offset = Math.max(0, pos);
-        if (!re && pos < 0 && terms.length) {
-          let count = 0;
-          for (const term of terms) {
-            const match = value.indexOf(term);
-            if (match >= 0) {
-              if (!count) offset = match;
-              count++;
-            }
+        if (!re)
+          for (const [t, term] of terms.entries()) {
+            const at = value.indexOf(term);
+            if (at < 0) continue;
+            if (pos < 0 && !matched.length) offset = at;
+            matched.push(t);
+            seen[t]++;
           }
-          if (count >= 2 || count / terms.length >= 0.12)
-            score = Math.max(score, count / terms.length);
-        }
-        if (score && (!best || score > best.score))
-          best = { material, index, offset: i + offset, score };
+        const score = pos >= 0 ? 2 : 0;
+        if (
+          (score || matched.length || (index === 0 && named.length)) &&
+          (!best ||
+            score > best.score ||
+            (score === best.score && matched.length > best.found.length))
+        )
+          best = {
+            material,
+            index,
+            offset: i + offset,
+            score,
+            found: matched,
+            named,
+          };
         if (re || score === 2 || i + 2048 >= text.length) break;
       }
-      if (best) {
-        hits.push(best);
-        hits.sort((a, b) => b.score - a.score);
-        if (hits.length > 12) {
-          hits.pop();
-          truncated = true;
-        }
-      }
+      if (best) found.push(best);
     }
   }
-  return { hits, truncated };
+  const weight = seen.map((n) => Math.log(1 + windows / (n || 1)));
+  const total = weight.reduce((n, w) => n + w, 0);
+  const share = (list: number[]) =>
+    list.reduce((n, t) => n + weight[t], 0) / (total || 1);
+  const hits: Hit[] = found
+    .map((c) => ({
+      ...c,
+      score:
+        c.score +
+        share(c.found) +
+        0.3 * share(c.named.filter((t) => !c.found.includes(t))),
+    }))
+    // A single stray pair of characters is not a match for a longer query.
+    .filter((c) => c.score >= 0.1)
+    .sort((a, b) => b.score - a.score);
+  truncated ||= hits.length > MAX_HITS;
+  return { hits: hits.slice(0, MAX_HITS), truncated };
 }
+
+/** Lines read around a narrower request, when the context is small. */
+const AROUND = 12;
+/** A transcript line starts with its time span, which only costs the model room. */
+const TIMES = /^\[\d{2,3}:\d{2}[–-]\d{2,3}:\d{2}\] /;
 
 export class StudyTools {
   readonly materials: Material[];
   private pinned: Set<string>;
   private open: Set<string>;
   private focus?: ChatFocus;
-  constructor(library: Library, labels = new Map<string, string>()) {
+  constructor(
+    library: Library,
+    labels = new Map<string, string>(),
+    /** Leave out times and blank lines, for a small context. */
+    private readonly compact = false,
+  ) {
     this.pinned = new Set(library.pinned);
     this.focus = library.focus && {
       ...library.focus,
@@ -169,19 +217,54 @@ export class StudyTools {
   get hasFocus() {
     return !!this.focus;
   }
+  /** What the student has open, as a quoted note for the model. */
+  get openLabel() {
+    if (!this.focus) return "";
+    const label = JSON.stringify(this.focus.label.slice(0, 200));
+    return this.materials.some((m) => this.open.has(m.note.id))
+      ? `The student has ${label} open.`
+      : `The student has ${label} open, but its text is not in the library yet.`;
+  }
   get pinnedIds() {
     return [...this.pinned];
+  }
+  /** The page a model named by its ref (S2) or its id. */
+  find(id: string) {
+    return (
+      this.materials.find((m) => m.note.id === id) ??
+      this.materials.find((m) => m.ref === id.trim().toUpperCase())
+    );
   }
   private header({ note, ref, lines }: Material) {
     return JSON.stringify({
       ref,
-      noteId: note.id,
       course: note.course,
       title: note.title,
       lineCount: lines.length,
-      pinned: this.pinned.has(note.id),
-      open: this.open.has(note.id),
+      ...(this.pinned.has(note.id) ? { pinned: true } : {}),
+      ...(this.open.has(note.id) ? { open: true } : {}),
     });
+  }
+  /**
+   * The lines shown for a hit: itself, or for a small context also the line
+   * before and the two after it, so that one search can carry an answer.
+   */
+  private around({ lines }: Material, index: number) {
+    if (!this.compact) return [index, index];
+    const step = (by: 1 | -1, count: number) => {
+      let at = index;
+      for (let i = index + by; count && i >= 0 && i < lines.length; i += by)
+        if (lines[i].trim()) {
+          if (lines[i].length > HIT_CHARS) break;
+          at = i;
+          count--;
+        }
+      return at;
+    };
+    return [step(-1, 1), step(1, 2)];
+  }
+  private shown(line: string) {
+    return this.compact ? line.replace(TIMES, "") : line;
   }
 
   async execute(
@@ -214,16 +297,29 @@ export class StudyTools {
     if (!parsed.success) return fail("invalid_arguments");
     const args = parsed.data;
     const id = "noteId" in args ? args.noteId : undefined;
-    const materials = id
-      ? this.materials.filter((m) => m.note.id === id)
-      : this.materials;
-    if (id && !materials.length) return fail("unknown_material");
+    const named = id ? this.find(id) : undefined;
+    if (id && !named) return fail("unknown_material");
+    const materials = named ? [named] : this.materials;
 
     if (name === "list_materials") {
       const course = "course" in args ? args.course : undefined;
       const offset = "offset" in args ? args.offset : 0;
+      const courses = new Set(
+        this.materials
+          .filter((m) => this.open.has(m.note.id))
+          .map((m) => m.note.course),
+      );
+      const rank = ({ note }: Material) =>
+        this.open.has(note.id)
+          ? 0
+          : this.pinned.has(note.id)
+            ? 1
+            : courses.has(note.course)
+              ? 2
+              : 3;
       for (const m of materials
         .filter((m) => !course || m.note.course === course)
+        .sort((a, b) => rank(a) - rank(b))
         .slice(offset)) {
         if (!append(this.header(m) + "\n")) break;
       }
@@ -238,22 +334,51 @@ export class StudyTools {
         fast,
       );
       if (!matches) return fail("invalid_pattern");
+      if (!matches.hits.length) append("No matching lines.");
       result.truncated = matches.truncated;
-      for (const { material, index, offset } of matches.hits) {
-        const line = material.lines[index];
-        const begin = Math.max(0, offset - 80);
-        const excerpt =
-          (begin ? "…" : "") +
-          line.slice(begin, begin + HIT_CHARS) +
-          (line.length > begin + HIT_CHARS ? "…" : "");
-        const n = index + 1;
-        if (!append(this.header(material) + `\nL${n}: ${excerpt}\n`)) break;
-        result.ranges.push({
-          noteId: material.note.id,
-          startLine: n,
-          endLine: n,
-          ...(begin ? { offset: begin } : {}),
-        });
+      // One heading per page, best page first, its lines in reading order.
+      const pages = new Map<Material, Hit[]>();
+      for (const hit of matches.hits)
+        // Weak matches elsewhere would only crowd a small context.
+        if (!this.compact || hit.score >= 0.35 * matches.hits[0].score)
+          pages.set(hit.material, [...(pages.get(hit.material) ?? []), hit]);
+      for (const [material, hits] of pages) {
+        let heading = this.header(material) + "\n";
+        let shown = 0;
+        for (const { index, offset } of hits.sort(
+          (a, b) => a.index - b.index,
+        )) {
+          const [from, to] = this.around(material, index);
+          const range: Evidence = {
+            noteId: material.note.id,
+            startLine: from + 1,
+            endLine: from,
+          };
+          for (let i = from; i <= to; i++) {
+            const n = i + 1;
+            const line = this.shown(material.lines[i]);
+            if (n > shown && (i === index || line.trim())) {
+              const at =
+                i === index
+                  ? offset - (material.lines[i].length - line.length)
+                  : 0;
+              const begin = Math.max(0, at - 80);
+              const excerpt =
+                (begin ? "…" : "") +
+                line.slice(begin, begin + HIT_CHARS) +
+                (line.length > begin + HIT_CHARS ? "…" : "");
+              if (!append(heading + `L${n}: ${excerpt}\n`)) {
+                if (range.endLine >= range.startLine) result.ranges.push(range);
+                return result;
+              }
+              heading = "";
+              shown = n;
+              if (begin) range.offset = begin;
+            }
+            range.endLine = n;
+          }
+          result.ranges.push(range);
+        }
       }
       return result;
     }
@@ -263,42 +388,63 @@ export class StudyTools {
       !append(JSON.stringify({ label: this.focus?.label ?? null }) + "\n")
     )
       return result;
-    const target = id
-      ? materials[0]
-      : this.focus?.noteIds
-          .map((key) => materials.find((m) => m.note.id === key))
-          .find(Boolean);
+    const target =
+      named ??
+      this.focus?.noteIds
+        .map((key) => materials.find((m) => m.note.id === key))
+        .find(Boolean);
     if (!target || (open && !this.open.has(target.note.id)))
       return open && !id ? result : fail("unknown_material");
-    const startLine = ("startLine" in args && args.startLine) || 1;
-    const last =
-      ("endLine" in args && args.endLine) ||
-      Math.min(startLine + 79, target.lines.length);
+    let startLine = ("startLine" in args && args.startLine) || 1;
+    let last = Math.min(
+      ("endLine" in args && args.endLine) || target.lines.length,
+      target.lines.length,
+    );
     if (startLine > target.lines.length || last < startLine)
       return fail("invalid_range");
+    // A small model asks for just the lines it already found, and misses the
+    // reason or the exception said right before or after them.
+    if (this.compact && last - startLine < 2 * AROUND) {
+      startLine = Math.max(1, startLine - AROUND);
+      last = Math.min(target.lines.length, last + AROUND);
+    }
     if (!append(this.header(target) + "\n")) return result;
+    const more = (n: number) =>
+      `Stopped before L${n} of ${target.lines.length}. To continue, read from startLine ${n}.\n`;
+    const reserve = more(target.lines.length).length;
     let endLine = startLine - 1;
-    for (let n = startLine; n <= Math.min(last, target.lines.length); n++) {
+    for (let n = startLine; n <= last; n++) {
       const prefix = `L${n}: `,
-        value = target.lines[n - 1];
+        value = this.shown(target.lines[n - 1]);
+      if (this.compact && !value.trim()) {
+        endLine = n;
+        continue;
+      }
       const room = cap - result.text.length - prefix.length - 1;
+      const partial = value.length > room - (n < last ? reserve : 0);
+      // Only a line longer than a whole result is ever cut.
+      if (partial && endLine >= startLine) {
+        result.truncated = true;
+        append(more(n));
+        break;
+      }
       if (room < 1) {
         result.truncated = true;
         break;
       }
-      const partial = value.length > room;
       append(
-        prefix + (partial ? value.slice(0, room - 1) + "…" : value) + "\n",
+        prefix +
+          (value.length > room ? value.slice(0, room - 1) + "…" : value) +
+          "\n",
       );
       endLine = n;
-      if (partial) {
+      if (value.length > room) {
         result.truncated = true;
         break;
       }
     }
     if (endLine >= startLine)
       result.ranges.push({ noteId: target.note.id, startLine, endLine });
-    result.truncated ||= endLine < last;
     return result;
   }
 }

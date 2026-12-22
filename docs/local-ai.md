@@ -15,6 +15,15 @@ New desktop profiles select a keyless local connection. Existing settings and we
 
 The model is 5,060,482,240 bytes. Files live in `~/.zenrich/local-ai` (Windows `%USERPROFILE%\.zenrich\local-ai`). Remove that directory while Zenrich and Edge are closed to reclaim space. See [third-party notices](../THIRD_PARTY_NOTICES.md).
 
+## Assistant chat
+
+The chat gives the bundled model the same read-only tools as an online one (`src/ai/agent`), with limits of its own (`LIMITS.local`): five lookup rounds, 14,000 characters of conversation and results, and answers up to 1,536 tokens. The saved connection's smaller budget applies to quizzes, summaries and cards only.
+
+- The first request carries the list of pages and what is open in Study, not page text, and its reply must be a lookup (`tool_choice: "required"`). Left to choose, the model wrote a summary with invented line citations for a lecture it had not opened. Later replies are free, and the last one must be an answer (`"none"`).
+- Tool definitions stay in every request, because removing them changes the start of the prompt and forces the server to read all of it again.
+- Results leave out transcript times and blank lines, but keep the page's own line numbers. A search returns the lines around each hit, and a narrow read is widened, because the model otherwise answers from half of an explanation. A long read stops at a line boundary and says where to continue.
+- Pages are named by their short ref (S2). Page IDs also work.
+
 ## Summary API
 
 Import `summaryContext` and `summarize` from `src/ai/summary.ts`. Pass the selected `settings.provider`, a list of notes with `id`, `title`, `body` and optional `sourceUrl`, and optional `{ language, maxChars }`. The default asks for the language of the material. The requested character count includes citations and is a model instruction. The engine returns the complete answer without cutting it to length.
@@ -30,7 +39,7 @@ In the app, **AI assistant → Summarize** (selected sources) and **Library → 
 - Readiness checks file presence and size. Setup and generation verify the pinned SHA-256 digests. Invalid or incomplete files cannot run. Retry setup to repair the cache. Completed assets can be reused. Interrupted transfers restart from the beginning.
 - Pass an AbortSignal to stop setup or generation. The promise rejects on cancellation or failure. Show the error and allow explicit retry. Generation never initiates downloads, accepts partial answers or falls back to cloud services.
 
-The native host starts one temporary authenticated loopback server per request, bypasses HTTP proxies, then terminates the server to release memory. The helper rechecks both files and extracts a fresh runtime on each request, adding latency. A single 16,384-token context uses quantized K/V caches and disables weight repacking to limit resident memory. Measured on Apple silicon, it adds about 70 MB over 8,192 tokens. Japanese lecture transcripts take about 0.72 tokens per character, so the 12,000-character input budget used to overflow 8,192 tokens. Token overflow stops generation without silently dropping source text.
+The native host starts a temporary authenticated loopback server on the first request and bypasses HTTP proxies. The server ends after 90 seconds without a request (`IDLE_SECONDS` in `local-speech/local_ai.py`), on cancellation, or when the app closes, and its memory is released. The desktop app keeps its helper between requests, so a lookup, the answer after it and a quick follow-up share one loaded model and its prompt cache. Each start rechecks both files and extracts a fresh runtime. Edge connects anew for every request and always starts cold. A single 16,384-token context uses quantized K/V caches and disables weight repacking to limit resident memory. Measured on Apple silicon, it adds about 70 MB over 8,192 tokens. Japanese lecture transcripts take about 0.72 tokens per character, so the 12,000-character input budget used to overflow 8,192 tokens. Token overflow stops generation without silently dropping source text.
 
 Desktop Study answers short quizzes with the same connection. The first request is unconstrained, and replies are read leniently: a choice number with the option label copied into `text`, numeric strings, circled marks and zero-based numbers are all repaired. The bundled model made the first of these slips on a real quiz. If the reply still cannot be used, one retry passes a JSON schema (`schema` in `ai-generate`), which the helper sends to llama.cpp as `response_format`. Constrained decoding is not the default because it chose worse answers in the same measurements.
 

@@ -171,7 +171,6 @@ describe("study tools", () => {
       });
     const { text, ranges } = await tools.execute("list_materials", {}, signal);
     expect(JSON.parse(text)).toEqual({
-      noteId: note.id,
       title: note.title,
       ref: "S1",
       course: note.course,
@@ -244,5 +243,136 @@ describe("study tools", () => {
     expect(
       parseCitations("[S1 L1]", big.materials, matches.ranges)[0].excerpt,
     ).toContain("質量です");
+  });
+
+  const page = (id: string, course: string, title: string, body: string) => ({
+    ...note,
+    id,
+    course,
+    title,
+    body,
+  });
+  const shelf = {
+    notes: [
+      page("bio", "生物", "光合成", "ルビスコは酵素です。\n次回は呼吸です。"),
+      page(
+        "eco",
+        "経済",
+        "需要",
+        "今日は講義で需要について話します。\n弾力性の講義です。\n弾力性は変化の比です。",
+      ),
+      page("rep", "経済", "レポート課題", "1. テーマ\n弾力性を論じる。"),
+    ],
+    focus: { label: "経済 · 需要", noteIds: ["eco"] },
+  };
+  it("takes a ref in place of an id and lists the open page and its course first", async () => {
+    const t = new StudyTools(shelf);
+    const { text } = await t.execute("list_materials", {}, signal);
+    expect(
+      text
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l).ref),
+    ).toEqual(["S2", "S3", "S1"]);
+    const read = await t.execute("read_material", { noteId: "s1" }, signal);
+    expect(read.ranges).toEqual([{ noteId: "bio", startLine: 1, endLine: 2 }]);
+    expect(t.openLabel).toBe('The student has "経済 · 需要" open.');
+    expect(
+      new StudyTools({ ...shelf, focus: { label: "x", noteIds: [] } })
+        .openLabel,
+    ).toContain("not in the library yet");
+  });
+  it("ranks the topic above the words around it and groups lines by page", async () => {
+    const t = new StudyTools(shelf);
+    const { text, ranges } = await t.execute(
+      "search_materials",
+      { query: "弾力性について講義で" },
+      signal,
+    );
+    expect(ranges[0].noteId).toBe("eco");
+    expect(ranges.map((r) => r.startLine)).toContain(2);
+    expect(text.match(/"ref":"S2"/g)).toHaveLength(1);
+    // The page's name counts: this one never says レポート in its text.
+    const named = await t.execute(
+      "search_materials",
+      { query: "レポート テーマ" },
+      signal,
+    );
+    expect(named.ranges[0]).toMatchObject({ noteId: "rep", startLine: 1 });
+  });
+  it("reports no match for a word that only shares a fragment", async () => {
+    const t = new StudyTools({
+      notes: [page("d", "統計", "相関", "データとグループの講義。")],
+    });
+    const r = await t.execute(
+      "search_materials",
+      { query: "量子コンピュータ" },
+      signal,
+    );
+    expect(r).toMatchObject({ text: "No matching lines.", ranges: [] });
+  });
+  it("drops times and blank lines for a small context without moving coordinates", async () => {
+    const body =
+      "[00:00–00:09] 導入です。\n\n[00:09–01:20] 本題です。\n\n[01:20–02:00] まとめ。";
+    const t = new StudyTools(
+      { notes: [page("v", "統計", "動画", body)] },
+      new Map(),
+      true,
+    );
+    const all = await t.execute("read_material", { noteId: "S1" }, signal);
+    expect(all.text.split("\n").slice(1)).toEqual([
+      "L1: 導入です。",
+      "L3: 本題です。",
+      "L5: まとめ。",
+      "",
+    ]);
+    expect(all.ranges).toEqual([{ noteId: "v", startLine: 1, endLine: 5 }]);
+    const hit = await t.execute("search_materials", { query: "本題" }, signal);
+    // One search can carry an answer: the lines around a hit come with it.
+    expect(hit.text).toBe(all.text);
+    expect(hit.ranges).toEqual([{ noteId: "v", startLine: 1, endLine: 5 }]);
+    const wide = new StudyTools(
+      {
+        notes: [
+          page(
+            "w",
+            "統計",
+            "動画",
+            "行\n".repeat(60) + "本題\n" + "後\n".repeat(60),
+          ),
+        ],
+      },
+      new Map(),
+      true,
+    );
+    const near = await wide.execute(
+      "read_material",
+      { noteId: "S1", startLine: 61, endLine: 61 },
+      signal,
+    );
+    expect(near.ranges[0]).toMatchObject({ startLine: 49, endLine: 73 });
+  });
+  it("stops a long read at a line boundary and says where to continue", async () => {
+    const body = Array.from({ length: 40 }, (_, i) => `${i + 1}番目の行`).join(
+      "\n",
+    );
+    const t = new StudyTools({ notes: [page("l", "統計", "長い", body)] });
+    const first = await t.execute(
+      "read_material",
+      { noteId: "S1" },
+      signal,
+      300,
+    );
+    const end = first.ranges[0].endLine;
+    expect(first.truncated).toBe(true);
+    expect(first.text.length).toBeLessThanOrEqual(300);
+    expect(first.text).toContain(`read from startLine ${end + 1}.`);
+    const rest = await t.execute(
+      "read_material",
+      { noteId: "S1", startLine: end + 1 },
+      signal,
+    );
+    expect(rest.text).toContain(`L${end + 1}: ${end + 1}番目の行`);
+    expect(rest.ranges[0].endLine).toBe(40);
   });
 });

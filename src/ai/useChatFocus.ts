@@ -14,7 +14,7 @@ export function studyPlace(address: string) {
 
 /**
  * The lecture the student has open: the shown Study tab (else the first
- * one), mapped to its collected Library pages, the chapter's first.
+ * one), mapped to the collected Library pages of its chapter.
  */
 export function useChatFocus(): ChatFocus | undefined {
   const browser = useUniversityBrowser();
@@ -29,12 +29,13 @@ export function useChatFocus(): ChatFocus | undefined {
       .toArray();
     const items = archives
       .flatMap((a) => a.items)
-      .filter((i) => i.noteId && i.status === "done")
-      .sort(
-        (a, b) =>
-          Number(b.chapterId === place.chapter) -
-            Number(a.chapterId === place.chapter) || a.order - b.order,
-      );
+      .filter(
+        (i) =>
+          i.noteId &&
+          i.status === "done" &&
+          (!place.chapter || i.chapterId === place.chapter),
+      )
+      .sort((a, b) => a.order - b.order);
     const archive = archives[0];
     const chapter = archive?.chapters.find((c) => c.id === place.chapter);
     const label =

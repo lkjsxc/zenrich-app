@@ -124,7 +124,7 @@ describe("model-driven study session", () => {
     expect(body(1).messages.at(-1)).toMatchObject({
       role: "tool",
       tool_call_id: "list_materials",
-      content: expect.stringContaining("note-1"),
+      content: expect.stringContaining('"ref":"S1"'),
     });
     expect(body(2).messages.at(-1).content).toContain("L2: 質量");
     expect(body(3).messages.at(-1).content).toContain("L3: キログラム");
@@ -537,7 +537,7 @@ describe("provider-specific tool replay", () => {
       {
         type: "function_call_output",
         call_id: "r",
-        output: expect.stringContaining("note-1"),
+        output: expect.stringContaining('"ref":"S1"'),
       },
     ]);
   });
@@ -549,8 +549,22 @@ describe("bundled helper", () => {
     state: "done",
     result: { message: { content }, finish_reason: "stop" },
   });
-  it("streams cumulative snapshots exactly once and seeds the first request with numbered evidence", async () => {
+  const fn = (id: string, name: string, args: object) => ({
+    state: "done",
+    result: {
+      finish_reason: "tool_calls",
+      message: {
+        content: null,
+        tool_calls: [
+          { id, function: { name, arguments: JSON.stringify(args) } },
+        ],
+      },
+    },
+  });
+  const request = (i: number) => invoke.mock.calls[i][1].params;
+  it("offers the tools with the list of pages, then streams each snapshot once", async () => {
     invoke
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
       .mockResolvedValueOnce({ state: "running" })
       .mockResolvedValueOnce({
         state: "running",
@@ -562,46 +576,46 @@ describe("bundled helper", () => {
       { ...library, focus: { label: "講義", noteIds: [note.id] } },
       { onEvent },
     );
-    const { chat } = invoke.mock.calls[0][1].params;
-    expect(chat.tools).toBeUndefined();
-    expect(chat.messages[0].content).toContain("get_open_page");
-    expect(chat.messages[0].content).toContain("search_materials");
-    expect(chat.messages[0].content).toContain("L2: 質量");
-    expect(chat.messages[0].content.length).toBeLessThanOrEqual(
-      localProvider.contextChars,
-    );
+    const { chat, system, maxTokens } = request(0);
+    expect(chat.tools).toHaveLength(4);
+    expect(chat.messages[0].content).toContain("list_materials");
+    expect(chat.messages[0].content).toContain('"open":true');
+    expect(chat.messages[0].content).toContain('The student has "講義" open.');
+    // The page itself is read by the model's own call, not sent on a guess.
+    expect(chat.messages[0].content).not.toContain("L2: 質量");
+    expect(request(1).chat.messages.at(-1).content).toContain("L2: 質量");
+    expect(system).toContain("Start with the direct answer");
+    expect(system).not.toContain("one sentence");
+    expect(maxTokens).toBeGreaterThan(localProvider.maxTokens);
     expect(
       events.filter((e) => e.type === "text_delta").map((e) => e.delta),
     ).toEqual(["序", "章 [S1 L1]"]);
     expect(a.citations[0].verified).toBe(true);
     expect(types()).toContain("thinking_delta");
+    // The student's view gets the page's id, whatever the model called it.
+    expect(
+      events
+        .filter((e) => e.type === "tool_start" || e.type === "tool_end")
+        .filter((e) => !e.automatic)
+        .map((e) => e.call.args),
+    ).toEqual([{ noteId: note.id }, { noteId: note.id }]);
     expect(http).not.toHaveBeenCalled();
   });
-  it("allows at most two model-driven local tool rounds", async () => {
-    const fn = (id: string, name: string, args: object) => ({
-      state: "done",
-      result: {
-        finish_reason: "tool_calls",
-        message: {
-          content: null,
-          tool_calls: [
-            { id, function: { name, arguments: JSON.stringify(args) } },
-          ],
-        },
-      },
-    });
+  it("lets a repeated lookup recover and answers after the last round", async () => {
     invoke
       .mockResolvedValueOnce(fn("a", "list_materials", {}))
+      .mockResolvedValueOnce(fn("b", "search_materials", { query: "質量" }))
+      .mockResolvedValueOnce(fn("c", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(fn("d", "read_material", { noteId: "S1" }))
       .mockResolvedValueOnce(
-        fn("b", "read_material", { noteId: note.id, startLine: 3 }),
+        fn("e", "read_material", { noteId: "S1", startLine: 3 }),
       )
       .mockResolvedValueOnce(done("[S1 L3]"));
-    const [a] = await new StudyAgent(localProvider, { localTools: true }).run(
-      "a",
-      library,
+    const [a] = await new StudyAgent(localProvider).run("a", library);
+    expect(request(1).chat.messages.at(-1).content).toContain(
+      "You already have this result",
     );
-    expect(invoke.mock.calls[0][1].params.chat.tools).toHaveLength(4);
-    expect(invoke.mock.calls[2][1].params.chat.tools).toBeUndefined();
+    expect(invoke).toHaveBeenCalledTimes(6);
     expect(a.citations[0].verified).toBe(true);
     expect(http).not.toHaveBeenCalled();
   });

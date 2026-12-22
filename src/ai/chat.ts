@@ -12,7 +12,10 @@ export type ChatNote = Pick<
 export type ChatFocus = {
   /** Shown to the student, e.g. "物理学 · 01. ガイダンス". */
   label: string;
-  /** Library pages of that chapter (first) and course, in course order. */
+  /**
+   * Library pages of the open chapter, in course order, or of the whole
+   * course on its own page. Empty while the chapter is not collected.
+   */
   noteIds: string[];
 };
 
@@ -23,17 +26,26 @@ const STOP = new Set(
   ),
 );
 /**
- * Search terms: two-character runs of Japanese (no spaces to split on) and
- * whole Latin words without common ones.
+ * Search terms: two-character runs of Japanese (no spaces to split on), and
+ * whole katakana or Latin words without common ones. Hiragana alone is mostly
+ * grammar (について, ですか), so it counts only when there is nothing else.
  */
 export function grams(s: string) {
   const t = s.normalize("NFKC").toLowerCase();
   const out = new Set<string>();
+  const kana = new Set<string>();
   for (const run of t.match(
     /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+/gu,
   ) ?? []) {
+    for (const [word] of run.matchAll(/[\p{Script=Katakana}ー]{2,}/gu))
+      out.add(word.length > 3 ? word.replace(/ー$/, "") : word);
     if (run.length === 1) out.add(run);
-    for (let i = 0; i < run.length - 1; i++) out.add(run.slice(i, i + 2));
+    for (let i = 0; i < run.length - 1; i++) {
+      const pair = run.slice(i, i + 2);
+      if (/^\p{Script=Hiragana}+$/u.test(pair)) kana.add(pair);
+      // Half of a katakana word matches unrelated ones (コンピ|ュータ, デ|ータ).
+      else if (!/[\p{Script=Katakana}ー]/u.test(pair)) out.add(pair);
+    }
   }
   for (const w of t.match(/[\p{L}\p{N}]{3,}/gu) ?? [])
     if (
@@ -41,5 +53,5 @@ export function grams(s: string) {
       !STOP.has(w)
     )
       out.add(w);
-  return out;
+  return out.size ? out : kana;
 }

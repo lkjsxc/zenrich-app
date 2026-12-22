@@ -42,6 +42,7 @@ class Host:
         self.operations = {}
         self.threads = []
         self.cancelled = threading.Event()
+        self.ai = LocalAI(self)
 
     def directory(self, job):
         if not isinstance(job, str) or not IDENTIFIER.fullmatch(job):
@@ -249,12 +250,14 @@ class Host:
         if method == 'hello':
             return {'protocol': 1, 'version': '0.6.0', 'converter': bool(self.ffmpeg()), 'freeBytes': shutil.disk_usage(self.root).free}
         job = p.get('job', '')
-        if method == 'ai-info': return LocalAI(self).info()
+        if method == 'ai-info': return self.ai.info()
         if method in ('ai-prepare', 'ai-generate'):
             if not isinstance(job, str) or not IDENTIFIER.fullmatch(job):
                 raise ValueError('Invalid job identifier.')
             request = p if method == 'ai-generate' else None
-            return self.operation(job, lambda state: LocalAI(self).run(state, request))
+            # The helper outlives one answer: drop finished private text.
+            for key in [k for k, v in self.operations.items() if v['state'] != 'running']: del self.operations[key]
+            return self.operation(job, lambda state: self.ai.run(state, request))
         if method == 'prepare': return self.operation('prepare', self.prepare)
         if method == 'status':
             state = self.operations.get(job, {'state':'idle'})

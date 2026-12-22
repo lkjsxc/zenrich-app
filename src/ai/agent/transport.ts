@@ -79,6 +79,7 @@ export function connect(
   provider: Provider,
   system: string,
   parentSignal: AbortSignal,
+  maxTokens = provider.maxTokens,
 ) {
   const local = isLocalProvider(provider);
   const binding = local
@@ -91,16 +92,23 @@ export function connect(
     history: Message[],
     tools: boolean,
     emit: EmitDelta,
+    /** The reply must be a lookup. Only the bundled server is asked this. */
+    lookUp = false,
   ): Promise<Reply> {
     signal.throwIfAborted();
-    const chat = encode(protocol, history, tools);
+    const chat = encode(protocol, history, tools || local);
     const decode = decoder(protocol, emit);
     if (!binding) {
       const { streamLocal } = await import("../local");
       const choice = await streamLocal(
         system,
-        chat,
-        provider.maxTokens,
+        // The definitions stay in every request: they are at the start of the
+        // prompt, so leaving them out would make the server read it all again.
+        {
+          ...chat,
+          tool_choice: !tools ? "none" : lookUp ? "required" : "auto",
+        },
+        maxTokens,
         signal,
         decode.snapshot,
       );

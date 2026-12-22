@@ -142,9 +142,6 @@ function sessionFor(provider: Provider, model: string) {
         },
       ],
     });
-  // Local generation keeps the backend default: one request seeded with the
-  // open page, pins and ranked passages, because every extra model-driven
-  // round restarts the bundled server on this computer.
   agent = new StudyAgent(provider);
   agentKey = key;
   return agent;

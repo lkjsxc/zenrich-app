@@ -5,6 +5,9 @@ use serde_json::Value;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, Webview};
 
+/// The current job and its helper. The helper stays after an answer, because it
+/// keeps the model loaded for a short while: a lookup and the answer after it,
+/// or a follow-up question, then need no second start.
 #[derive(Default)]
 pub struct LocalAi(Mutex<Option<(String, Helper)>>);
 
@@ -29,13 +32,24 @@ pub async fn desktop_local_ai(
         match method.as_str() {
             "ai-prepare" | "ai-generate" => {
                 // A reload can leave a completed job without a final poll.
-                if let Some((id, helper)) = active.as_mut() {
-                    let status = helper.call_ai("status", &serde_json::json!({"job": id}));
-                    if status.is_ok_and(|s| s["state"] == "running") {
-                        return Err("Local AI is busy.".into());
+                let warm = match active.take() {
+                    Some((id, mut helper)) => {
+                        match helper.call_ai("status", &serde_json::json!({"job": id})) {
+                            Ok(s) if s["state"] == "running" => {
+                                *active = Some((id, helper));
+                                return Err("Local AI is busy.".into());
+                            }
+                            Ok(_) => Some(helper),
+                            Err(_) => None,
+                        }
                     }
-                }
-                *active = Some((job.to_owned(), Helper::start(&app)?));
+                    None => None,
+                };
+                let helper = match warm {
+                    Some(helper) => helper,
+                    None => Helper::start(&app)?,
+                };
+                *active = Some((job.to_owned(), helper));
             }
             "status" | "cancel" => (),
             _ => return Err("Unsupported local AI method.".into()),
@@ -44,11 +58,7 @@ pub async fn desktop_local_ai(
             .as_mut()
             .filter(|(id, _)| id == job)
             .ok_or("Local AI job unavailable.")?;
-        let result = helper.call_ai(&method, &params);
-        if !matches!(&result, Ok(s) if s["state"] == "running") {
-            *active = None;
-        }
-        result
+        helper.call_ai(&method, &params)
     })
     .await
     .map_err(|_| "Local AI unavailable.".to_string())?

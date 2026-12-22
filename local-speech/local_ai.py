@@ -1,4 +1,4 @@
-"""One pinned text model and a private, per-request llama.cpp process."""
+"""One pinned text model and a private llama.cpp process, kept warm briefly."""
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -46,12 +46,19 @@ RUNTIMES = {
                                 '1f5697de2e5a40aedc7ac3397603e1ff48babf8ee0e9fdabbb48155e68ba30dd'),
 }
 BLOCK = 1024 * 1024
+# An assistant turn is several requests: look something up, then answer. The
+# model stays loaded between them and for a follow-up, then its memory is freed.
+IDLE_SECONDS = 90
+REQUEST_SECONDS = 600
 
 
 class LocalAI:
     def __init__(self, host):
         self.root = host.root / 'local-ai'
         self.closed = host.cancelled
+        self.threads = host.threads
+        self.lock = threading.Lock()
+        self.server = None
         self.runtime = RUNTIMES.get((platform.system(), platform.machine().lower()))
 
     def status(self, state, asset, count):
@@ -126,6 +133,7 @@ class LocalAI:
                 chat = request['chat']
                 if (not isinstance(chat, dict) or not isinstance(chat.get('messages'), list)
                         or not chat['messages'] or not isinstance(chat.get('tools', []), list)
+                        or chat.get('tool_choice', 'auto') not in ('none', 'auto', 'required')
                         or len(json.dumps(chat, ensure_ascii=False)) > 100000):
                     raise ValueError('Invalid local AI request.')
             if (type(request.get('maxTokens')) is not int or not 1 <= request['maxTokens'] <= 4096
@@ -136,78 +144,136 @@ class LocalAI:
                 raise ValueError('Invalid local AI request.')
         self.root.mkdir(mode=0o700, exist_ok=True)
         try:
-            archive = self.ensure(state, self.runtime, request is None)
-            model = self.ensure(state, MODEL, request is None)
             if request is None:
+                self.ensure(state, self.runtime, True)
+                self.ensure(state, MODEL, True)
                 return self.info()
-            self.check(state)
-            # Extract only from the verified release, into a fresh private
-            # directory. Never load libraries from a previously extracted tree.
-            with tempfile.TemporaryDirectory(dir=self.root) as stage:
-                if os.name == 'nt':
-                    with zipfile.ZipFile(archive) as z:
-                        z.extractall(stage)
-                    binary = Path(stage) / 'llama-server.exe'
-                else:
-                    with tarfile.open(archive) as tar:
-                        tar.extractall(stage, filter='data')
-                    binary = Path(stage) / f'llama-{BUILD}' / 'llama-server'
-                return self.generate(state, request, binary, model)
+            with self.lock:
+                server = self.server
+                if not server or not server.claim(state):
+                    server = self.server = self.launch(state)
+                try:
+                    return complete(server.port, server.auth, request, state)
+                except (OSError, http.client.HTTPException):
+                    server.stop()
+                    raise
+                finally:
+                    server.release()
         except InterruptedError:
             raise
         except (OSError, http.client.HTTPException) as e:
             self.check(state)
             raise ValueError('Local AI download failed.' if request is None else 'Local inference failed.') from e
 
-    def generate(self, state, request, binary, model):
+    def launch(self, state):
+        archive = self.ensure(state, self.runtime, False)
+        model = self.ensure(state, MODEL, False)
         self.check(state)
-        auth = secrets.token_hex(32)
+        # Extract only from the verified release, into a fresh private
+        # directory. Never load libraries from a previously extracted tree.
+        stage = tempfile.TemporaryDirectory(dir=self.root)
+        try:
+            if os.name == 'nt':
+                with zipfile.ZipFile(archive) as z:
+                    z.extractall(stage.name)
+                binary = Path(stage.name) / 'llama-server.exe'
+            else:
+                with tarfile.open(archive) as tar:
+                    tar.extractall(stage.name, filter='data')
+                binary = Path(stage.name) / f'llama-{BUILD}' / 'llama-server'
+            self.check(state)
+            server = Server(binary, model, stage, state, self.closed)
+        except BaseException:
+            stage.cleanup()
+            raise
+        self.threads.append(server.watcher)
+        try:
+            server.listen()
+        except BaseException:
+            server.stop()
+            self.check(state)
+            raise
+        return server
+
+
+class Server:
+    """A loopback llama.cpp process. One thread owns its whole life: it ends on
+    cancellation, on a request over its time limit, when idle, or with the app."""
+
+    def __init__(self, binary, model, stage, state, closed):
+        self.auth = secrets.token_hex(32)
+        self.port = 0
+        self.stage = stage
+        self.closed = closed
+        self.guard = threading.Lock()
+        self.state = state
+        self.deadline = time.monotonic() + REQUEST_SECONDS
         # Ignore user llama.cpp server settings, including listen addresses,
         # proxies and prompt logging. Keep the ephemeral token off the argv.
         retained = ('PATH', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE',
                     'LOCALAPPDATA', 'TMPDIR', 'LANG', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME')
         env = {key: os.environ[key] for key in retained if key in os.environ}
-        env['LLAMA_API_KEY'] = auth
+        env['LLAMA_API_KEY'] = self.auth
         args = [str(binary), '-m', str(model), '--host', '127.0.0.1', '--port', '0',
                 '--offline', '--no-ui', '--no-context-shift', '--no-repack', '-np', '1',
                 '--cache-ram', '0', '-c', '16384', '-b', '256', '-ub', '128',
                 '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on',
                 '-t', str(min(8, os.cpu_count() or 1))]
-        with subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                              creationflags=0x08000000 if os.name == 'nt' else 0) as server:
-            # Cancellation must interrupt both model loading and a blocked HTTP read.
-            def watch():
-                deadline = time.monotonic() + 600
-                while server.poll() is None:
-                    if state['cancel'].wait(.1) or self.closed.is_set() or time.monotonic() > deadline:
-                        server.kill()
-                        break
-            watcher = threading.Thread(target=watch, daemon=True)
-            watcher.start()
-            drain = None
-            try:
-                for line in server.stderr:
-                    match = re.search(rb'listening on http://127\.0\.0\.1:(\d+)', line)
-                    if match:
-                        # Drain diagnostics without retaining any user material.
-                        drain = threading.Thread(target=discard, args=(server.stderr,), daemon=True)
-                        drain.start()
-                        return complete(int(match[1]), auth, request, state)
-                self.check(state)
-                raise ValueError('Local model could not start.')
-            finally:
-                if server.poll() is None:
-                    server.kill()
-                server.wait()
-                watcher.join()
-                if drain:
-                    drain.join()
+        self.process = subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                        creationflags=0x08000000 if os.name == 'nt' else 0)
+        self.watcher = threading.Thread(target=self.watch, daemon=True)
+        self.watcher.start()
+
+    def watch(self):
+        # Cancellation must interrupt both model loading and a blocked HTTP read.
+        while self.process.poll() is None:
+            with self.guard:
+                cancelled = self.state is not None and self.state['cancel'].is_set()
+                if cancelled or self.closed.is_set() or time.monotonic() > self.deadline:
+                    self.process.kill()
+            time.sleep(.1)
+        self.process.wait()
+        self.stage.cleanup()
+
+    def listen(self):
+        for line in self.process.stderr:
+            match = re.search(rb'listening on http://127\.0\.0\.1:(\d+)', line)
+            if match:
+                self.port = int(match[1])
+                # Drain diagnostics without retaining any user material.
+                threading.Thread(target=discard, args=(self.process.stderr,), daemon=True).start()
+                return
+        self.process.stderr.close()
+        raise ValueError('Local model could not start.')
+
+    def claim(self, state):
+        """Reuse a loaded model, unless it is gone or about to be."""
+        with self.guard:
+            if self.process.poll() is not None or time.monotonic() > self.deadline:
+                return False
+            self.state = state
+            self.deadline = time.monotonic() + REQUEST_SECONDS
+            return True
+
+    def release(self):
+        with self.guard:
+            # A request stopped at its very end must not cost the next one.
+            if self.state is not None and not self.state['cancel'].is_set():
+                self.state = None
+            self.deadline = time.monotonic() + IDLE_SECONDS
+
+    def stop(self):
+        with self.guard:
+            if self.process.poll() is None:
+                self.process.kill()
+        self.watcher.join()
 
 
 def discard(stream):
-    for _ in stream:
-        pass
+    with stream:
+        for _ in stream:
+            pass
 
 
 def stream_chat(response, state):
@@ -262,6 +328,8 @@ def complete(port, auth, request, state=None):
                     max_tokens=request['maxTokens'], temperature=0, stream=bool(chat))
         if chat and chat.get('tools'):
             body['tools'] = chat['tools']
+            if chat.get('tool_choice'):
+                body['tool_choice'] = chat['tool_choice']
         # A JSON schema constrains decoding with llama.cpp's grammar, so small
         # models cannot emit fields outside the answer format (measured: the
         # bundled model copied option text into the word-answer field).
@@ -277,6 +345,7 @@ def complete(port, auth, request, state=None):
             error = response.read(4096).lower()
             if b'tool' in error and 'tools' in body:
                 del body['tools']
+                body.pop('tool_choice', None)
             elif b'stream' in error and body['stream']:
                 body['stream'] = False
             else:
