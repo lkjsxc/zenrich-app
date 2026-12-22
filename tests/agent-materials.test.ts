@@ -313,6 +313,59 @@ describe("study tools", () => {
     );
     expect(r).toMatchObject({ text: "No matching lines.", ranges: [] });
   });
+  it("shows short pages whole only when a search spans several, for a small context", async () => {
+    const page = (id: string, topic: string) => ({
+      ...note,
+      id,
+      title: id,
+      body: [topic, "一", "二", "三", "四", "五", "六の終わり"].join("\n"),
+    });
+    const search = async (notes: ReturnType<typeof page>[]) =>
+      (
+        await new StudyTools({ notes }, undefined, true).execute(
+          "search_materials",
+          { query: "葉緑体" },
+          signal,
+        )
+      ).text;
+    const one = page("a", "葉緑体の話");
+    expect(await search([one])).not.toContain("六の終わり");
+    const both = await search([one, page("b", "葉緑体の復習")]);
+    expect(both.match(/六の終わり/g)).toHaveLength(2);
+  });
+  it("finds an abbreviation among words the materials do not use", async () => {
+    const memory = {
+      ...note,
+      id: "m",
+      title: "記憶",
+      body: "導入\n\n患者HMは手術を受けた",
+    };
+    const search = async (query: string, compact = false) =>
+      new StudyTools({ notes: [memory] }, undefined, compact).execute(
+        "search_materials",
+        { query },
+        signal,
+      );
+    expect((await search("HM hippocampus")).text).toContain("L3: 患者HM");
+    const test = {
+      ...note,
+      id: "t",
+      title: "検定",
+      body: "相関係数\n\np値は確率です",
+    };
+    expect(
+      (
+        await new StudyTools({ notes: [test] }).execute(
+          "search_materials",
+          { query: "相関係数とp値" },
+          signal,
+        )
+      ).text,
+    ).toContain("L3: p値");
+    expect((await search("hippocampus", true)).text).toMatch(
+      /^No matching lines\. Search again .*language/,
+    );
+  });
   it("drops times and blank lines for a small context without moving coordinates", async () => {
     const body =
       "[00:00–00:09] 導入です。\n\n[00:09–01:20] 本題です。\n\n[01:20–02:00] まとめ。";

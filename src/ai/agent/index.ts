@@ -6,6 +6,7 @@ import { systemPrompt } from "../providers";
 import { StudyTools, type ToolResult, type Library } from "./materials";
 import type { Call, Delta, Reply } from "./protocol";
 import { runStudyLoop } from "./pi";
+import { realign } from "./review";
 import { connect, ToolsUnsupported } from "./transport";
 
 export {
@@ -321,7 +322,8 @@ export class StudyAgent {
         // The English list above otherwise tips short questions into English.
         /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(message)
           ? "Answer in Japanese unless the question asks for another language."
-          : "",
+          : // Japanese lines otherwise turn the answer to an English question.
+            "This question is not in Japanese. Answer in the language of the question, not in Japanese, and translate what the materials say.",
       ]
         .filter(Boolean)
         .join(" ");
@@ -348,7 +350,7 @@ export class StudyAgent {
     let initialRequest = true;
     // The line where a read of a whole page stopped for lack of room.
     let resume = 0;
-    const text = await runStudyLoop({
+    const draft = await runStudyLoop({
       provider: this.provider,
       signal,
       seed: history,
@@ -386,7 +388,9 @@ export class StudyAgent {
             enabled,
             delta,
             local &&
-              ((!evidence.length && remaining === limits.rounds) ||
+              // Told that nothing matched, it gave up after one English search
+              // of Japanese lectures, so a first miss is looked up again.
+              ((!evidence.length && remaining >= limits.rounds - 1) ||
                 (resume > 0 && room >= 2000)),
           );
         } catch (error) {
@@ -436,6 +440,7 @@ export class StudyAgent {
         return result;
       },
     });
+    const text = local ? realign(draft, tools.materials, evidence) : draft;
     const citations = parseCitations(text, tools.materials, evidence);
     emit({ type: "citations_update", citations });
     signal.throwIfAborted();

@@ -175,6 +175,13 @@ async function search(
   return { hits: hits.slice(0, MAX_HITS), truncated };
 }
 
+/**
+ * A page this short is shown whole when a search finds several pages, for a
+ * small context. From a few lines of each, the bundled model filled the rest of
+ * a comparison from memory and cited lines that do not say it. Shown one whole
+ * page for a narrow question, it mixed in a date from elsewhere (measured).
+ */
+const WHOLE = 2000;
 /** Lines read around a narrower request, when the context is small. */
 const AROUND = 12;
 /** A transcript line starts with its time span, which only costs the model room. */
@@ -263,6 +270,15 @@ export class StudyTools {
     };
     return [step(-1, 2), step(1, 2)];
   }
+  /** Whether all of a page can stand in for its hits. */
+  private isShort({ note, lines }: Material) {
+    return (
+      this.compact &&
+      note.body.length <= 2 * WHOLE &&
+      lines.every((line) => line.length <= HIT_CHARS) &&
+      lines.reduce((n, line) => n + this.shown(line).length, 0) <= WHOLE
+    );
+  }
   private shown(line: string) {
     return this.compact ? line.replace(TIMES, "") : line;
   }
@@ -334,7 +350,15 @@ export class StudyTools {
         fast,
       );
       if (!matches) return fail("invalid_pattern");
-      if (!matches.hits.length) append("No matching lines.");
+      // Asked in English about Japanese lectures, a small model searched in
+      // English once and then said they do not cover it (measured).
+      if (!matches.hits.length)
+        append(
+          "No matching lines." +
+            (this.compact
+              ? " Search again with other words, in the language the materials are written in."
+              : ""),
+        );
       result.truncated = matches.truncated;
       // One heading per page, best page first, its lines in reading order.
       const pages = new Map<Material, Hit[]>();
@@ -345,10 +369,13 @@ export class StudyTools {
       for (const [material, hits] of pages) {
         let heading = this.header(material) + "\n";
         let shown = 0;
-        for (const { index, offset } of hits.sort(
-          (a, b) => a.index - b.index,
-        )) {
-          const [from, to] = this.around(material, index);
+        const whole = pages.size > 1 && this.isShort(material);
+        for (const { index, offset } of whole
+          ? hits.slice(0, 1)
+          : hits.sort((a, b) => a.index - b.index)) {
+          const [from, to] = whole
+            ? [0, material.lines.length - 1]
+            : this.around(material, index);
           const range: Evidence = {
             noteId: material.note.id,
             startLine: from + 1,

@@ -53,5 +53,13 @@ export function grams(s: string) {
       !STOP.has(w)
     )
       out.add(w);
+  // Two capitals are a name or an abbreviation (HM, AI), not a stray word.
+  for (const [w] of s
+    .normalize("NFKC")
+    .matchAll(/(?<![A-Za-z0-9])[A-Z]{2}(?![A-Za-z0-9])/g))
+    out.add(w.toLowerCase());
+  // A letter joined to a character is one term (p値, X線).
+  for (const [w] of t.matchAll(/(?<![a-z0-9])[a-z]\p{Script=Han}/gu))
+    out.add(w);
   return out.size ? out : kana;
 }
