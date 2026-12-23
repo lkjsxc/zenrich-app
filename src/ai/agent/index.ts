@@ -5,7 +5,6 @@ import { isLocalProvider } from "../local-provider";
 import { StudyTools, type ToolResult, type Library } from "./materials";
 import type { Call, Delta, Message, Reply } from "./protocol";
 import { runStudyLoop } from "./pi";
-import { check } from "./check";
 import { realign, withoutUnread } from "./review";
 import { connect, ToolsUnsupported } from "./transport";
 
@@ -26,8 +25,6 @@ export type AgentEvent =
   | ({ step: number } & Delta)
   | { type: "tool_start"; call: Call; automatic: boolean }
   | { type: "tool_end"; call: Call; automatic: boolean; result: ToolResult }
-  /** The finished answer is being compared with the lines it cites. */
-  | { type: "check" }
   | { type: "citations_update"; citations: Citation[] }
   | { type: "turn_end"; answer: Answer }
   | { type: "error"; error: unknown }
@@ -526,27 +523,6 @@ export class StudyAgent {
     let text = local ? realign(draft, tools.materials, known()) : draft;
     // Nothing was read, so nothing may look cited.
     if (!evidence.length) text = withoutUnread(text, tools.materials, known());
-    if (local && parseCitations(text, tools.materials, known()).length) {
-      emit({ type: "check" });
-      try {
-        text = await check(
-          text,
-          message,
-          tools.materials,
-          known(),
-          async (system, prompt, tokens) => {
-            const { generateLocal } = await import("../local");
-            const reply = await generateLocal(system, prompt, tokens, signal);
-            // Keeps the time limit counting from the last progress.
-            emit({ type: "check" });
-            return reply;
-          },
-        );
-      } catch {
-        // The unchecked answer stands, unless the student pressed Stop.
-        signal.throwIfAborted();
-      }
-    }
     const citations = parseCitations(text, tools.materials, known());
     emit({ type: "citations_update", citations });
     signal.throwIfAborted();

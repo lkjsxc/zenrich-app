@@ -41,8 +41,6 @@ export type Turn = {
   draft: string;
   thinking: string;
   step: number;
-  /** The draft is complete and is being compared with its cited lines. */
-  checking?: boolean;
   answer?: Answer;
   error?: string;
   model: string;
@@ -322,12 +320,8 @@ export async function ask(message: string, o: AskOptions) {
         });
         set({ steering: [] });
         break;
-      case "check":
-        if (!t.checking) update(current, () => ({ checking: true }));
-        break;
       case "turn_end":
         update(current, () => ({
-          checking: false,
           status: "done",
           answer: e.answer,
           draft: "",
@@ -348,7 +342,6 @@ export async function ask(message: string, o: AskOptions) {
     const stopped = !timedOut && (isAbort(error) || o.signal.aborted);
     // What streamed so far stays visible as the draft, marked as not kept.
     update(current, () => ({
-      checking: false,
       status: stopped ? "stopped" : "failed",
       error: stopped ? undefined : describeFailure(error, o.limitMinutes),
       endedAt: Date.now(),

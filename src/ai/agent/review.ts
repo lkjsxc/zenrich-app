@@ -9,10 +9,10 @@ import {
 
 /** One sentence of an answer with the citations that follow it. */
 export type Claim = { start: number; end: number; body: string; marks: string };
-export type Range = { material: Material; from: number; to: number };
+type Range = { material: Material; from: number; to: number };
 
 const TIMES = /^\[\d{2,3}:\d{2}[–-]\d{2,3}:\d{2}\] /;
-export const said = ({ material, from, to }: Range) =>
+const said = ({ material, from, to }: Range) =>
   material.lines
     .slice(from - 1, to)
     .map((line) => line.replace(TIMES, ""))
@@ -47,7 +47,7 @@ export function claims(text: string): Claim[] {
   return found;
 }
 
-export const digits = (s: string) =>
+const digits = (s: string) =>
   s
     .normalize("NFKC")
     .replace(/(\d),(?=\d{3})/g, "$1")

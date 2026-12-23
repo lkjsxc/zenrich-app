@@ -704,7 +704,6 @@ describe("bundled helper", () => {
     const ask = async (q: string, ...replies: object[]) => {
       invoke.mockReset();
       events.length = 0;
-      invoke.mockResolvedValue(done("OK"));
       invoke.mockResolvedValueOnce(read);
       for (const reply of replies) invoke.mockResolvedValueOnce(reply);
       const [a] = await new StudyAgent(localProvider).run(q, library, {
@@ -730,45 +729,10 @@ describe("bundled helper", () => {
     expect((await ask("質量とは？", done(english), done(english))).text).toBe(
       english,
     );
-    const chats = invoke.mock.calls.filter(([, call]) => call.params.chat);
-    expect(chats).toHaveLength(3);
+    expect(invoke).toHaveBeenCalledTimes(3);
     const failed = { state: "error", error: "Local inference failed." };
     expect((await ask("質量とは？", done(english), failed)).text).toBe(english);
     expect((await ask("What is mass?", done(english))).text).toBe(english);
-  });
-  it("corrects a sentence its lines do not say, and keeps the answer when the check fails", async () => {
-    const wrong = "質量の単位はメートルです [S1 L2-L3]。";
-    const ask = async (...checks: object[]) => {
-      invoke.mockReset();
-      events.length = 0;
-      invoke
-        .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
-        .mockResolvedValueOnce(done(wrong));
-      for (const reply of checks) invoke.mockResolvedValueOnce(reply);
-      const [a] = await new StudyAgent(localProvider).run("単位は？", library, {
-        onEvent,
-      });
-      return a.text;
-    };
-    const say = (result: string) => ({ state: "done", result });
-    expect(
-      await ask(
-        say("WRONG"),
-        say("WRONG"),
-        say("質量の単位はキログラムです。"),
-        say("OK"),
-      ),
-    ).toBe("質量の単位はキログラムです [S1 L2-L3]。");
-    expect(types().slice(-3)).toEqual([
-      "check",
-      "citations_update",
-      "turn_end",
-    ]);
-    expect(request(2)).toMatchObject({ maxTokens: 8 });
-    expect(request(2).prompt).toContain("質量の単位\nキログラム");
-    expect(
-      await ask({ state: "error", error: "Local inference failed." }),
-    ).toBe(wrong);
   });
   it("knows which answers lack Japanese", () => {
     const english = "It picks up moisture over the warm sea [S4 L5].";
