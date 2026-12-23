@@ -52,6 +52,95 @@ IDLE_SECONDS = 90
 REQUEST_SECONDS = 600
 # A chat streams, and the app stops waiting for one that stalls.
 CHAT_SECONDS = 1800
+# Working copies of the runtime and unfinished downloads. A helper that is
+# killed cannot remove its own, so the next one does.
+COPY = re.compile(r'run-[a-z0-9_]{8}')
+LOCK = 'in-use'
+# Copies made before 0.6.21 have no lock, so age and running programs decide.
+OLD_COPY = re.compile(r'tmp[a-z0-9_]{8}')
+OLD_SECONDS = 24 * 3600
+
+
+class Stage:
+    """A private directory that says for itself whether it is still in use. The
+    lock file stays open here and in the server, and closes when both are gone,
+    however they end."""
+
+    def __init__(self, root):
+        self.directory = tempfile.TemporaryDirectory(prefix='run-', dir=root)
+        self.name = self.directory.name
+        try:
+            self.lock = open(Path(self.name) / LOCK, 'wb')
+        except BaseException:
+            self.directory.cleanup()
+            raise
+        if os.name != 'nt':
+            import fcntl
+            try:
+                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                # No locks on this disk: without its lock file, this copy is
+                # never taken for a stale one.
+                (Path(self.name) / LOCK).unlink()
+
+    def cleanup(self):
+        self.lock.close()
+        self.directory.cleanup()
+
+    def __enter__(self):
+        return self.name
+
+    def __exit__(self, *_):
+        self.cleanup()
+
+
+def running(path):
+    """Whether a program was started from this directory. Unknown counts as yes."""
+    try:
+        listed = subprocess.run(['ps', '-axww', '-o', 'args='], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return listed.returncode != 0 or os.fsencode(path.name) in listed.stdout
+
+
+def remove_stale(root):
+    """Delete copies whose helper and server are both gone. Anything in use,
+    unfamiliar or impossible to check stays."""
+    for path in list(root.iterdir()):
+        lock = None
+        try:
+            name = path.name
+            if path.is_symlink() or not path.is_dir():
+                continue
+            if name.endswith('.old') and (COPY.fullmatch(name[:-4]) or OLD_COPY.fullmatch(name[:-4])):
+                # Found unused before, and its removal was cut short.
+                shutil.rmtree(path)
+                continue
+            if COPY.fullmatch(name):
+                lock = open(path / LOCK, 'rb')
+                if os.name == 'nt':
+                    lock.close()
+                else:
+                    import fcntl
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            elif OLD_COPY.fullmatch(name):
+                inside = list(path.iterdir())
+                if not all(re.fullmatch(r'llama-.+|.+\.(gguf|dll|exe)|LICENSE.*', p.name) for p in inside):
+                    continue
+                if time.time() - max(p.stat().st_mtime for p in (path, *inside)) < OLD_SECONDS:
+                    continue
+                if os.name != 'nt' and running(path):
+                    continue
+            else:
+                continue
+            # Windows refuses this while any file inside is open.
+            shutil.rmtree(path.rename(path.with_name(name + '.old')))
+        except OSError:
+            continue
+        finally:
+            if lock:
+                lock.close()
 
 
 class LocalAI:
@@ -118,7 +207,7 @@ class LocalAI:
         if getattr(sys, 'frozen', False):
             import certifi
             context.load_verify_locations(certifi.where())
-        with tempfile.TemporaryDirectory(dir=self.root) as stage:
+        with Stage(self.root) as stage:
             tmp = Path(stage) / asset.name
             with urllib.request.urlopen(asset.url, timeout=30, context=context) as source, tmp.open('wb') as target:
                 if not self.transfer(state, asset, source, target):
@@ -147,6 +236,7 @@ class LocalAI:
         self.root.mkdir(mode=0o700, exist_ok=True)
         try:
             if request is None:
+                remove_stale(self.root)
                 self.ensure(state, self.runtime, True)
                 self.ensure(state, MODEL, True)
                 return self.info()
@@ -172,9 +262,10 @@ class LocalAI:
         archive = self.ensure(state, self.runtime, False)
         model = self.ensure(state, MODEL, False)
         self.check(state)
+        remove_stale(self.root)
         # Extract only from the verified release, into a fresh private
         # directory. Never load libraries from a previously extracted tree.
-        stage = tempfile.TemporaryDirectory(dir=self.root)
+        stage = Stage(self.root)
         try:
             if os.name == 'nt':
                 with zipfile.ZipFile(archive) as z:
@@ -224,6 +315,7 @@ class Server:
                 '-t', str(min(8, os.cpu_count() or 1))]
         self.process = subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                        pass_fds=() if os.name == 'nt' else (stage.lock.fileno(),),
                                         creationflags=0x08000000 if os.name == 'nt' else 0)
         self.watcher = threading.Thread(target=self.watch, daemon=True)
         self.watcher.start()

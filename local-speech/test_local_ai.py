@@ -1,7 +1,11 @@
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import secrets
+import signal
+import subprocess
 import tempfile
 import sys
 import threading
@@ -10,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import local_ai
-from local_ai import Asset, LocalAI, Server, complete
+from local_ai import Asset, LocalAI, Server, Stage, complete, remove_stale
 from native_host import Host
 
 
@@ -159,6 +163,90 @@ server.serve_forever()
 """
 
 
+class StaleCopyTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def helper(self, child):
+        """Another helper with a copy, and a server started from it if asked."""
+        code = ('import subprocess, sys, time; sys.path.insert(0, sys.argv[1]); from local_ai import Stage\n'
+                's = Stage(sys.argv[2]); fds = () if sys.platform == "win32" else (s.lock.fileno(),)\n'
+                'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=s.name, pass_fds=fds) if sys.argv[3] else None\n'
+                'print(s.name, p.pid if p else 0, flush=True); time.sleep(60)')
+        process = subprocess.Popen([sys.executable, '-c', code, str(Path(__file__).parent), str(self.root), child],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        name, pid = process.stdout.readline().rsplit(' ', 1)
+        return process, Path(name), int(pid)
+
+    def test_a_killed_helpers_copy_goes_and_a_live_one_stays(self):
+        dead, gone, _ = self.helper('')
+        _, kept, _ = self.helper('')
+        remove_stale(self.root)
+        self.assertTrue(gone.is_dir() and kept.is_dir())
+        dead.kill()
+        dead.wait()
+        remove_stale(self.root)
+        self.assertFalse(gone.exists())
+        self.assertTrue((kept / 'in-use').is_file())
+
+    def test_a_copy_stays_while_its_server_outlives_the_helper(self):
+        helper, copy, server = self.helper('server')
+        helper.kill()
+        helper.wait()
+        try:
+            remove_stale(self.root)
+            self.assertTrue(copy.is_dir())
+        finally:
+            os.kill(server, signal.SIGTERM)
+        for _ in range(100):
+            remove_stale(self.root)
+            if not copy.exists():
+                return
+            time.sleep(.05)
+        self.fail('The copy stayed after its server ended.')
+
+    def old(self, name, entry='llama-b13361', hours=48):
+        path = self.root / name
+        (path / entry).mkdir(parents=True)
+        then = time.time() - hours * 3600
+        for p in (path / entry, path):
+            os.utime(p, (then, then))
+        return path
+
+    def test_copies_from_earlier_versions_go_only_when_old_and_unused(self):
+        gone = self.old('tmpabcdefgh')
+        cut_short = self.old('tmpabcdefgi.old')
+        kept = [self.old('tmprecent_1', hours=1), self.old('tmpunknown', 'homework'), self.old('my-notes'),
+                self.old('tmpnotmine-too')]
+        (self.root / 'model.gguf').write_bytes(b'model')
+        with patch('local_ai.running', return_value=True):
+            remove_stale(self.root)
+        self.assertEqual(gone.exists(), os.name != 'nt')  # Windows asks the disk instead.
+        with patch('local_ai.running', return_value=False):
+            remove_stale(self.root)
+        self.assertFalse(gone.exists() or cut_short.exists())
+        self.assertTrue(all(p.is_dir() for p in kept))
+        self.assertTrue((self.root / 'model.gguf').is_file())
+
+    @unittest.skipIf(os.name == 'nt', 'Windows refuses the rename instead.')
+    def test_a_running_program_is_seen(self):
+        # The name must not appear in the command line of this test run.
+        path = self.old('tmp' + secrets.token_hex(4))
+        self.assertFalse(local_ai.running(path))
+        process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', str(path / 'llama-server')])
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        time.sleep(.2)
+        self.assertTrue(local_ai.running(path))
+        remove_stale(self.root)
+        self.assertTrue(path.is_dir())
+
+
 class WarmServerTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -176,7 +264,7 @@ class WarmServerTests(unittest.TestCase):
             return process
 
         def launch(state):
-            stage = tempfile.TemporaryDirectory(dir=self.ai.root)
+            stage = Stage(self.ai.root)
             with patch('local_ai.subprocess.Popen', start):
                 server = Server(Path(stage.name) / 'llama-server', 'model', stage, state, self.host.cancelled)
             self.host.threads.append(server.watcher)
