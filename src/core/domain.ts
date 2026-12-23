@@ -2,10 +2,24 @@ import type { Note, Task } from "./schema";
 export function localDate(d = new Date()) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-export function dayLabel(value: string) {
+const japanDay = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+/** Study deadlines are calendar dates in Japan; other tasks use local dates. */
+export function taskToday(task: Pick<Task, "id">, now = new Date()) {
+  if (!task.id.startsWith("zenstudy:")) return localDate(now);
+  const parts = japanDay.formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+export function dayLabel(value: string, today = localDate()) {
   if (!value) return "No deadline";
-  if (value === localDate()) return "Today";
-  const tomorrow = new Date();
+  if (value === today) return "Today";
+  const tomorrow = new Date(today + "T12:00:00");
   tomorrow.setDate(tomorrow.getDate() + 1);
   if (value === localDate(tomorrow)) return "Tomorrow";
   return new Date(value + "T12:00:00").toLocaleDateString("en", {

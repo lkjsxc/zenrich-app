@@ -22,7 +22,7 @@ import { taskSchema, type Task } from "../core/schema";
 import {
   pendingTasks,
   dayLabel,
-  localDate,
+  taskToday,
   calendarFile,
 } from "../core/domain";
 import { download } from "../core/portable";
@@ -106,6 +106,7 @@ export function TaskRow({
   edit?: (t: Task) => void;
 }) {
   const { run } = useApp();
+  const today = taskToday(task);
   return (
     <div className={"task-row " + (task.done ? "completed" : "")}>
       <button
@@ -126,14 +127,14 @@ export function TaskRow({
       <span
         className={
           "due " +
-          (!task.done && task.due && task.due < localDate()
+          (!task.done && task.due && task.due < today
             ? "overdue"
-            : !task.done && task.due === localDate()
+            : !task.done && task.due === today
               ? "today"
               : "")
         }
       >
-        {dayLabel(task.due)}
+        {dayLabel(task.due, today)}
       </span>
       {edit && (
         <>
@@ -173,7 +174,7 @@ export function Planner() {
     filter === "done"
       ? tasks.filter((t) => t.done)
       : pendingTasks(tasks).filter(
-          (t) => filter !== "today" || (t.due && t.due <= localDate()),
+          (t) => filter !== "today" || (t.due && t.due <= taskToday(t)),
         );
   return (
     <>

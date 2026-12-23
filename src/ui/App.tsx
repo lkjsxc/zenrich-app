@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
   Home,
@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import { db } from "../core/db";
+import { localDate, taskToday } from "../core/domain";
 import { defaultSettings } from "../core/schema";
 import { modules } from "../modules/registry";
 import { AppContext, type Route } from "./context";
@@ -57,6 +58,11 @@ import {
 } from "./tiles-state";
 import { Workspace } from "./Tiles";
 import { corePlaces, isPlace } from "./places";
+const watchDay = (changed: () => void) => {
+  const timer = setInterval(changed, 15_000);
+  return () => clearInterval(timer);
+};
+const currentDay = () => `${localDate()} ${taskToday({ id: "zenstudy:" })}`;
 const toolRoutes = ["collect", "assistant", "lectures", "focus"];
 const RAIL_KEY = "zenrich-sidebar";
 /** A saved choice wins; otherwise narrower windows start with the icon rail. */
@@ -157,6 +163,8 @@ export function App() {
       isPlace(view) || isNewView(view) || (isDesktop() && !!pageLabel(view)),
   );
   useTiles();
+  // Render again when the day changes, so an open window keeps no old "Today".
+  useSyncExternalStore(watchDay, currentDay);
   const shownView = focusedView();
   // Where you are: the place in front of the focused tile, or the Browser.
   const route: Route = isPlace(shownView) ? shownView : "browser";

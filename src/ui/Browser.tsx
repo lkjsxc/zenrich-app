@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { db } from "../core/db";
-import { dayLabel, localDate, pendingTasks } from "../core/domain";
+import { dayLabel, pendingTasks, taskToday } from "../core/domain";
 import {
   browserAction,
   isDesktop,
@@ -546,7 +546,6 @@ export function NewTabPage({ view }: { view: ViewId }) {
   };
   const isOpen = (site: "study" | "portal") =>
     tabs.some((t) => siteOf(t.address) === site);
-  const today = localDate();
   return (
     <div className="newtab">
       <header className="newtab-head">
@@ -683,14 +682,14 @@ export function NewTabPage({ view }: { view: ViewId }) {
                         <span
                           className={
                             "due" +
-                            (t.due < today
+                            (t.due < taskToday(t)
                               ? " overdue"
-                              : t.due === today
+                              : t.due === taskToday(t)
                                 ? " today"
                                 : "")
                           }
                         >
-                          {dayLabel(t.due)}
+                          {dayLabel(t.due, taskToday(t))}
                         </span>
                       )}
                     </span>
