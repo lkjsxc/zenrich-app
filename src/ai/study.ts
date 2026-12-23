@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Provider } from "../core/schema";
-import { generate } from "./providers";
+import { CutOffError, generate } from "./providers";
 import { isLocalProvider } from "./local-provider";
 
 export const quizSchema = z
@@ -352,7 +352,22 @@ export async function solveQuiz(
     throw new Error(
       "Question and notes exceed the source budget. Increase it in Settings or select fewer notes.",
     );
-  const first = await generate(p, prompt, signal, QUIZ_PROMPT, credential);
+  const first = await generate(
+    p,
+    prompt,
+    signal,
+    QUIZ_PROMPT,
+    credential,
+  ).catch((error) => {
+    if (!(error instanceof CutOffError)) throw error;
+    // The cut may fall in words after a whole JSON answer, which still counts.
+    try {
+      parseReply(error.text);
+    } catch {
+      throw error;
+    }
+    return error.text;
+  });
   try {
     return readSolution(parseReply(first), quiz);
   } catch (error) {

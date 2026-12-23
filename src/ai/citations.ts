@@ -48,12 +48,15 @@ export function numbered({ text, startLine }: Passage) {
     .join("\n");
 }
 
-/** [S1 L12-L18], [S2: 4], [note-id L3–L5] or a bare [S1]. */
+/**
+ * [S1 L12-L18], [S2: 4], [note-id L3–L5] or a bare [S1]. Without an L, only an
+ * S ref may stand before the colon: nums[1:3] and [12:30] are not citations.
+ */
 export const citationPattern = () =>
-  /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
+  /\[([^\s\[\]]{1,120}?)(?:\s*:\s*L|(?<=\[S\d+)\s*:\s*|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?\]|\[(S\d+)\]/gi;
 
 const single =
-  /^([^\s\[\]]{1,120}?)(?:\s*:\s*L?|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
+  /^([^\s\[\]]{1,120}?)(?:\s*:\s*L|(?<=^S\d+)\s*:\s*|\s+L)(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
 const sameSource = /^L(\d+)(?:\s*[-–—]\s*L?(\d+))?$/i;
 
 /**

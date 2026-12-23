@@ -21,6 +21,14 @@ export class ProviderError extends Error {
     super(message);
   }
 }
+/** The output limit ended the reply; `text` is the part that arrived. */
+export class CutOffError extends Error {
+  constructor(readonly text: string) {
+    super(
+      "The answer was cut off before its end. Raise Maximum response tokens in Settings, or ask for less.",
+    );
+  }
+}
 export function nextQuotaReset(now: number, gemini = false) {
   if (!gemini)
     return (
@@ -167,6 +175,14 @@ export function extractAnswer(
       .map((x: any) => x.text)
       .join("\n");
   else result = d.choices?.[0]?.message?.content;
+  // Half an answer must not pass for a whole one, as with the local model.
+  if (
+    d.choices?.[0]?.finish_reason === "length" ||
+    d.candidates?.[0]?.finishReason === "MAX_TOKENS" ||
+    d.stop_reason === "max_tokens" ||
+    (protocol === "responses" && d.status === "incomplete")
+  )
+    throw new CutOffError(typeof result === "string" ? result : "");
   if (typeof result !== "string" || !result.trim())
     throw new Error(
       "The provider returned no answer. Check the model, output limit, and API format.",
