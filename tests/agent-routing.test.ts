@@ -22,6 +22,8 @@ describe("telling a course question from ordinary talk", () => {
     for (const q of [
       "ルビスコは何をする酵素？",
       "さっきの講義で何て言ってた？",
+      "講義に出てきた酵素って何だっけ",
+      "ルビスコって何だっけ",
       "第3回を要約して",
       "生物学のテストの範囲は？",
       "What did the lecturer warn about?",
@@ -32,6 +34,8 @@ describe("telling a course question from ordinary talk", () => {
     for (const q of [
       "こんばんは！",
       "カフェのバイトって大変？",
+      "講義に遅刻しそう",
+      "カフェの店長の名前、何だっけ",
       "ルビスコって名前の猫を飼ってる",
       "ブラックホールはどうやってできるの？",
       "生物学入門の授業を休むんだ",

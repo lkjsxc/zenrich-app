@@ -279,13 +279,13 @@ export class StudyTools {
   asksAbout(message: string) {
     if (!this.materials.length) return false;
     if (
-      /講義(?:で|の|から|って|を)|第\s*[\d０-９]+\s*回|\blecture(?:s|r|rs)?\b/iu.test(
+      /講義(?:で|の|から|って|を|に(?:出|登場|あっ|つい))|第\s*[\d０-９]+\s*回|\blecture(?:s|r|rs)?\b/iu.test(
         message,
       )
     )
       return true;
     if (
-      !/[?？]|教えて|説明|まとめ|要約|比べ|とは|詳しく|\b(?:what|why|how|explain|compare|summari[sz]e)\b/iu.test(
+      !/[?？]|(?:何|なん)だっけ|教えて|説明|まとめ|要約|比べ|とは|詳しく|\b(?:what|why|how|explain|compare|summari[sz]e)\b/iu.test(
         message,
       )
     )
