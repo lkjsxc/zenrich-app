@@ -22,9 +22,15 @@ The chat gives the bundled model the same read-only tools as an online one (`src
 - The first request carries the list of pages and what is open in Study, not page text, and its reply must be a lookup (`tool_choice: "required"`). If that finds nothing, the second reply must be a lookup too. Left to choose, the model wrote a summary with invented line citations for a lecture it had not opened. Later replies are free, and the last one must be an answer (`"none"`).
 - When a search finds several pages, it shows those of at most 2,000 characters whole. It also finds two-letter abbreviations, and tells the model to try other words in the language of the materials when nothing matches.
 - After the answer, `src/ai/agent/review.ts` compares each cited sentence with its lines. It widens a citation that says only part of the sentence, and replaces one whose lines share almost nothing with it when lines read for this answer clearly fit. It compares wording, not meaning, and never changes the sentences.
+- The instruction asks the model to stay close to the cited line and keep each year, number and role with its owner. On 24 test questions, one try each, answers with a fault fell from 11 to 6 (graded without knowing which version wrote them; one of the five was the retry below). Contradictions and swapped terms still happen, so students should open the citations.
+- When a Japanese question gets an answer that is mostly not Japanese, `lacksJapanese` in `src/ai/agent/index.ts` has the model write it once more. If that fails, the first answer stays. Questions that ask for another language are left alone.
 - Tool definitions stay in every request, because removing them changes the start of the prompt and forces the server to read all of it again.
 - Results leave out transcript times and blank lines, but keep the page's own line numbers. A search returns the lines around each hit, and a narrow read is widened, because the model otherwise answers from half of an explanation. A long read stops at a line boundary and says where to continue; a read of a whole page must go on while there is room. A page longer than that is answered from its first part, and the answer says so.
 - Pages are named by their short ref (S2). Page IDs also work.
+
+### Testing answers outside the app
+
+A run of the engine predicts the packaged app only when its requests are the same. Pass pages newest first, as the app does, and sort the JSON keys, because the desktop bridge (Rust `serde_json`) sorts them and tool definitions are part of the prompt. With both, 23 of 24 answers had the same words as the app. The first answer after the model starts can differ from later ones to the same question, so repeat a question before calling a change a fix.
 
 ## Summary API
 
