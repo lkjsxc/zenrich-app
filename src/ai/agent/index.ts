@@ -124,7 +124,18 @@ const IN_JAPANESE =
 /** A reply that speaks of the lectures. */
 const SPEAKS = /講義|資料|\blectures?\b/iu;
 /** Behind the last lines read, where the bundled model minds it most. */
-const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. An explanation or comparison takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. A question for one fact, such as a date or how far the course has got, takes one to three. Put the lines after every sentence, like [S2 L14]. In a quiz with one question at a time, only ask that question.)`;
+const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. An explanation or comparison takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. A question for one fact, such as a date or how far the course has got, takes one to three. Put the lines after every sentence, like [S2 L14].)`;
+const ONE = "(?<![\\d０-９十])[一1１][問つ]";
+const QUIZ = new RegExp(
+  `(?:クイズ|問題|出題).*${ONE}ずつ|${ONE}ずつ.*(?:クイズ|問題|出題|出して)|(?:クイズ|問題)を?${ONE}(?:だけ)?(?:出|お願|ちょうだい|ください)|${ONE}(?:だけ)?(?:出して|クイズ)|\\bquiz\\b.*\\bone\\b|\\bone\\b.*\\bquiz\\b`,
+  "iu",
+);
+/** Asks for a quiz one question at a time, not for problems explained. */
+export function asksOneQuestion(message: string) {
+  return QUIZ.test(message) && !/解説|説明|解き方|\bexplain\b/iu.test(message);
+}
+/** Told to be complete, it recited the answer and asked nothing (measured). */
+const ASK_NOW = `(Now ask the student one quiz question about these lines, or look up more. Your whole reply is that one question, ending with a question mark. Do not say the answer, do not explain, and wait for the student to reply.)`;
 
 function recent(history: ChatTurn[], limit: number) {
   let start = history.length;
@@ -473,7 +484,10 @@ export class StudyAgent {
             room -= JSON.stringify(reply.blocks).length;
             const share = Math.floor(room / reply.calls.length);
             if (share < 32) throw new Error("context_limit");
-            reminder = local && share > 1200 ? `\n\n${ANSWER_NOW}` : "";
+            reminder =
+              local && share > 1200
+                ? `\n\n${asksOneQuestion(message) ? ASK_NOW : ANSWER_NOW}`
+                : "";
             cap = Math.min(
               share - 16 - reminder.length,
               remaining && !local

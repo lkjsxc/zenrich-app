@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StudyTools } from "../src/ai/agent";
+import { asksOneQuestion, StudyTools } from "../src/ai/agent";
 import { bracketed, namesRef, withoutRefs } from "../src/ai/agent/review";
 
 const { materials } = new StudyTools({
@@ -39,6 +39,22 @@ describe("telling a course question from ordinary talk", () => {
     ])
       expect(asks(q), q).toBe(false);
     expect(asks("第3回を要約して", [])).toBe(false);
+  });
+  it("knows a quiz taken one question at a time", () => {
+    for (const q of [
+      "フランス革命の講義から、一問ずつクイズを出して",
+      "クイズを1問出して",
+      "Quiz me on this lecture, one question at a time",
+    ])
+      expect(asksOneQuestion(q), q).toBe(true);
+    for (const q of [
+      "クイズを10問出して",
+      "クイズを11問出して",
+      "1つ目の問題を解説して",
+      "問題を一つずつ説明して",
+      "この講義の問題点を一つ挙げて",
+    ])
+      expect(asksOneQuestion(q), q).toBe(false);
   });
   it("puts titles in place of short refs, but keeps citations", () => {
     expect(

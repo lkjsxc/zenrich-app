@@ -676,6 +676,18 @@ describe("bundled helper", () => {
     await new StudyAgent(localProvider).run("講義の要点を教えて", library);
     expect(request(0).chat.tool_choice).toBe("required");
   });
+  it("asks for one question alone behind the lines of a one-by-one quiz", async () => {
+    invoke
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(done("質量の単位は何ですか？"));
+    await new StudyAgent(localProvider).run(
+      "講義から一問ずつクイズを出して",
+      library,
+    );
+    const shown = request(1).chat.messages.at(-1).content;
+    expect(shown).toContain("Do not say the answer");
+    expect(shown).not.toContain("be complete");
+  });
   it("looks up instead of asking which lecture, and never shows a short ref", async () => {
     invoke
       .mockResolvedValueOnce(done("どの講義ですか？S1があります。"))
