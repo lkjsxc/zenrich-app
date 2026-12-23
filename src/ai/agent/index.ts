@@ -124,7 +124,7 @@ const IN_JAPANESE =
 /** A reply that speaks of the lectures. */
 const SPEAKS = /講義|資料|\blectures?\b/iu;
 /** Behind the last lines read, where the bundled model minds it most. */
-const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. Anything else takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. Put the lines after every sentence, like [S2 L14]. In a quiz with one question at a time, only ask that question.)`;
+const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. An explanation or comparison takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. A question for one fact, such as a date or how far the course has got, takes one to three. Put the lines after every sentence, like [S2 L14]. In a quiz with one question at a time, only ask that question.)`;
 
 function recent(history: ChatTurn[], limit: number) {
   let start = history.length;
