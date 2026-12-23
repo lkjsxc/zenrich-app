@@ -205,20 +205,12 @@ describe("Assistant chat on the study agent", () => {
       .mockResolvedValueOnce(answer.response);
     await render();
     expect(q(".chat-context")?.textContent).toContain(
-      "Starts from the open lecture (倫理 · 第5回)",
+      "Can open 倫理 · 第5回 and your other lectures",
     );
     await typeIn("撤回について");
     await press("Enter");
-    // The open lecture is read before the model starts, marked "auto".
-    await vi.waitFor(() =>
-      expect(q(".act-line")?.textContent).toContain(
-        "Read the open lecture · 第5回 講義 · L1–L5",
-      ),
-    );
-    expect(q(".act-tag")?.textContent).toBe("auto");
     await vi.waitFor(() =>
       expect(all(".act-line").map((l) => l.textContent)).toEqual([
-        expect.stringContaining("Read the open lecture"),
         expect.stringContaining("Found 1 match for “撤回”"),
         expect.stringContaining("Read 第5回 講義 · L3–L4"),
       ]),
@@ -255,7 +247,7 @@ describe("Assistant chat on the study agent", () => {
     expect(q(".chat-thinking summary")?.textContent).toBe("Thought process");
     // Done: the lookups fold into one line.
     expect(q(".activity-toggle")?.textContent).toBe(
-      "3 lookups · read 第5回 講義",
+      "2 lookups · read 第5回 講義",
     );
 
     await click(chips[0]);
@@ -452,14 +444,14 @@ describe("Assistant chat on the study agent", () => {
     focus.value = { label: "倫理 · 第9回", noteIds: [] };
     await render();
     expect(q(".chat-context p")?.textContent).toContain(
-      "The open lecture (倫理 · 第9回) is not in Library yet, so it looks up your 2 Library pages as needed.",
+      "倫理 · 第9回 is not in Library yet. Your 2 Library pages are opened when you ask about them.",
     );
     const preview = q(".agent-preview")!.textContent!;
     expect(preview).toContain("your 2 Library pages (archived pages excluded)");
     expect(preview).toContain("search_materials");
-    expect(preview).toContain("Use line citations");
+    expect(preview).toContain("Reply to what the student just said");
     expect(q(".footnote")?.textContent).toContain(
-      "the lines the assistant looks up in your 2 Library pages",
+      "what the assistant looks up in your 2 Library pages",
     );
   });
 });

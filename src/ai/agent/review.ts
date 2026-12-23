@@ -143,3 +143,18 @@ export function realign(
   }
   return out + source.slice(at);
 }
+
+/** Leaves out citations of lines that nobody read, and the space before them. */
+export function withoutUnread(
+  text: string,
+  materials: readonly Material[],
+  evidence: readonly Evidence[],
+) {
+  return splitCitations(text).replace(
+    new RegExp(String.raw`\s*(?:${citationPattern().source})`, "gi"),
+    (mark) =>
+      parseCitations(mark, materials, evidence).some((c) => c.verified)
+        ? mark
+        : "",
+  );
+}

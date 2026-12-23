@@ -562,7 +562,7 @@ describe("bundled helper", () => {
     },
   });
   const request = (i: number) => invoke.mock.calls[i][1].params;
-  it("offers the tools with the list of pages, then streams each snapshot once", async () => {
+  it("lists the pages in the instruction and leaves lookups to the model, then streams each snapshot once", async () => {
     invoke
       .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
       .mockResolvedValueOnce({ state: "running" })
@@ -578,9 +578,9 @@ describe("bundled helper", () => {
     );
     const { chat, system, maxTokens } = request(0);
     expect(chat.tools).toHaveLength(4);
-    expect(chat.messages[0].content).toContain("list_materials");
-    expect(chat.messages[0].content).toContain('"open":true');
-    expect(chat.messages[0].content).toContain('The student has "講義" open.');
+    expect(chat.tool_choice).toBe("auto");
+    expect(system).toContain("S1 | 自然 | 単位 | open now");
+    expect(system).toContain('The student has "講義" open.');
     // The page itself is read by the model's own call, not sent on a guess.
     expect(chat.messages[0].content).not.toContain("L2: 質量");
     expect(request(1).chat.messages.at(-1).content).toContain("L2: 質量");
@@ -617,7 +617,7 @@ describe("bundled helper", () => {
       .mockResolvedValueOnce(done("[S1 L200]"));
     const [a] = await new StudyAgent(localProvider).run("要約", long);
     expect([0, 1, 2].map((i) => request(i).chat.tool_choice)).toEqual([
-      "required",
+      "auto",
       "required",
       "auto",
     ]);
@@ -631,26 +631,59 @@ describe("bundled helper", () => {
     await new StudyAgent(localProvider).run("20行目", long);
     expect(request(1).chat.tool_choice).toBe("auto");
   });
-  it("answers thanks without looking anything up", async () => {
-    for (const [message, choice] of [
-      ["ありがとう！よくわかりました", "none"],
-      ["Thank you so much!", "none"],
-      ["ありがとう。C4植物は？", "required"],
-      ["なぜ？", "required"],
-    ] as const) {
-      invoke.mockReset();
-      invoke.mockResolvedValueOnce(done("はい"));
-      await new StudyAgent(localProvider).run(message, library);
-      expect(request(0).chat.tool_choice).toBe(choice);
-      expect(request(0).chat.messages[0].content.includes("list_mat")).toBe(
-        choice === "required",
-      );
-    }
+  it("answers small talk itself and remembers it, with nothing looked up", async () => {
+    const agent = new StudyAgent(localProvider);
+    invoke
+      .mockResolvedValueOnce(done("お疲れさま！"))
+      .mockResolvedValueOnce(done("カフェですね。"));
+    await agent.run("バイトで疲れた", library, { onEvent });
+    const [a] = await agent.run("どこか覚えてる？", library, { onEvent });
+    expect(a).toEqual({ text: "カフェですね。", citations: [] });
+    expect(types()).not.toContain("tool_start");
+    expect(types()).not.toContain("check");
+    expect(request(1).chat.messages.slice(0, 2)).toEqual([
+      { role: "user", content: "バイトで疲れた" },
+      { role: "assistant", content: "お疲れさま！" },
+    ]);
+    // The same start of the prompt, so the server need not read it again.
+    expect(request(1).system).toBe(request(0).system);
+  });
+  it("starts over with a lookup when a reply cites lines nobody read", async () => {
+    invoke
+      .mockResolvedValueOnce(done("単位はメートル [S1 L2]。"))
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(done("質量の単位 [S1 L2]"));
+    const agent = new StudyAgent(localProvider);
+    const [a] = await agent.run("単位は？", library, { onEvent });
+    expect([0, 1, 2].map((i) => request(i).chat.tool_choice)).toEqual([
+      "auto",
+      "required",
+      "auto",
+    ]);
+    expect(a.text).toBe("質量の単位 [S1 L2]");
+    expect(a.citations[0].verified).toBe(true);
+    const steps = events.filter((e) => e.type === "text_delta");
+    expect(steps.at(-1)!.step).toBeGreaterThan(steps[0].step);
+    // A follow-up may cite what was read before, until the page changes.
+    invoke.mockResolvedValueOnce(done("質量の単位 [S1 L2]"));
+    const [b] = await agent.run("もう一度", library);
+    expect(b.citations[0].verified).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  });
+  it("shows no citation when nothing was read", async () => {
+    vi.stubGlobal("window", {});
+    reply(answer("メートルです [S1 L2]。詳しくは [S9]。"));
+    const [a] = await new StudyAgent(p).run("単位は？", library);
+    expect(a).toEqual({ text: "メートルです。詳しくは。", citations: [] });
+    // A service is told how many pages there are, not what they are called.
+    const system = body(0).messages[0].content;
+    expect(system).toContain("library has 1 page.");
+    expect(system).not.toContain(note.title);
   });
   it("lets a repeated lookup recover and answers after the last round", async () => {
     invoke
-      .mockResolvedValueOnce(fn("a", "list_materials", {}))
       .mockResolvedValueOnce(fn("b", "search_materials", { query: "質量" }))
+      .mockResolvedValueOnce(fn("a", "search_materials", { query: "質量" }))
       .mockResolvedValueOnce(fn("c", "read_material", { noteId: "S1" }))
       .mockResolvedValueOnce(fn("d", "read_material", { noteId: "S1" }))
       .mockResolvedValueOnce(
@@ -658,7 +691,7 @@ describe("bundled helper", () => {
       )
       .mockResolvedValueOnce(done("[S1 L3]"));
     const [a] = await new StudyAgent(localProvider).run("a", library);
-    expect(request(1).chat.messages.at(-1).content).toContain(
+    expect(request(2).chat.messages.at(-1).content).toContain(
       "You already have this result",
     );
     expect(invoke).toHaveBeenCalledTimes(6);

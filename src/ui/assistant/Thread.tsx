@@ -195,7 +195,7 @@ function doing(turn: Turn, notes: ReadonlyMap<string, ChatNote>) {
   if (turn.draft) return "Writing…";
   if (turn.thinking) return "Thinking…";
   if (last?.kind === "steer") return "Taking your correction into account…";
-  return turn.steps.length ? "Deciding what to read next…" : "Starting…";
+  return turn.steps.length ? "Deciding what to read next…" : "Thinking…";
 }
 
 function Sources({
@@ -237,7 +237,7 @@ function Sources({
                     ? "Open these lines"
                     : state === "unknown"
                       ? "This reference does not match any page in scope"
-                      : "The assistant did not read these lines for this answer"
+                      : "The assistant did not read these lines in this conversation"
                 }
               >
                 <Mark size={14} aria-hidden="true" />
@@ -433,6 +433,9 @@ export const TurnView = memo(function TurnView({
                   {turn.startedAt && turn.endedAt
                     ? ` · ${Math.max(1, Math.round((turn.endedAt - turn.startedAt) / 1000))} s`
                     : ""}
+                  {!turn.answer.citations.length &&
+                    !tools.some((s) => s.result?.ranges.length) &&
+                    " · no lecture opened"}
                 </span>
               </div>
             </>

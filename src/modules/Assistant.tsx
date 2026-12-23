@@ -16,7 +16,6 @@ import { db, newNote } from "../core/db";
 import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
 import { useChatFocus } from "../ai/useChatFocus";
-import { isDesktop } from "../core/desktop-browser";
 import { agentInstruction, definitions } from "../ai/agent";
 import type { Provider } from "../core/schema";
 import {
@@ -42,17 +41,27 @@ const modes: { id: Mode; name: string }[] = [
   { id: "summarize", name: "Summarize" },
 ];
 
+// A starter is sent as the student's own message and sets the language of the
+// conversation, so it follows the language of their device.
 const starters = (focused: boolean) =>
-  focused
+  navigator.language.startsWith("ja")
     ? [
-        "Summarize this lecture in five points.",
-        "Quiz me on this lecture with three questions.",
-        "What should I remember for the report?",
+        focused
+          ? "この講義の要点を5つ教えて"
+          : "いちばん新しい講義の要点を教えて",
+        focused
+          ? "この講義から一問ずつクイズを出して"
+          : "今週の勉強の計画を一緒に考えて",
+        "なんだかやる気が出なくて…",
       ]
     : [
-        "Explain the key ideas of my latest lecture.",
-        "Help me test my understanding.",
-        "Help me outline a report.",
+        focused
+          ? "What are the five main points of this lecture?"
+          : "What are the main points of my latest lecture?",
+        focused
+          ? "Quiz me on this lecture, one question at a time."
+          : "Help me plan my studying this week.",
+        "I can't get motivated today.",
       ];
 
 export function Assistant() {
@@ -62,7 +71,7 @@ export function Assistant() {
     <>
       <PageTitle
         title="AI assistant"
-        description="Chat about your courses. The assistant looks up your lecture text itself and cites the exact lines it used."
+        description="Talk about anything. When it concerns your courses, the assistant opens your lectures itself and cites the exact lines it used."
         action={
           <button className="button secondary" onClick={() => go("settings")}>
             Configure AI
@@ -121,13 +130,13 @@ function AgentPreview({
         <p>
           <strong>Can read:</strong> your {pages.toLocaleString()} Library{" "}
           {pages === 1 ? "page" : "pages"} (archived pages excluded)
-          {focus ? `, starting with the open lecture (${focus})` : ""}
+          {focus ? `, including the open lecture (${focus})` : ""}
           {pinned.length ? ` and ${pinned.length} pinned` : ""}. Read-only: it
           cannot change, save or open anything.
         </p>
         <p>
-          <strong>How:</strong> the model decides which pages and lines to look
-          up while it answers, so the exact text it reads is known only
+          <strong>How:</strong> the model decides during the conversation
+          whether to look something up, so the exact text it reads is known only
           afterwards. Each answer lists every lookup and the lines returned.
         </p>
         <p>
@@ -233,14 +242,13 @@ function Chat() {
       <div className="chat-context">
         <Sparkles size={16} aria-hidden="true" />
         <p className="small">
-          <strong>Context: automatic.</strong>{" "}
-          {focus?.noteIds.length
-            ? `Starts from the open lecture (${focus.label}) and looks up your other ${usable.length === 1 ? "page" : "pages"} as needed.`
-            : focus
-              ? `The open lecture (${focus.label}) is not in Library yet, so it looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`
-              : isDesktop()
-                ? `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed. Open a lecture on ZEN Study to start from it.`
-                : `Looks up your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"} as needed.`}
+          {!usable.length
+            ? "Your Library has no lectures yet, so answers come from the model alone."
+            : focus?.noteIds.length
+              ? `Can open ${focus.label} and your other lectures when you ask about them.`
+              : focus
+                ? `${focus.label} is not in Library yet. Your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page is" : "pages are"} opened when you ask about them.`
+                : `Your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page is" : "pages are"} opened when you ask about them.`}
           {pinned.length > 0 && ` ${pinned.length} pinned.`}
         </p>
         <button
@@ -327,9 +335,8 @@ function Chat() {
           {!chat.entries.length && (
             <li className="chat-empty">
               <p>
-                Ask anything about your lectures. You can watch what the
-                assistant reads, steer it while it works, and open every cited
-                line.
+                Say hello, think something through, or bring up a lecture. It
+                remembers this conversation until you start a new session.
               </p>
               <div className="prompt-chips">
                 {starters(!!focus?.noteIds.length).map((q) => (
@@ -400,9 +407,7 @@ function Chat() {
           placeholder={
             busy
               ? "Steer this answer, or queue a follow-up…"
-              : focus
-                ? `Ask about ${focus.label}…`
-                : "Ask about your courses…"
+              : "Message the assistant…"
           }
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -475,7 +480,7 @@ function Chat() {
         )}
         <AiDestination
           ai={ai}
-          shares={`your message, recent turns and the lines the assistant looks up in your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`}
+          shares={`your message, recent turns, the name of the open lecture and what the assistant looks up in your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`}
         />
         <AgentPreview
           provider={p}
