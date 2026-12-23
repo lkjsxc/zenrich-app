@@ -543,6 +543,47 @@ describe("provider-specific tool replay", () => {
   });
 });
 
+describe("a lecture question to an outside model", () => {
+  const about = "講義の要点を教えて";
+  it.each([
+    ["openai", { tool_choice: "required" }],
+    ["responses", { tool_choice: "required" }],
+    ["anthropic", { tool_choice: { type: "any" } }],
+    ["gemini", { toolConfig: { functionCallingConfig: { mode: "ANY" } } }],
+  ] as const)("has to start with a lookup (%s)", async (protocol, demand) => {
+    const agent = new StudyAgent({ ...p, protocol });
+    reply(new Response("{}", { status: 401 }));
+    await expect(agent.run(about, library)).rejects.toThrow();
+    expect(body(0)).toMatchObject(demand);
+    reply(new Response("{}", { status: 401 }));
+    await expect(agent.run("おはよう", library)).rejects.toThrow();
+    for (const key of Object.keys(demand))
+      expect(body(1)).not.toHaveProperty(key);
+  });
+  it("is free again after the lookup", async () => {
+    reply(
+      call("read_material", { noteId: "S1" }),
+      answer("質量の単位 [S1 L2]"),
+    );
+    const [a] = await new StudyAgent(p).run(about, library);
+    expect(a.citations[0].verified).toBe(true);
+    expect(body(1)).not.toHaveProperty("tool_choice");
+  });
+  it("is asked again without the demand when the service refuses it", async () => {
+    reply(
+      new Response('{"error":"tool_choice required is not supported"}', {
+        status: 400,
+      }),
+      call("read_material", { noteId: "S1" }),
+      answer("質量の単位 [S1 L2]"),
+    );
+    const [a] = await new StudyAgent(p).run(about, library);
+    expect(body(1)).not.toHaveProperty("tool_choice");
+    expect(body(1).tools).toHaveLength(4);
+    expect(a.citations[0].verified).toBe(true);
+  });
+});
+
 describe("bundled helper", () => {
   beforeEach(() => vi.stubGlobal("window", { __TAURI_INTERNALS__: {} }));
   const done = (content: string) => ({

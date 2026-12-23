@@ -75,6 +75,15 @@ async function read(
 
 export class ToolsUnsupported extends Error {}
 
+/** How each protocol says that the reply has to call a tool. */
+function required(protocol: Provider["protocol"]) {
+  if (protocol === "gemini")
+    return { toolConfig: { functionCallingConfig: { mode: "ANY" } } };
+  return {
+    tool_choice: protocol === "anthropic" ? { type: "any" } : "required",
+  };
+}
+
 export function connect(
   provider: Provider,
   system: string,
@@ -88,11 +97,13 @@ export function connect(
   const signal = binding?.signal ?? parentSignal;
   const protocol = local ? "openai" : provider.protocol;
   let streaming = true;
+  /** Some services and thinking models refuse to be told to use a tool. */
+  let forcing = true;
   async function request(
     history: Message[],
     tools: boolean,
     emit: EmitDelta,
-    /** The reply must be a lookup. Only the bundled server is asked this. */
+    /** The reply must be a lookup. */
     lookUp = false,
   ): Promise<Reply> {
     signal.throwIfAborted();
@@ -119,7 +130,12 @@ export function connect(
     const base = body as Record<string, unknown>;
     while (true) {
       signal.throwIfAborted();
-      const config = { ...base, tools: chat.tools };
+      const force = tools && lookUp && forcing;
+      const config = {
+        ...base,
+        tools: chat.tools,
+        ...(force ? required(protocol) : {}),
+      };
       if (protocol === "gemini")
         Object.assign(config, { contents: chat.messages });
       else if (protocol === "responses")
@@ -157,6 +173,11 @@ export function connect(
         if (response.body)
           for await (const part of chunks(response, signal, 64000))
             detail += part;
+        // Asked again without the demand, which the model is then free to miss.
+        if (force && status !== 404) {
+          forcing = false;
+          continue;
+        }
         if (
           tools &&
           /\btools?\b|function.call/i.test(detail) &&

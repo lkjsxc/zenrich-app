@@ -318,7 +318,11 @@ describe("study tools", () => {
       ...note,
       id,
       title: id,
-      body: [topic, "一", "二", "三", "四", "五", "六の終わり"].join("\n"),
+      body: [
+        topic,
+        ...Array.from({ length: 9 }, (_, i) => `${i}`.repeat(60) + "。"),
+        "六の終わり",
+      ].join("\n"),
     });
     const search = async (notes: ReturnType<typeof page>[]) =>
       (
@@ -332,6 +336,57 @@ describe("study tools", () => {
     expect(await search([one])).not.toContain("六の終わり");
     const both = await search([one, page("b", "葉緑体の復習")]);
     expect(both.match(/六の終わり/g)).toHaveLength(2);
+  });
+  it("reads on from a match to the example after it, in whole sentences, for a small context", async () => {
+    const lines = [
+      "前の話題です。",
+      ...Array.from(
+        { length: 12 },
+        (_, i) => `前置き${i}` + "あ".repeat(30) + "。",
+      ),
+      "弾力性とは変化の比です。",
+      "値段が変わったときに",
+      "どれだけ売れ方が",
+      "変わるかを見ます。",
+      "例えば喫茶店で値上げを",
+      "したとします。",
+      "売れる数は二割減りました。",
+      ...Array.from(
+        { length: 40 },
+        (_, i) => `次の話題${i}` + "い".repeat(30) + "。",
+      ),
+    ];
+    const run = async (compact: boolean, limit?: number) =>
+      new StudyTools(
+        { notes: [page("e", "経済", "需要", lines.join("\n"))] },
+        undefined,
+        compact,
+      ).execute("search_materials", { query: "弾力性" }, signal, limit);
+    const { text, ranges } = await run(true);
+    expect(text).toContain("売れる数は二割減りました。");
+    expect(text).not.toContain("前置き5");
+    expect(text).not.toContain("次の話題15");
+    expect(ranges).toHaveLength(1);
+    expect(lines[ranges[0].endLine - 1]).toMatch(/。$/);
+    expect(lines[ranges[0].startLine - 2]).toMatch(/。$/);
+    // A tight limit still keeps the match itself.
+    expect((await run(true, 160)).text).toContain("弾力性とは");
+    // An outside model reads on by itself.
+    expect((await run(false)).ranges).toEqual([
+      { noteId: "e", startLine: 14, endLine: 14 },
+    ]);
+  });
+  it("bounds what many matches grow to together", async () => {
+    const body = Array.from({ length: 300 }, (_, i) =>
+      i % 20 ? `説明${i}` + "う".repeat(40) + "。" : "弾力性の話です。",
+    ).join("\n");
+    const { text } = await new StudyTools(
+      { notes: [page("m", "経済", "需要", body)] },
+      undefined,
+      true,
+    ).execute("search_materials", { query: "弾力性" }, signal, 6000);
+    expect(text.match(/弾力性の話/g)).toHaveLength(12);
+    expect(text.length).toBeLessThan(3600);
   });
   it("finds an abbreviation among words the materials do not use", async () => {
     const memory = {
