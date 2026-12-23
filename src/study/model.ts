@@ -72,6 +72,8 @@ export const checkpointSchema = z
     reconcilePhase: checkpointPhase.optional(),
     target: z.string().max(300).default(""),
     materialUrl: z.string().max(1000).default(""),
+    /** The video whose page was reloaded because its player was stuck. */
+    reloaded: z.string().max(1000).default(""),
     completed: z.number().int().min(0).max(MAX_MATERIALS),
     skipped: z.number().int().min(0).max(MAX_MATERIALS),
     attempts: z.number().int().min(0).max(MAX_ATTEMPTS),
@@ -143,6 +145,7 @@ export function newRun(plan: RunPlan): RunRecord {
       phase: plan.scope === "course" ? "discovering" : "ready",
       target: "",
       materialUrl: "",
+      reloaded: "",
       completed: 0,
       skipped: 0,
       attempts: 0,

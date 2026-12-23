@@ -205,6 +205,198 @@ async function finish(runner: CourseRunner, run: Promise<void>) {
   await run;
 }
 afterEach(() => vi.useRealTimers());
+/** A player on a simulated clock. `stuck` says it plays without moving. */
+function player(
+  options: {
+    readyAfter?: number;
+    refusals?: number;
+    stuck?: boolean;
+    /** What frees a stuck clock. */
+    freedBy?: "pause" | "seek";
+    freezeAt?: number;
+    length?: number;
+    onEnded?: () => void;
+  } = {},
+) {
+  const opened = Date.now(),
+    length = options.length ?? 10;
+  let refusals = options.refusals ?? 0,
+    stuck = !!options.stuck,
+    froze = false,
+    time = 0;
+  const seeks: number[] = [];
+  const video = {
+    ended: false,
+    paused: true,
+    error: null as unknown,
+    currentSrc: "blob:lecture",
+    playbackRate: 1,
+    get readyState() {
+      return Date.now() - opened >= (options.readyAfter ?? 0) ? 4 : 0;
+    },
+    get currentTime() {
+      return time;
+    },
+    set currentTime(value: number) {
+      seeks.push(value - time);
+      time = value;
+      if (options.freedBy === "seek") stuck = false;
+    },
+    play: vi.fn(async () => {
+      if (refusals-- > 0) throw new Error("NotAllowedError");
+      video.paused = false;
+    }),
+    pause: vi.fn(() => {
+      video.paused = true;
+      if (options.freedBy === "pause") stuck = false;
+    }),
+  };
+  const timer = setInterval(() => {
+    if (video.paused || stuck || video.readyState < 3) return;
+    time += 0.25;
+    if (options.freezeAt && !froze && time >= options.freezeAt)
+      froze = stuck = true;
+    if (time >= length) {
+      video.ended = true;
+      clearInterval(timer);
+      options.onEnded?.();
+    }
+  }, 250);
+  return { video, seeks, element: video as unknown as HTMLVideoElement };
+}
+describe("starting a lecture video", () => {
+  /** Each opening of the material, and each page load, gets the next player. */
+  function lecture(...players: Parameters<typeof player>[0][]) {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.record.checkpoint.labels = ["Practice"];
+    const made: ReturnType<typeof player>[] = [];
+    f.open.mockImplementation(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/1",
+      });
+      const p = player({
+        ...players[Math.min(made.length, players.length - 1)],
+        onEnded: () =>
+          f.d.window.document.querySelector("li")!.append("視聴済み"),
+      });
+      made.push(p);
+      f.setObservation({ kind: "video", video: p.element });
+    });
+    const navigate = vi.spyOn(f.dom, "navigate").mockImplementation((path) => {
+      f.setObservation({ kind: "list" });
+      f.d.reconfigure({ url: `https://www.nnn.ed.nico${path}` });
+    });
+    return { ...f, made, navigate };
+  }
+  const done = (f: ReturnType<typeof lecture>) => {
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.completed).toBe(1);
+    expect(f.made.every((p) => p.video.playbackRate === 1)).toBe(true);
+    f.d.window.close();
+  };
+  it("waits for a player that is ready late", async () => {
+    const f = lecture({ readyAfter: 45000 });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.navigate).not.toHaveBeenCalled();
+    expect(f.made[0].seeks).toEqual([]);
+    done(f);
+  });
+  it("asks again when the player refuses the first play", async () => {
+    const f = lecture({ refusals: 2 });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.made[0].video.play).toHaveBeenCalledTimes(3);
+    expect(f.navigate).not.toHaveBeenCalled();
+    done(f);
+  });
+  it.each(["pause", "seek"] as const)(
+    "frees a player that says it plays but does not move, by %s",
+    async (freedBy) => {
+      const f = lecture({ stuck: true, freedBy });
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.navigate).not.toHaveBeenCalled();
+      // Never a noticeable jump, and none when pause and play were enough.
+      expect(f.made[0].seeks).toHaveLength(freedBy === "seek" ? 1 : 0);
+      for (const jump of f.made[0].seeks) expect(jump).toBeCloseTo(0.1);
+      done(f);
+    },
+  );
+  it("does not take the page's own first seek for playback", async () => {
+    const f = lecture({ stuck: true, freedBy: "pause" });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(700);
+    f.made[0].video.currentTime = 0.1;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.runner.record!.checkpoint.message).toContain("Waiting for the");
+    await finish(f.runner, run);
+    done(f);
+  });
+  it("frees a video that freezes in the middle and keeps its place", async () => {
+    const f = lecture({ freezeAt: 5, freedBy: "seek" });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.made).toHaveLength(1);
+    expect(f.made[0].seeks).toHaveLength(1);
+    expect(f.made[0].seeks[0]).toBeCloseTo(0.1);
+    expect(f.navigate).not.toHaveBeenCalled();
+    done(f);
+  });
+  it("reloads the page once for a stuck player, then plays", async () => {
+    const f = lecture({ stuck: true }, {});
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
+    expect(f.saved()).toMatchObject({
+      status: "running",
+      checkpoint: {
+        phase: "navigating",
+        target: "/courses/1/chapters/1",
+        reloaded: "/courses/1/chapters/1/movie/1",
+      },
+    });
+    // The loaded page's runner continues from the stored record.
+    const list = f.d.window.document.body.innerHTML;
+    f.d.window.document.body.innerHTML = "";
+    setTimeout(() => (f.d.window.document.body.innerHTML = list), 3000);
+    const stored = runRecordSchema.parse(JSON.parse(JSON.stringify(f.saved())));
+    await finish(f.runner, f.runner.run(stored));
+    expect(f.navigate).toHaveBeenCalledOnce();
+    expect(f.made).toHaveLength(2);
+    expect(f.saved().checkpoint.reloaded).toBe("");
+    done(f);
+  });
+  it.each([
+    [{ stuck: true }, "said it was playing, but the video did not move"],
+    [{ refusals: Infinity }, "refused to start"],
+    [{ readyAfter: Infinity }, "did not load"],
+  ])(
+    "pauses with what happened when a reload does not help: %j",
+    async (options, reason) => {
+      const f = lecture(options);
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.saved().checkpoint.message).toContain(reason);
+      expect(f.saved().status).toBe("running");
+      await finish(f.runner, f.runner.run(f.saved()));
+      expect(f.navigate).toHaveBeenCalledOnce();
+      expect(f.saved().status).toBe("paused");
+      expect(f.saved().checkpoint.message).toContain(reason);
+      expect(f.saved().checkpoint.message).toContain("did not help");
+      expect(f.saved().checkpoint.completed).toBe(0);
+      f.d.window.close();
+    },
+  );
+  it("leaves a pause the student made alone", async () => {
+    const f = lecture({});
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(4000);
+    f.made[0].video.paused = true;
+    const asked = f.made[0].video.play.mock.calls.length;
+    await finish(f.runner, run);
+    expect(f.made[0].video.play).toHaveBeenCalledTimes(asked);
+    expect(f.navigate).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toContain("Playback was paused");
+    f.d.window.close();
+  });
+});
 describe("course continuation and checkpoints", () => {
   it("reconciles a stale checkpoint with the current reordered list and official completion", async () => {
     vi.useFakeTimers();

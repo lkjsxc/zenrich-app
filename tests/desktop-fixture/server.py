@@ -66,10 +66,26 @@ new MutationObserver(() => {
     if (!f.dataset.poisoned) { f.dataset.poisoned = "1"; f.addEventListener("load", () => poison(f.contentWindow)); }
 }).observe(document.getElementById("material"), {childList: true, subtree: true});
 </script>"""
+# A player that says it is playing while its clock stands still. The first page
+# load never recovers, so the run must reload the page; on the second one the
+# clock moves again after a pause, so pausing and playing must be enough.
+STUCK = """<script>
+new MutationObserver(() => {
+  for (const f of document.getElementsByTagName("iframe"))
+    if (!f.dataset.stuck) { f.dataset.stuck = "1"; f.addEventListener("load", () => {
+      const v = f.contentDocument.getElementsByTagName("video")[0];
+      if (!v || sessionStorage.stuck === "freed") return;
+      const again = sessionStorage.stuck === "reload";
+      sessionStorage.stuck = "reload";
+      v.playbackRate = 0;
+      v.addEventListener("pause", () => { if (again) { v.playbackRate = 1; sessionStorage.stuck = "freed"; } });
+    }); }
+}).observe(document.getElementById("material"), {childList: true, subtree: true});
+</script>"""
 def chapter():
     html = (COMPANION / "study.html").read_text(encoding="utf-8")
     page = '<script src="/companion/study-page.js"></script>'
-    html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON)
+    html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON + STUCK)
     assert page in html, "synthetic Study page changed"
     if MISLEADING:
         row = '<li><button>Four-choice practice</button></li>'

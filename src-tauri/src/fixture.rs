@@ -165,7 +165,8 @@ const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promis
 /// answer once on the synthetic page; the run then finishes. When local AI
 /// always fails, an extra quiz comes first and the fallback pick gets it wrong:
 /// the run records it, does not submit it again and goes on. The page world
-/// tampers with play() and querySelectorAll and never sees the runner.
+/// tampers with play() and querySelectorAll and never sees the runner. The
+/// player is stuck twice: the run reloads the page, then pauses and plays.
 fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     main.eval(LECTURE).map_err(|_| "seed lecture")?;
     if wait(main, "JSON.stringify(window.__seeded)")? != true {
@@ -260,12 +261,13 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let seen = evaluate(
         &tab,
-        "JSON.stringify({runner:typeof window.__zenrichRunner,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
+        "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
     // Each answer is checked once by the page. The run above counts only a
     // 合格 result as completed; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
+        || seen["stuck"] != "freed"
         || seen["counts"] != format!("Submissions: {quizzes}")
         || seen["watched"] != "視聴済み"
         || seen["path"] != "/courses/1/chapters/2"

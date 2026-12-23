@@ -44,6 +44,18 @@ export async function questionHash(quiz: Quiz) {
     .join("");
 }
 type Save = (record: RunRecord) => Promise<RunRecord>;
+/** A clock that stands still this long, with data loaded, gets one nudge. */
+const STILL_MS = 5000;
+/** Nudges before a loaded video that does not move counts as stuck. */
+const NUDGES = 3;
+/** How long a player may refuse to start. */
+const REFUSED_MS = 30000;
+/** How long a player may wait for data. */
+const LOADING_MS = 60000;
+const clock = (time: number) => {
+  const seconds = Math.floor(time);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
 export class CourseRunner {
   private abort?: AbortController;
   private video?: HTMLVideoElement;
@@ -88,6 +100,120 @@ export class CourseRunner {
     );
     this.update(record, this.running);
   }
+  /**
+   * Play the open video to its end at normal speed. Returns why it could not
+   * be played, or nothing once it ended. A player can say it is playing while
+   * its clock stands still (WebKit, when play follows the page's own first
+   * seek), so only a clock that keeps moving counts as playing. A pause made
+   * after playback began is the student's and ends the run.
+   */
+  private async play(
+    first: HTMLVideoElement,
+    observe: () => Observation,
+    signal: AbortSignal,
+  ): Promise<string | undefined> {
+    let video = first,
+      started = false,
+      accepted = false,
+      pending = false,
+      request = 0,
+      asked = 0,
+      time = 0,
+      moves = 0,
+      nudges = 0,
+      waited = 0,
+      still = 0,
+      last = Date.now();
+    const ask = () => {
+      const mine = ++request;
+      pending = true;
+      accepted = false;
+      asked = Date.now();
+      const settle = (ok: boolean) => {
+        if (mine !== request) return;
+        pending = false;
+        accepted = ok;
+      };
+      video.play().then(
+        () => settle(true),
+        () => settle(false),
+      );
+    };
+    const begin = (next: HTMLVideoElement) => {
+      this.video = video = next;
+      time = video.currentTime;
+      moves = nudges = waited = still = 0;
+      ask();
+    };
+    begin(first);
+    for (;;) {
+      await delay(500, signal);
+      // Time asleep or throttled in the background is not time spent stuck.
+      const passed = Math.min(Date.now() - last, 2000);
+      waited += passed;
+      last = Date.now();
+      const current = observe();
+      if (current.kind !== "video" || current.video !== video) {
+        // Study may still be building its player before the video starts.
+        if (started || !["video", "loading"].includes(current.kind))
+          throw new Error(
+            "The player changed. Resume after checking this material.",
+          );
+        if (current.kind === "video") begin(current.video);
+        else if (waited >= LOADING_MS) return "The video did not load.";
+        continue;
+      }
+      if (video.ended) return;
+      if (video.error)
+        return started
+          ? `The player reported an error at ${clock(time)}.`
+          : "The player reported an error and did not start the video.";
+      // One change can be a seek; two in a row are playback.
+      moves = video.currentTime === time ? 0 : moves + 1;
+      time = video.currentTime;
+      if (moves > 1) {
+        started = accepted = true;
+        pending = false;
+        request++;
+        nudges = waited = still = 0;
+        const c = this.record!.checkpoint;
+        c.message = `Playing ${clock(time)} · normal playback. Stop pauses the video.`;
+        this.update(this.record!, true);
+      }
+      if (video.paused) {
+        if (accepted)
+          throw new Error("Playback was paused. Resume when ready.");
+        if (waited >= REFUSED_MS)
+          return "The player refused to start the video.";
+        if (!pending && Date.now() - asked >= 2000) ask();
+        continue;
+      }
+      // HAVE_FUTURE_DATA: below it the player is still loading.
+      if (video.readyState < 3) {
+        still = 0;
+        if (waited >= LOADING_MS)
+          return started
+            ? `The video stopped loading at ${clock(time)}.`
+            : "The video did not load.";
+        continue;
+      }
+      still += passed;
+      if (still < STILL_MS) continue;
+      still = 0;
+      if (nudges >= NUDGES)
+        return started
+          ? `The video stopped moving at ${clock(time)}.`
+          : "The player said it was playing, but the video did not move.";
+      nudges++;
+      if (nudges === 1) video.pause();
+      else {
+        // A tenth of a second, as Study's own player seeks when it opens.
+        video.currentTime = time + 0.1;
+        time = video.currentTime;
+      }
+      ask();
+    }
+  }
   async run(input: RunRecord, reconcile = false) {
     if (this.running) return;
     this.record = structuredClone(input);
@@ -131,11 +257,10 @@ export class CourseRunner {
     };
     // The quiz re-renders while Study saves a selection; read it once settled.
     const settled = () => until((s) => s.kind !== "loading", 30000);
-    const pace = async () => {
-      if (c.nextActionAt > Date.now())
-        await this.persist(
-          "Waiting between page actions to avoid rapid requests. Stop cancels this wait.",
-        );
+    const pace = async (
+      message = "Waiting between page actions to avoid rapid requests. Stop cancels this wait.",
+    ) => {
+      if (c.nextActionAt > Date.now()) await this.persist(message);
       while (c.nextActionAt > Date.now()) {
         guard();
         await delay(Math.min(1000, c.nextActionAt - Date.now()), signal);
@@ -174,15 +299,18 @@ export class CourseRunner {
     const navigate = async (
       target: string,
       phase: "discovering" | "navigating",
+      message?: string,
     ) => {
       c.target = target;
       c.phase = phase;
-      await this.persist("Opening the saved course page…");
-      await pace();
+      await this.persist(message ?? "Opening the saved course page…");
+      await pace(message);
       this.dom.navigate(target);
     };
     try {
       guard();
+      // The student's own Resume may reload a stuck video's page once more.
+      if (reconcile) c.reloaded = "";
       // An explicit resume reconciles the saved chapter against Study's visible
       // list. Persist the original phase before navigating so an interrupted
       // quiz submission can only ever be inspected, never sent again.
@@ -478,16 +606,19 @@ export class CourseRunner {
         );
         if (chapterIndex < 0)
           throw new Error("This chapter is not part of the saved course plan.");
-        if (!c.labels.length) {
-          if (this.dom.scope())
-            throw new Error(
-              "Close the material and resume from its chapter list.",
-            );
+        // A page that was just loaded shows its list a moment later.
+        if (!this.dom.scope()) {
           const end = Date.now() + 30000;
           while (!lessons(this.dom.doc).length && Date.now() < end) {
             guard();
             await delay(500, signal);
           }
+        }
+        if (!c.labels.length) {
+          if (this.dom.scope())
+            throw new Error(
+              "Close the material and resume from its chapter list.",
+            );
           c.labels = lessons(this.dom.doc).map((l) => l.label);
           if (!c.labels.length)
             throw new Error(
@@ -751,53 +882,22 @@ export class CourseRunner {
         if (o.kind === "video") {
           c.phase = "playing";
           await this.persist("Waiting for the official player to begin…");
-          const video = o.video;
-          this.video = video;
-          let playTimer: ReturnType<typeof setTimeout> | undefined;
-          try {
-            await Promise.race([
-              video.play(),
-              new Promise<never>((_, reject) => {
-                playTimer = setTimeout(
-                  () =>
-                    reject(
-                      new Error(
-                        "The official player has not started. Check its authentication or playback message, then resume.",
-                      ),
-                    ),
-                  30000,
-                );
-              }),
-            ]);
-          } finally {
-            clearTimeout(playTimer);
-          }
-          guard();
-          let time = video.currentTime,
-            changed = Date.now();
-          while (!video.ended) {
-            await delay(500, signal);
-            const current = observe();
-            if (current.kind !== "video" || current.video !== video)
+          const problem = await this.play(o.video, observe, signal);
+          if (problem) {
+            if (c.reloaded === path)
               throw new Error(
-                "The player changed. Resume after checking this material.",
+                `${problem} Reloading the page did not help. Try playing it on the page, then resume.`,
               );
-            if (video.error)
-              throw new Error("The video reported a playback error.");
-            if (video.paused && !video.ended)
-              throw new Error("Playback was paused. Resume when ready.");
-            if (video.currentTime !== time) {
-              const seconds = Math.floor(video.currentTime);
-              c.message = `Playing ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} · normal playback. Stop pauses the video.`;
-              this.update(r, true);
-              time = video.currentTime;
-              changed = Date.now();
-            }
-            if (Date.now() - changed > 60000)
-              throw new Error(
-                "Playback stalled. Check the connection and resume.",
-              );
+            // A fresh page gives the material a new player. Once only.
+            c.reloaded = path;
+            await navigate(
+              c.chapter,
+              "navigating",
+              `${problem} Reloading the page once…`,
+            );
+            return;
           }
+          c.reloaded = "";
           this.video = undefined;
           c.phase = "video-ended";
           await this.persist("Video ended. Waiting for official completion…");
