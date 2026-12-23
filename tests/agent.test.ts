@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StudyAgent, type AgentEvent } from "../src/ai/agent";
+import { lacksJapanese, StudyAgent, type AgentEvent } from "../src/ai/agent";
 import { localProvider } from "../src/ai/local-provider";
 import type { Provider } from "../src/core/schema";
 
@@ -664,6 +664,59 @@ describe("bundled helper", () => {
     expect(invoke).toHaveBeenCalledTimes(6);
     expect(a.citations[0].verified).toBe(true);
     expect(http).not.toHaveBeenCalled();
+  });
+  it("asks once more for Japanese when a Japanese question got none", async () => {
+    const english = "Mass is the amount of matter in a body [S1 L2].";
+    const read = fn("a", "read_material", { noteId: "S1" });
+    const ask = async (q: string, ...replies: object[]) => {
+      invoke.mockReset();
+      events.length = 0;
+      invoke.mockResolvedValueOnce(read);
+      for (const reply of replies) invoke.mockResolvedValueOnce(reply);
+      const [a] = await new StudyAgent(localProvider).run(q, library, {
+        onEvent,
+      });
+      return a;
+    };
+    const a = await ask(
+      "質量とは？",
+      done(english),
+      done("質量は物質の量です [S1 L2]。"),
+    );
+    expect(a.text).toBe("質量は物質の量です [S1 L2]。");
+    expect(a.citations[0].verified).toBe(true);
+    const { messages, tool_choice } = request(2).chat;
+    expect(tool_choice).toBe("none");
+    expect(messages.at(-2)).toEqual({ role: "assistant", content: english });
+    expect(messages.at(-1).content).toContain("日本語で");
+    // The second answer replaces the first on screen.
+    const steps = events.filter((e) => e.type === "text_delta");
+    expect(steps.at(-1)!.step).toBeGreaterThan(steps[0].step);
+    // Asked once only, and a failed second try keeps the first answer.
+    expect((await ask("質量とは？", done(english), done(english))).text).toBe(
+      english,
+    );
+    expect(invoke).toHaveBeenCalledTimes(3);
+    const failed = { state: "error", error: "Local inference failed." };
+    expect((await ask("質量とは？", done(english), failed)).text).toBe(english);
+    expect((await ask("What is mass?", done(english))).text).toBe(english);
+  });
+  it("knows which answers lack Japanese", () => {
+    const english = "It picks up moisture over the warm sea [S4 L5].";
+    expect(lacksJapanese("なぜ雪が多い？", english)).toBe(true);
+    expect(lacksJapanese("なぜ？", english + " It is 「交絡因子」.")).toBe(
+      true,
+    );
+    for (const [q, a] of [
+      ["式は？", "E = mc^2 [S1 L2]"],
+      ["だれ？", "John von Neumann"],
+      ["違いは？", "DNA と RNA は糖が違います。"],
+      ["英語で説明して", english],
+      ["コードは？", "```\nfor item in list of all names\n```"],
+      ["What is snow?", english],
+      ["什么是雪?", english],
+    ])
+      expect(lacksJapanese(q, a), q).toBe(false);
   });
   it("cancels the active job when aborted mid-stream without a cloud retry", async () => {
     const agent = new StudyAgent(localProvider);

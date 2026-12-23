@@ -4,7 +4,7 @@ import { parseCitations, type Citation, type Evidence } from "../citations";
 import { isLocalProvider } from "../local-provider";
 import { systemPrompt } from "../providers";
 import { StudyTools, type ToolResult, type Library } from "./materials";
-import type { Call, Delta, Reply } from "./protocol";
+import type { Call, Delta, Message, Reply } from "./protocol";
 import { runStudyLoop } from "./pi";
 import { realign } from "./review";
 import { connect, ToolsUnsupported } from "./transport";
@@ -87,6 +87,26 @@ const PLEASANTRIES =
 /** Only thanks or a greeting: nothing to look up. */
 const isPleasantry = (message: string) =>
   !message.replace(PLEASANTRIES, "").replace(/[^\p{L}\p{N}]/gu, "");
+
+const OTHER_LANGUAGE =
+  /(?:英|中国|韓国|[ァ-ヶー]{2,})語(?:で|に|訳)|英訳|英文|\bin English\b/iu;
+/** A question in Japanese whose answer came in another language. */
+export function lacksJapanese(question: string, answer: string) {
+  if (!/[ぁ-ゖァ-ヺ]/.test(question) || OTHER_LANGUAGE.test(question))
+    return false;
+  const prose = answer
+    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|\[[^\]\n]*\]/g, " ")
+    // Course words quoted in an English sentence do not make it Japanese.
+    .replace(/「[^」\n]*」/g, " ");
+  const words = prose.match(/\p{Script=Latin}{2,}/gu)?.length ?? 0;
+  const japanese =
+    prose.match(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu)
+      ?.length ?? 0;
+  // A name, a number or a formula alone is a fine answer in any language.
+  return words >= 5 && japanese < words;
+}
+const IN_JAPANESE =
+  "Write your whole answer again in Japanese (日本語で書き直してください). Keep names, formulas and quoted course text as they are, and keep the same [S2 L14] citations after the same sentences.";
 
 function recent(history: ChatTurn[], limit: number) {
   let start = history.length;
@@ -350,11 +370,16 @@ export class StudyAgent {
     let initialRequest = true;
     // The line where a read of a whole page stopped for lack of room.
     let resume = 0;
-    const draft = await runStudyLoop({
+    let step = 0;
+    let asked: Message[] = [];
+    let draft = await runStudyLoop({
       provider: this.provider,
       signal,
       seed: history,
-      emit,
+      emit: (event) => {
+        if ("step" in event) step = event.step;
+        emit(event);
+      },
       steer: () => {
         if (!this.steering.length) return;
         const text = this.steering.splice(0).join("\n");
@@ -366,6 +391,7 @@ export class StudyAgent {
         signal.throwIfAborted();
         // A rejected tool schema can add evidence after Pi snapshots the seed.
         transcript[prior.length] = history[prior.length];
+        asked = transcript;
         room =
           budget -
           transcript.reduce(
@@ -440,6 +466,29 @@ export class StudyAgent {
         return result;
       },
     });
+    // The note above asks for Japanese, and the bundled model still answered
+    // some Japanese questions in English (measured). Ask once, never twice.
+    if (local && lacksJapanese(pending.at(-1)!.text, draft))
+      try {
+        const again = await request(
+          [
+            ...asked,
+            { role: "assistant", text: draft },
+            { role: "user", text: IN_JAPANESE },
+          ],
+          false,
+          // A new step replaces the shown draft instead of adding to it.
+          (delta) => emit({ ...delta, step: step + 1 }),
+        );
+        if (
+          again.text.trim() &&
+          !lacksJapanese(pending.at(-1)!.text, again.text)
+        )
+          draft = again.text;
+      } catch {
+        // The first answer stands, unless the student pressed Stop.
+        signal.throwIfAborted();
+      }
     const text = local ? realign(draft, tools.materials, evidence) : draft;
     const citations = parseCitations(text, tools.materials, evidence);
     emit({ type: "citations_update", citations });
