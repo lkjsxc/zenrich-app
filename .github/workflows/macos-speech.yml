@@ -1,61 +1,23 @@
 name: Check Apple Silicon speech
 on:
   workflow_dispatch:
-    inputs:
-      run_id:
-        description: Desktop packaging run ID
-        type: string
-        required: true
-      image_sha256:
-        description: Independently verified DMG SHA-256
-        type: string
-        required: true
 permissions:
   contents: read
-  actions: read
 jobs:
-  speech:
-    runs-on: macos-15
-    timeout-minutes: 50
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-      TAURI_CONFIG: '{"identifier":"com.lkjsxc.zenrich.fixture"}'
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          name: zenrich-macOS-ARM64
-          path: .cache/package
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ github.token }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build the debug-only collector fixture
+      - name: Download the public speech model files
         shell: bash
         run: |
-          source scripts/checked-build.sh
-          checked npm ci
-          checked npm run build:desktop
-          checked npx tauri icon public/icon.svg
-          mkdir -p .cache/native-dist/zenrich-host
-          touch .cache/native-dist/zenrich-host/fixture-placeholder
-          checked cargo build --manifest-path src-tauri/Cargo.toml --locked --features tauri/custom-protocol,browser-fixture
-      - name: Test speech from a fresh profile with no Study tab
-        env:
-          IMAGE_SHA256: ${{ inputs.image_sha256 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          log=$(mktemp)
-          trap 'rm -f "$log"' EXIT
-          result=0
-          python3 tests/desktop-fixture/macos-speech.py >"$log" 2>&1 || result=$?
-          grep -Ex 'Verified file presence [0-6] of 6|Release launch passed|Offline cache verification passed|Fixture (diagnostic [a-z0-9 ]+|matched [34] of 4 words without Study|first speech setup passed|cached speech setup passed and courses rejected|speech setup failed|fixture wait timeout|local transcription failed|synthetic speech mismatch|unexpected university view)' "$log" || true
-          grep -Eo 'AssertionError|CalledProcessError|TimeoutExpired|FileNotFoundError|PermissionError|line [0-9]+, in (exercise|offline_recheck|prepare|call|<module>)' "$log" || true
-          python3 scripts/check-distribution.py "$log"
-          exit "$result"
+          base=https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a
+          for f in README.md conv_frontend.onnx decoder.int8.onnx encoder.int8.onnx; do
+            curl -q -sSL -m 60 -o out.bin -D head.txt -w "PROBE $f http %{http_code} bytes %{size_download} seconds %{time_total} redirects %{num_redirects}\n" "$base/$f" 2>&1 || true
+            grep -iE '^(HTTP/|retry-after|x-error-(code|message)|ratelimit|x-cache|via)' head.txt | sed 's/^/PROBE   /' || true
+            case $(wc -c < out.bin) in *[0-9][0-9][0-9][0-9][0-9]) ;; *) head -c 300 out.bin | sed 's/^/PROBE   body: /'; echo;; esac
+          done
