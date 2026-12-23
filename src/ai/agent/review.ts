@@ -158,3 +158,25 @@ export function withoutUnread(
         : "",
   );
 }
+
+/** Citations in brackets, or a page's short ref on its own. */
+const REF =
+  /\[[^\[\]\n]*\]|\s*[（(]\s*(S\d+)\s*[）)]|(?<![\p{Script=Latin}\d])(S\d+)(?![\p{Script=Latin}\d])(の(?=[「『]))?/gu;
+
+export function namesRef(text: string, materials: readonly Material[]) {
+  return [...text.matchAll(REF)].some(([, inside, bare]) =>
+    materials.some((m) => m.ref === (inside ?? bare)),
+  );
+}
+
+/** Short refs mean nothing to the student: the page's title takes their place. */
+export function withoutRefs(text: string, materials: readonly Material[]) {
+  return text.replace(
+    REF,
+    (raw, inside?: string, bare?: string, title?: string) => {
+      const page = materials.find((m) => m.ref === (inside ?? bare));
+      if (!page) return raw;
+      return inside || title ? "" : `「${page.note.title}」`;
+    },
+  );
+}

@@ -640,7 +640,6 @@ describe("bundled helper", () => {
     const [a] = await agent.run("どこか覚えてる？", library, { onEvent });
     expect(a).toEqual({ text: "カフェですね。", citations: [] });
     expect(types()).not.toContain("tool_start");
-    expect(types()).not.toContain("check");
     expect(request(1).chat.messages.slice(0, 2)).toEqual([
       { role: "user", content: "バイトで疲れた" },
       { role: "assistant", content: "お疲れさま！" },
@@ -668,6 +667,29 @@ describe("bundled helper", () => {
     invoke.mockResolvedValueOnce(done("質量の単位 [S1 L2]"));
     const [b] = await agent.run("もう一度", library);
     expect(b.citations[0].verified).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(4);
+  });
+  it("looks up first when the message asks about a lecture", async () => {
+    invoke
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(done("質量の単位 [S1 L2]"));
+    await new StudyAgent(localProvider).run("講義の要点を教えて", library);
+    expect(request(0).chat.tool_choice).toBe("required");
+  });
+  it("looks up instead of asking which lecture, and never shows a short ref", async () => {
+    invoke
+      .mockResolvedValueOnce(done("どの講義ですか？S1があります。"))
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(done("S1では質量を扱います [S1 L2]。"));
+    const [a] = await new StudyAgent(localProvider).run(
+      "ノートからクイズを出して",
+      library,
+    );
+    expect(request(1).chat.tool_choice).toBe("required");
+    expect(a.text).toBe("「単位」では質量を扱います [S1 L2]。");
+    invoke.mockResolvedValueOnce(done("S1はどうですか？"));
+    const [b] = await new StudyAgent(localProvider).run("何を書こう", library);
+    expect(b.text).toBe("「単位」はどうですか？");
     expect(invoke).toHaveBeenCalledTimes(4);
   });
   it("shows no citation when nothing was read", async () => {

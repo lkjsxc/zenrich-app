@@ -271,6 +271,57 @@ export class StudyTools {
     return [...this.pinned];
   }
   /** The page a model named by its ref (S2) or its id. */
+  /**
+   * Whether a message asks about something the lectures teach: it names a
+   * lecture, or it is a question about a term that comes up again and again in
+   * a few pages. The bundled model otherwise answers many of these from memory.
+   */
+  asksAbout(message: string) {
+    if (!this.materials.length) return false;
+    if (
+      /講義(?:で|の|から|って|を)|第\s*[\d０-９]+\s*回|\blecture(?:s|r|rs)?\b/iu.test(
+        message,
+      )
+    )
+      return true;
+    if (
+      !/[?？]|教えて|説明|まとめ|要約|比べ|とは|詳しく|\b(?:what|why|how|explain|compare|summari[sz]e)\b/iu.test(
+        message,
+      )
+    )
+      return false;
+    if (
+      this.materials.some(({ note }) => {
+        const course = note.course.replace(/(?:入門|概論|基礎|[ⅠⅡI\d]+)$/u, "");
+        return course.length >= 2 && message.includes(`${course}の`);
+      })
+    )
+      return true;
+    const few = Math.max(3, this.materials.length / 10);
+    return [
+      ...new Set(
+        message
+          .normalize("NFKC")
+          .match(
+            /[ァ-ヺー]{3,}|\p{Script=Han}{2,}|\p{Script=Latin}[\p{Script=Latin}\d-]{2,}/gu,
+          ),
+      ),
+    ].some((term) => {
+      if (
+        /^(?:テスト|レポート|クイズ|ノート|メール|今日|明日|昨日|最近|今回|前回|次回|大学|授業|先生|自分|問題|理由|意味|一番|時間|勉強|試験|内容|方法|関係|場合|英語|日本語)$/.test(
+          term,
+        )
+      )
+        return false;
+      const counts = this.materials
+        .map(({ note }) => note.body.normalize("NFKC").split(term).length - 1)
+        .filter(Boolean);
+      return (
+        counts.length <= few &&
+        counts.some((n) => n >= (term.length > 2 ? 2 : 3))
+      );
+    });
+  }
   find(id: string) {
     return (
       this.materials.find((m) => m.note.id === id) ??
