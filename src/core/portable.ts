@@ -35,19 +35,29 @@ export async function download(
   return true;
 }
 export async function createWorkspaceArchive() {
-  const [notes, tasks, cards, decks, media, archives] = await db.transaction(
-    "r",
-    [db.notes, db.tasks, db.cards, db.decks, db.media, db.courseArchives],
-    () =>
-      Promise.all([
-        db.notes.toArray(),
-        db.tasks.toArray(),
-        db.cards.toArray(),
-        db.decks.toArray(),
-        db.media.toArray(),
-        db.courseArchives.toArray(),
-      ]),
-  );
+  const [notes, tasks, cards, decks, media, archives, jobs] =
+    await db.transaction(
+      "r",
+      [
+        db.notes,
+        db.tasks,
+        db.cards,
+        db.decks,
+        db.media,
+        db.courseArchives,
+        db.transcriptionJobs,
+      ],
+      () =>
+        Promise.all([
+          db.notes.toArray(),
+          db.tasks.toArray(),
+          db.cards.toArray(),
+          db.decks.toArray(),
+          db.media.toArray(),
+          db.courseArchives.toArray(),
+          db.transcriptionJobs.toArray(),
+        ]),
+    );
   const data: Backup = {
     format: "zenrich",
     version: 3,
@@ -66,6 +76,9 @@ export async function createWorkspaceArchive() {
         files: [],
       })),
     })),
+    ...(jobs.length && {
+      transcriptionJobs: jobs.map(({ baseUrl, model, ...job }) => job),
+    }),
   };
   const entries: Record<string, Uint8Array> = {
     "workspace.json": strToU8(JSON.stringify(data)),
@@ -165,6 +178,7 @@ async function readWorkspace(file: File) {
   // Import is additive. Remap identifiers, never silently overwrite local work.
   const mediaToAdd: Media[] = [];
   const noteIds = new Map<string, string>();
+  const mediaIds = new Map<string, string>();
   const notes = data.notes.map((n) => {
     const mediaId = n.mediaId ? crypto.randomUUID() : undefined;
     if (n.mediaId && mediaId) {
@@ -176,6 +190,7 @@ async function readWorkspace(file: File) {
       const info = JSON.parse(
         strFromU8(files[`media/${n.mediaId}.json`] ?? strToU8("{}")),
       );
+      mediaIds.set(n.mediaId, mediaId);
       mediaToAdd.push({
         id: mediaId,
         name: typeof info.name === "string" ? info.name : "lecture",
@@ -223,10 +238,27 @@ async function readWorkspace(file: File) {
       noteId: item.noteId ? noteIds.get(item.noteId) : undefined,
     })),
   }));
+  // A job that has not saved a transcript yet has nothing to reconnect.
+  const jobs = (data.transcriptionJobs ?? []).flatMap((job) => {
+    const audioId = noteIds.get(job.audioId);
+    const mediaId = mediaIds.get(job.mediaId);
+    const transcriptId = noteIds.get(job.transcriptId);
+    return audioId && mediaId && transcriptId
+      ? [{ ...job, audioId, mediaId, transcriptId, baseUrl: "", model: "" }]
+      : [];
+  });
   let importedTaskCount = 0;
   await db.transaction(
     "rw",
-    [db.notes, db.tasks, db.cards, db.decks, db.media, db.courseArchives],
+    [
+      db.notes,
+      db.tasks,
+      db.cards,
+      db.decks,
+      db.media,
+      db.courseArchives,
+      db.transcriptionJobs,
+    ],
     async () => {
       // An additive restore must itself still fit in a restorable backup.
       if (
@@ -270,6 +302,7 @@ async function readWorkspace(file: File) {
       await db.cards.bulkAdd(cards);
       await db.media.bulkAdd(mediaToAdd);
       await db.courseArchives.bulkAdd(archives);
+      await db.transcriptionJobs.bulkAdd(jobs);
     },
   );
   return `Imported ${notes.length} notes, ${importedTaskCount} tasks, ${data.cards.length} review cards and ${archives.length} course collections. Existing Study deadlines were kept. Original course files remain on the source computer.`;

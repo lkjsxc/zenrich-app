@@ -226,6 +226,46 @@ describe("portable local data", () => {
     ).toBe(2);
     expect(await db.tasks.count()).toBe(3);
   });
+  it("keeps a recording connected to its transcript after a restore", async () => {
+    await db.transcriptionJobs.clear();
+    const audio = newNote({ title: "Talk", kind: "lecture", mediaId: "m" });
+    const transcript = newNote({ kind: "transcript", body: "Corrected text" });
+    await db.notes.bulkAdd([audio, transcript]);
+    await db.media.add({
+      id: "m",
+      name: "talk.wav",
+      type: "audio/wav",
+      blob: new Blob(["a"]),
+    });
+    await db.transcriptionJobs.add({
+      audioId: audio.id,
+      mediaId: "m",
+      transcriptId: transcript.id,
+      baseUrl: "https://speech.example/v1",
+      model: "speech",
+      nextSeconds: 60,
+      duration: 60,
+      complete: true,
+    });
+    const backup = await createWorkspaceArchive();
+    expect(new TextDecoder().decode(backup)).not.toContain("speech.example");
+    await Promise.all([
+      db.notes.clear(),
+      db.media.clear(),
+      db.transcriptionJobs.clear(),
+    ]);
+    await importWorkspace(
+      new File([backup.buffer as ArrayBuffer], "backup.zenrich"),
+    );
+    const notes = await db.notes.toArray();
+    const restored = notes.find((n) => n.kind === "lecture")!;
+    expect(await db.transcriptionJobs.get(restored.id)).toMatchObject({
+      mediaId: restored.mediaId,
+      transcriptId: notes.find((n) => n.kind === "transcript")!.id,
+      nextSeconds: 60,
+      complete: true,
+    });
+  });
   it("removes a note together with its derived index and media", async () => {
     const note = newNote({ mediaId: "m" });
     await db.notes.add(note);

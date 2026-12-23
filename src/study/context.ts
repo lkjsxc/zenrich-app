@@ -133,10 +133,9 @@ export async function prepareQuizContext(
           200,
         );
         // A changed attachment at the same index must not reuse the old extracted text.
-        if (
-          old &&
-          (old.sourceUrl !== sourceUrl || old.sourceIdentity !== sourceIdentity)
-        ) {
+        // Backups and the private collector may blank or shorten sourceUrl, so
+        // compare the identity, which covers the whole address.
+        if (old && old.sourceIdentity !== sourceIdentity) {
           archive.items = archive.items.filter(
             (i) => i.id !== id && !i.id.startsWith(id + "-a"),
           );

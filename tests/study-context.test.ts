@@ -6,6 +6,7 @@ import {
   resetWorkspaceData,
   updateSettings,
 } from "../src/core/db";
+import { createWorkspaceArchive, importWorkspace } from "../src/core/portable";
 import { testLocks } from "./helpers/locks";
 import { newRun } from "../src/study/model";
 import { DOCUMENT_EXTRACTION_VERSION } from "../src/core/document-formats";
@@ -175,6 +176,22 @@ it("reuses cached text and student edits; appends persistent extra notes", async
   expect(second.notes).toContain("My extra evidence");
   expect(second.notes.match(/My corrected lecture/g)).toHaveLength(1);
   expect(second.context.fingerprint).not.toBe(first.context.fingerprint);
+});
+it("still uses corrected lecture materials after a backup is restored", async () => {
+  await prepare();
+  const archive = (await db.courseArchives.toArray())[0];
+  archive.items[1].noteId = "handout";
+  await db.courseArchives.put(archive);
+  await db.notes.put(newNote({ id: "handout", body: "My corrected handout" }));
+  const backup = await createWorkspaceArchive();
+  await db.notes.clear();
+  await db.courseArchives.clear();
+  await importWorkspace(
+    new File([backup.buffer as ArrayBuffer], "backup.zenrich"),
+  );
+  const restored = await prepare();
+  expect(restored.notes).toContain("My corrected handout");
+  expect(runCollection).toHaveBeenCalledTimes(1);
 });
 it("does not substitute an older passed lecture when the nearest is incomplete", async () => {
   sections[1].passed = false;

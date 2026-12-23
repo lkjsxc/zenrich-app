@@ -86,6 +86,15 @@ export const captureSchema = z.object({
   site: z.enum(["study", "portal"]),
   deadline: date.optional(),
 });
+// The speech connection stays out of backups, like other provider settings.
+const transcriptionJobSchema = z.object({
+  audioId: id,
+  mediaId: id,
+  transcriptId: id,
+  nextSeconds: z.number().finite().nonnegative(),
+  duration: z.number().finite().nonnegative(),
+  complete: z.boolean(),
+});
 export const backupSchema = z.object({
   format: z.literal("zenrich"),
   version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
@@ -95,6 +104,7 @@ export const backupSchema = z.object({
   cards: z.array(cardSchema).max(maxCards),
   decks: z.array(deckSchema).max(maxDecks).optional(),
   courseArchives: z.array(courseArchiveSchema).max(10000).optional(),
+  transcriptionJobs: z.array(transcriptionJobSchema).max(10000).optional(),
 });
 export type Note = z.infer<typeof noteSchema>;
 export type Task = z.infer<typeof taskSchema>;

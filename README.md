@@ -92,7 +92,7 @@ Install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and
 
 ## Data and recovery
 
-Your notes, tasks, review cards, audio, and course collections use IndexedDB. Backups include notes, tasks, cards with their decks, citations and schedules, imported audio, archive state, and collected course text; original course files remain on the collecting computer. Backups exclude credentials and provider settings. Backups are **not encrypted**. Store them like other private university files. Imports validate the format, size, dates, and required media, then add copies in one transaction. Existing synced Study deadlines are retained; re-importing other items creates duplicates. Browser-profile changes, clearing site data, uninstalling an extension, or storage eviction can remove local work: export regularly.
+Your notes, tasks, review cards, audio, and course collections use IndexedDB. Backups include notes, tasks, cards with their decks, citations and schedules, imported audio with its transcript link, archive state, and collected course text; original course files remain on the collecting computer. Backups exclude credentials and provider settings. Backups are **not encrypted**. Store them like other private university files. Imports validate the format, size, dates, and required media, then add copies in one transaction. Existing synced Study deadlines are retained; re-importing other items creates duplicates. Browser-profile changes, clearing site data, uninstalling an extension, or storage eviction can remove local work: export regularly.
 
 ## Development and evidence
 
