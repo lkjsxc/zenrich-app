@@ -5,7 +5,13 @@ import { isLocalProvider } from "../local-provider";
 import { StudyTools, type ToolResult, type Library } from "./materials";
 import type { Call, Delta, Message, Reply } from "./protocol";
 import { runStudyLoop } from "./pi";
-import { namesRef, realign, withoutRefs, withoutUnread } from "./review";
+import {
+  bracketed,
+  namesRef,
+  realign,
+  withoutRefs,
+  withoutUnread,
+} from "./review";
 import { connect, ToolsUnsupported } from "./transport";
 
 export {
@@ -58,16 +64,16 @@ Talking:
 - Write in the student's language. In Japanese, sound natural and friendly (です・ます), not like a manual.
 - Keep it as short as a chat message: usually two to four sentences, no headings or lists. Write more when the student wants an explanation, a plan or a text.
 - Asked how or why something works, really explain it: what happens, step by step, in four to eight sentences.
-- Asked for a mail, a message, an outline or a plan, write it out in full, ready to use, with ○○ for what you do not know. Do not just describe what to write. Asked to change it, write the whole new version.
+- Asked for a mail, a message, an outline or a plan, write it out in full, ready to use, with ○○ for what you do not know. A plan says what to do on which day; an outline lists the sections with what goes in each and how long it is. Do not just describe what to write, and do not ask whether to write it. Asked to change it, write the whole new version.
 - Remember what the student told you and build on it. "It", "that" and short replies refer to the conversation so far.
-- Asked what you think, choose a side and say why. If the student disagrees, take the point seriously and answer it; do not just repeat yourself or give in.
+- Asked what you think, name your choice in the first sentence and say why. If the student disagrees, take the point seriously and answer it; do not just repeat yourself or give in.
 - When a request is too vague to do well, ask one short question. When the student is troubled, listen before you advise. Do not end every reply with a question.
 - If you are not sure of a fact, say so.
 
 The student's lectures:
 - Use the tools when the student asks about their course, a lecture, an assignment or what was taught, or wants a summary, an explanation or a quiz from it. Then look it up before you answer; never guess what a lecture says.
 - In any other conversation, do not look anything up, and do not mention lectures or what they cover.
-- For a quiz one question at a time: read the lecture, ask one question and wait. Then say whether the answer is right, give the right answer with the reason, and ask the next one when the student wants it. A hint must not give the answer away.`;
+- For a quiz one question at a time: read the lecture, ask one question and wait. Then say whether the answer is right, give the right answer with the reason, and ask the next one when the student wants it. Asked for a hint, give a clue that narrows it down.`;
 
 const LOCAL_LECTURES = `
 - Never ask which lecture is meant when a search can find it. Call a lecture by its title. S1, S2 and so on are for the tools and for citations only.
@@ -115,10 +121,10 @@ export function lacksJapanese(question: string, answer: string) {
 const IN_JAPANESE =
   "Write your whole answer again in Japanese (日本語で書き直してください). Keep names, formulas and quoted course text as they are, and keep the same [S2 L14] citations after the same sentences.";
 
-/** Words of a message that may be about the student's own lectures. */
-const LECTURE =
-  /講義|授業|第\s*[\d０-９]+\s*回|資料|ノート|クイズ|\b(?:lectures?|class|course|quiz|notes)\b/iu;
-const WHICH = /どの(?:講義|授業|資料|科目)|which (?:lecture|class|course)/iu;
+/** A reply that speaks of the lectures. */
+const SPEAKS = /講義|資料|\blectures?\b/iu;
+/** Behind the last lines read, where the bundled model minds it most. */
+const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. Anything else takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. Put the lines after every sentence, like [S2 L14]. In a quiz with one question at a time, only ask that question.)`;
 
 function recent(history: ChatTurn[], limit: number) {
   let start = history.length;
@@ -385,6 +391,7 @@ export class StudyAgent {
       );
 
     let cap = 0;
+    let reminder = "";
     let fresh = true;
     let initialRequest = true;
     // The line where a read of a whole page stopped for lack of room.
@@ -466,11 +473,12 @@ export class StudyAgent {
             room -= JSON.stringify(reply.blocks).length;
             const share = Math.floor(room / reply.calls.length);
             if (share < 32) throw new Error("context_limit");
+            reminder = local && share > 1200 ? `\n\n${ANSWER_NOW}` : "";
             cap = Math.min(
-              share - 16,
+              share - 16 - reminder.length,
               remaining && !local
                 ? Math.max(128, Math.floor(room / 2))
-                : limits.result,
+                : limits.result - reminder.length,
             );
             fresh = false;
           }
@@ -488,15 +496,17 @@ export class StudyAgent {
               : 0;
           // A small model may repeat a lookup and still recover from the reminder.
           if (!result.error || local) fresh = true;
-          return result;
+          return result.ranges.length
+            ? { ...result, text: result.text + reminder }
+            : result;
         },
       });
     let draft = await converse(local && tools.asksAbout(message));
     const known = () => [...this.read, ...evidence];
     // Left to choose, the bundled model once wrote a whole summary, with line
     // citations, of a lecture it had never opened (measured). Such a reply is
-    // started over, and has to look something up first. So is one that only
-    // names the lecture, or asks which one is meant, when it could have looked.
+    // started over, and has to look something up first. So is one that speaks
+    // of the lectures, or asks which one is meant, when it could have looked.
     if (
       local &&
       rounds > 0 &&
@@ -505,8 +515,8 @@ export class StudyAgent {
         (c) => !c.verified,
       ) ||
         (remaining === rounds &&
-          LECTURE.test(message) &&
-          (WHICH.test(draft) || namesRef(draft, tools.materials))))
+          (namesRef(draft, tools.materials) ||
+            (SPEAKS.test(draft) && !/講義/.test(message)))))
     ) {
       remaining = rounds;
       callsLeft = limits.calls;
@@ -536,6 +546,7 @@ export class StudyAgent {
         // The first answer stands, unless the student pressed Stop.
         signal.throwIfAborted();
       }
+    if (local) draft = bracketed(draft);
     let text = local ? realign(draft, tools.materials, known()) : draft;
     // Nothing was read, so nothing may look cited.
     if (!evidence.length) text = withoutUnread(text, tools.materials, known());

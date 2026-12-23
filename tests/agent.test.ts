@@ -687,9 +687,16 @@ describe("bundled helper", () => {
     );
     expect(request(1).chat.tool_choice).toBe("required");
     expect(a.text).toBe("「単位」では質量を扱います [S1 L2]。");
-    invoke.mockResolvedValueOnce(done("S1はどうですか？"));
-    const [b] = await new StudyAgent(localProvider).run("何を書こう", library);
-    expect(b.text).toBe("「単位」はどうですか？");
+    expect(request(2).chat.messages.at(-1).content).toContain(
+      "Put the lines after every sentence",
+    );
+    // Complaining about a lecture is not a question about it.
+    invoke.mockResolvedValueOnce(done("長い講義は疲れますよね。"));
+    const [b] = await new StudyAgent(localProvider).run(
+      "講義が長くて疲れた",
+      library,
+    );
+    expect(b.text).toBe("長い講義は疲れますよね。");
     expect(invoke).toHaveBeenCalledTimes(4);
   });
   it("shows no citation when nothing was read", async () => {

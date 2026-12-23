@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StudyTools } from "../src/ai/agent";
-import { namesRef, withoutRefs } from "../src/ai/agent/review";
+import { bracketed, namesRef, withoutRefs } from "../src/ai/agent/review";
 
 const { materials } = new StudyTools({
   notes: [
@@ -45,6 +45,9 @@ describe("telling a course question from ordinary talk", () => {
       withoutRefs("S1の「光合成」（S1）はS1です [S1 L2]。", materials),
     ).toBe("「光合成」は「光合成」です [S1 L2]。");
     expect(withoutRefs("AWS S3とS2とS10", materials)).toBe("AWS S3とS2とS10");
+    expect(bracketed("酵素です。S1 L2, S1 L3-L4 [S1 L1]")).toBe(
+      "酵素です。[S1 L2], [S1 L3-L4] [S1 L1]",
+    );
     expect(namesRef("[S1 L2] だけ", materials)).toBe(false);
     expect(namesRef("S1を読みます", materials)).toBe(true);
   });

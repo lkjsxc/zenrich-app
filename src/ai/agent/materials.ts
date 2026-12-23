@@ -313,13 +313,16 @@ export class StudyTools {
         )
       )
         return false;
+      const least =
+        term.length < 3
+          ? 3
+          : /^(?:\p{Script=Han}{4,}|[ァ-ヺー]{5,})$/u.test(term)
+            ? 1
+            : 2;
       const counts = this.materials
         .map(({ note }) => note.body.normalize("NFKC").split(term).length - 1)
         .filter(Boolean);
-      return (
-        counts.length <= few &&
-        counts.some((n) => n >= (term.length > 2 ? 2 : 3))
-      );
+      return counts.length <= few && counts.some((n) => n >= least);
     });
   }
   find(id: string) {

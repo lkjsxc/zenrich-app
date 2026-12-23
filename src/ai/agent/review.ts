@@ -180,3 +180,10 @@ export function withoutRefs(text: string, materials: readonly Material[]) {
     },
   );
 }
+
+/** The local model sometimes leaves the brackets off: S5 L13, S5 L11. */
+export const bracketed = (text: string) =>
+  text.replace(
+    /\[[^\[\]\n]*\]|(?<![\p{Script=Latin}\d])S\d+ L\d+(?:[-–]L?\d+)?/gu,
+    (raw) => (raw.startsWith("[") ? raw : `[${raw}]`),
+  );
