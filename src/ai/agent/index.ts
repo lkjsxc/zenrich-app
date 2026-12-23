@@ -6,6 +6,7 @@ import { systemPrompt } from "../providers";
 import { StudyTools, type ToolResult, type Library } from "./materials";
 import type { Call, Delta, Message, Reply } from "./protocol";
 import { runStudyLoop } from "./pi";
+import { check } from "./check";
 import { realign } from "./review";
 import { connect, ToolsUnsupported } from "./transport";
 
@@ -26,6 +27,8 @@ export type AgentEvent =
   | ({ step: number } & Delta)
   | { type: "tool_start"; call: Call; automatic: boolean }
   | { type: "tool_end"; call: Call; automatic: boolean; result: ToolResult }
+  /** The finished answer is being compared with the lines it cites. */
+  | { type: "check" }
   | { type: "citations_update"; citations: Citation[] }
   | { type: "turn_end"; answer: Answer }
   | { type: "error"; error: unknown }
@@ -493,7 +496,28 @@ export class StudyAgent {
         // The first answer stands, unless the student pressed Stop.
         signal.throwIfAborted();
       }
-    const text = local ? realign(draft, tools.materials, evidence) : draft;
+    let text = local ? realign(draft, tools.materials, evidence) : draft;
+    if (local && parseCitations(text, tools.materials, evidence).length) {
+      emit({ type: "check" });
+      try {
+        text = await check(
+          text,
+          message,
+          tools.materials,
+          evidence,
+          async (system, prompt, tokens) => {
+            const { generateLocal } = await import("../local");
+            const reply = await generateLocal(system, prompt, tokens, signal);
+            // Keeps the time limit counting from the last progress.
+            emit({ type: "check" });
+            return reply;
+          },
+        );
+      } catch {
+        // The unchecked answer stands, unless the student pressed Stop.
+        signal.throwIfAborted();
+      }
+    }
     const citations = parseCitations(text, tools.materials, evidence);
     emit({ type: "citations_update", citations });
     signal.throwIfAborted();

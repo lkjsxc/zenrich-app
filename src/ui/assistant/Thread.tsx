@@ -191,6 +191,7 @@ function doing(turn: Turn, notes: ReadonlyMap<string, ChatNote>) {
   const last = turn.steps.at(-1);
   if (last?.kind === "tool" && !last.result)
     return describe(last, notes).text + "…";
+  if (turn.checking) return "Checking each sentence against the lecture…";
   if (turn.draft) return "Writing…";
   if (turn.thinking) return "Thinking…";
   if (last?.kind === "steer") return "Taking your correction into account…";
