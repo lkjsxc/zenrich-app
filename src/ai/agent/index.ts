@@ -455,12 +455,13 @@ export class StudyAgent {
               transcript,
               enabled,
               delta,
-              local &&
-                // Told that nothing matched, it gave up after one English search
-                // of Japanese lectures, so a first miss is looked up again.
-                ((!evidence.length &&
-                  (remaining === rounds ? must : remaining === rounds - 1)) ||
-                  (resume > 0 && room >= 2000)),
+              local
+                ? // Told that nothing matched, it gave up after one English search
+                  // of Japanese lectures, so a first miss is looked up again.
+                  (!evidence.length &&
+                    (remaining === rounds ? must : remaining === rounds - 1)) ||
+                    (resume > 0 && room >= 2000)
+                : must && remaining === rounds && !evidence.length,
             );
           } catch (error) {
             if (
@@ -515,7 +516,7 @@ export class StudyAgent {
             : result;
         },
       });
-    let draft = await converse(local && tools.asksAbout(message));
+    let draft = await converse(tools.asksAbout(message));
     const known = () => [...this.read, ...evidence];
     // Left to choose, the bundled model once wrote a whole summary, with line
     // citations, of a lecture it had never opened (measured). Such a reply is

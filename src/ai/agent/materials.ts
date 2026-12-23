@@ -182,6 +182,16 @@ async function search(
  * page for a narrow question, it mixed in a date from elsewhere (measured).
  */
 const WHOLE = 2000;
+/**
+ * How far a small context reads on from a match, in characters: an example or
+ * a result often follows a few lines after the term. Two lines either side
+ * stopped just before it, and the bundled model did not read on (measured).
+ */
+const AFTER = 320;
+const BEFORE = 120;
+/** What all of a search's matches may grow to together. */
+const WIDE = 2400;
+const SENTENCE_END = /[。．.!?！？]["'」』）)]*\s*$/u;
 /** Lines read around a narrower request, when the context is small. */
 const AROUND = 12;
 /** A transcript line starts with its time span, which only costs the model room. */
@@ -359,6 +369,59 @@ export class StudyTools {
     };
     return [step(-1, 2), step(1, 2)];
   }
+  /**
+   * The lines to show for each hit of a search. Every hit first gets its near
+   * lines, then the best ones grow to whole sentences while there is room.
+   */
+  private windows(hits: Hit[], limit: number) {
+    const windows = new Map<Hit, [number, number]>();
+    const taken = new Map<Material, Set<number>>();
+    let room = Math.min(limit, WIDE);
+    const take = (material: Material, i: number) => {
+      const lines = taken.get(material) ?? new Set();
+      taken.set(material, lines.add(i));
+    };
+    const cost = (material: Material, i: number) => {
+      const text = this.shown(material.lines[i]);
+      return text.trim() && !taken.get(material)?.has(i) ? text.length + 6 : 0;
+    };
+    for (const hit of hits) {
+      const [from, to] = this.around(hit.material, hit.index);
+      windows.set(hit, [from, to]);
+      for (let i = from; i <= to; i++) {
+        room -= Math.min(cost(hit.material, i), HIT_CHARS + 6);
+        take(hit.material, i);
+      }
+    }
+    if (!this.compact) return windows;
+    for (const hit of hits) {
+      const { material, index } = hit;
+      const { lines } = material;
+      if (lines[index].length > HIT_CHARS) continue;
+      const grow = (at: number, by: 1 | -1, least: number) => {
+        let read = 0;
+        for (let i = index + by; i !== at + by; i += by)
+          read += this.shown(lines[i]).trim().length;
+        // Captions break lines anywhere, so a window also ends with a sentence.
+        for (let i = at + by; i >= 0 && i < lines.length; i += by) {
+          if (!lines[i].trim()) continue;
+          const whole = SENTENCE_END.test(lines[by > 0 ? at : i]);
+          if (read >= least && (whole || read >= 1.5 * least)) break;
+          const price = cost(material, i);
+          if (lines[i].length > HIT_CHARS || price > room) break;
+          room -= price;
+          take(material, i);
+          read += this.shown(lines[i]).trim().length;
+          at = i;
+        }
+        return at;
+      };
+      const [from, to] = windows.get(hit)!;
+      const last = grow(to, 1, AFTER);
+      windows.set(hit, [grow(from, -1, BEFORE), last]);
+    }
+    return windows;
+  }
   /** Whether all of a page can stand in for its hits. */
   private isShort({ note, lines }: Material) {
     return (
@@ -451,20 +514,24 @@ export class StudyTools {
       result.truncated = matches.truncated;
       // One heading per page, best page first, its lines in reading order.
       const pages = new Map<Material, Hit[]>();
-      for (const hit of matches.hits)
-        // Weak matches elsewhere would only crowd a small context.
-        if (!this.compact || hit.score >= 0.35 * matches.hits[0].score)
-          pages.set(hit.material, [...(pages.get(hit.material) ?? []), hit]);
+      // Weak matches elsewhere would only crowd a small context.
+      const kept = matches.hits.filter(
+        (hit) => !this.compact || hit.score >= 0.35 * matches.hits[0].score,
+      );
+      for (const hit of kept)
+        pages.set(hit.material, [...(pages.get(hit.material) ?? []), hit]);
+      const windows = this.windows(kept, cap);
       for (const [material, hits] of pages) {
         let heading = this.header(material) + "\n";
         let shown = 0;
         const whole = pages.size > 1 && this.isShort(material);
-        for (const { index, offset } of whole
+        for (const hit of whole
           ? hits.slice(0, 1)
           : hits.sort((a, b) => a.index - b.index)) {
+          const { index, offset } = hit;
           const [from, to] = whole
             ? [0, material.lines.length - 1]
-            : this.around(material, index);
+            : windows.get(hit)!;
           const range: Evidence = {
             noteId: material.note.id,
             startLine: from + 1,
