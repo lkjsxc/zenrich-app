@@ -37,6 +37,10 @@ async function saveCollection(value: unknown) {
             kind: item.kind === "audio" ? "transcript" : "document",
           }),
         );
+    // An uncollected report already holds its outline. Its note stays readable,
+    // but collecting the source later must save the full text in its own note.
+    for (const item of archive.items)
+      if (item.status !== "done") item.noteId = undefined;
     await db.courseArchives.add(archive);
   });
   return archive;

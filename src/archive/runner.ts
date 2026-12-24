@@ -280,7 +280,15 @@ export async function runCollection(
               for (const [r, url] of sources.references.entries()) {
                 const heading = privateText(sources.referenceTitles[r] ?? "");
                 const childId = `${item.id}-ref${r}`;
+                const sourceIdentity = await documentSourceIdentity(url);
                 sourceCache.set(childId, Promise.resolve(url));
+                // Study may add or replace a handout before a resume. As in
+                // prepareQuizContext, never keep another document's text here.
+                const old = archive.items.find((i) => i.id === childId);
+                if (old && old.sourceIdentity !== sourceIdentity)
+                  archive.items = archive.items.filter(
+                    (i) => i.id !== childId && !i.id.startsWith(childId + "-a"),
+                  );
                 if (!archive.items.some((i) => i.id === childId))
                   archive.items.push({
                     ...item,
@@ -296,11 +304,12 @@ export async function runCollection(
                       item.courseId,
                       item.chapterId,
                     ),
-                    sourceIdentity: await documentSourceIdentity(url),
+                    sourceIdentity,
                     status: "pending",
                     text: "",
                     files: [],
-                    noteId: undefined,
+                    // The earlier document's note stays in Library.
+                    noteId: old ? crypto.randomUUID() : undefined,
                     warning: undefined,
                   });
               }
