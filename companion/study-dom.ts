@@ -178,6 +178,27 @@ export function differentMaterial(before: Observation, after: Observation) {
 
 export class StudyDOM {
   constructor(readonly doc: Document = document) {}
+  /** The material list on screen, to tell it from the next chapter's. */
+  rows() {
+    const items = lessons(this.doc);
+    return lessonButtons(this.doc).map((button, i) => ({
+      button,
+      ...items[i],
+    }));
+  }
+  rowsChanged(before: ReturnType<StudyDOM["rows"]>) {
+    const now = this.rows();
+    return (
+      now.length > 0 &&
+      (now.length !== before.length ||
+        now.some(
+          (row, i) =>
+            row.button !== before[i].button ||
+            row.label !== before[i].label ||
+            row.complete !== before[i].complete,
+        ))
+    );
+  }
   courseChapters() {
     const course = coursePath(this.doc.location.pathname);
     const seen = new Set<string>();
@@ -601,18 +622,21 @@ export class StudyDOM {
         chosen.some((label) => !label || !text.includes(label))
       )
         return null;
-      // Remove the question and the chosen labels first, longest first, so an
-      // option quoted in the statement or contained in a chosen label is not
-      // mistaken for an unchosen option still on display.
-      for (const known of [
+      // Read the longest texts first, so an option quoted in the statement or
+      // contained in a chosen label is not mistaken for an unchosen option
+      // still on display, nor a chosen label for the longer option around it.
+      const known = [
         quiz.statement,
         ...quiz.questions.map((q) => q.text),
         ...chosen,
-      ]
+      ];
+      for (const label of [...known, ...others]
         .filter(Boolean)
-        .sort((a, b) => b.length - a.length))
-        text = text.split(known).join("\n");
-      return others.some((label) => text.includes(label)) ? null : submit;
+        .sort((a, b) => b.length - a.length)) {
+        if (!known.includes(label) && text.includes(label)) return null;
+        text = text.split(label).join("\n");
+      }
+      return submit;
     }
     return null;
   }

@@ -740,6 +740,7 @@ export class CourseRunner {
             `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} finished. Opening the next chapter…`,
           );
           await pace();
+          const previousRows = this.dom.rows();
           if (!this.dom.nextChapter()) {
             c.phase = "ready";
             c.target = "";
@@ -763,6 +764,17 @@ export class CourseRunner {
           c.phase = "ready";
           c.target = "";
           await this.persist();
+          // The address can change before the list does. The finished
+          // chapter's list must not be read as the new chapter's.
+          const listed = Date.now() + 30000;
+          while (!this.dom.rowsChanged(previousRows)) {
+            if (Date.now() >= listed)
+              throw new Error(
+                "The next chapter's material list did not appear. Check Study and resume.",
+              );
+            guard();
+            await delay(500, signal);
+          }
           continue;
         }
         if (c.completed + c.skipped >= MAX_MATERIALS)
