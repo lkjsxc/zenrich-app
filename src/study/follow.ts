@@ -83,7 +83,12 @@ export function createFollower(deps: FollowDeps) {
           if (progress) patch({ progress });
         },
       );
-      patch({ running: false, progress: "", finishedAt: Date.now() });
+      // A stopped collection also ends without an error (desktop-entry.ts).
+      patch({
+        running: false,
+        progress: "",
+        ...(controller.signal.aborted ? {} : { finishedAt: Date.now() }),
+      });
     } catch (e) {
       const aborted = controller.signal.aborted;
       patch({

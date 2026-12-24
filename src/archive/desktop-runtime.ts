@@ -190,11 +190,18 @@ export async function desktopRead(
   return response;
 }
 
+/** A link ends where its ASCII characters do, because Japanese text may follow
+ * it without a space. A query, fragment or parameter after Japanese characters
+ * but before any space is still part of it, so an unencoded file name never
+ * exposes a signature or token. */
+const LINK =
+  /https?:\/\/(?:(?:(?!https?:\/\/)[^\s<>"'])*[?#&;=](?=[\w%.~+/-]))?[^\s<>"'\u0080-\uffff]*/gi;
+
 /** Do not persist signed network links even when a source's visible text
  * contains them. Stable course links are handled separately by the runner. */
 export function privateText(text: string): string {
   if (!enabled) return text;
-  return text.replace(/https?:\/\/[^\s<>"']+/gi, (value) => {
+  return text.replace(LINK, (value) => {
     try {
       const url = new URL(value);
       return url.origin;
