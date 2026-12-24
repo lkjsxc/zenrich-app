@@ -116,6 +116,29 @@ class RecognitionResumeTests(unittest.TestCase):
                 engine.transcribe.assert_not_called()
             self.assertEqual((folder/result['file']).read_text().count('Saved speech'),1)
 
+    def test_a_word_across_two_minutes_stays_in_one_section(self):
+        import native_host
+        sections = []
+        class Engine:
+            def transcribe(self, raw, cancel):
+                with wave.open(io.BytesIO(raw), 'rb') as part:
+                    sections.append(part.readframes(part.getnframes()))
+                return {'segments': [{'start': 0, 'end': 1, 'text': 'x'}]}
+        # Speech throughout, except for a pause at 118.0-118.4 seconds.
+        voice = b'\xe8\x03' * 16000
+        audio = voice * 118 + bytes(12800) + voice * 4
+        with tempfile.TemporaryDirectory() as root:
+            host = Host(Path(root)); folder = host.directory('words')
+            with wave.open(str(folder/'audio.wav'), 'wb') as out:
+                out.setnchannels(1); out.setsampwidth(2); out.setframerate(16000); out.writeframes(audio)
+            with patch.object(native_host, 'ENGINE', Engine()):
+                host.transcribe('words', {'files': []}, {'cancel': threading.Event()})
+            text = (folder/'transcript.md').read_text(encoding='utf-8')
+        self.assertEqual(b''.join(sections), audio)
+        self.assertEqual(len(sections), 2)
+        self.assertTrue(118 <= len(sections[0]) / 32000 <= 118.4, len(sections[0]) / 32000)
+        self.assertIn('[01:58–01:59]', text)
+
     def test_stop_retains_last_recognition_checkpoint(self):
         import json, threading
         import native_host

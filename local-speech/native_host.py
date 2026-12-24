@@ -33,6 +33,14 @@ def write_json(path, data):
     temporary.replace(path)
 
 
+def quiet_end(raw, rate=16000):
+    """Length of 16-bit mono audio up to its quietest 20 ms in the last 5 seconds."""
+    samples = memoryview(raw).cast('h')
+    hop = rate // 50
+    return min(range(len(samples), len(samples) - rate * 5, -hop),
+               key=lambda end: sum(s * s for s in samples[end - hop:end]))
+
+
 class Host:
     def __init__(self, root=ROOT):
         self.root = Path(root)
@@ -206,12 +214,18 @@ class Host:
             saved = json.loads(checkpoint.read_text('utf-8')) if checkpoint.is_file() else {'seconds': 0, 'segments': []}
             with wave.open(str(audio), 'rb') as source:
                 duration = source.getnframes() / source.getframerate()
-                source.setpos(min(source.getnframes(), int(saved['seconds'] * source.getframerate())))
+                source.setpos(min(source.getnframes(), round(saved['seconds'] * source.getframerate())))
                 while source.tell() < source.getnframes():
                     if cancel.is_set() or self.cancelled.is_set(): raise InterruptedError()
-                    start = source.tell() / source.getframerate()
+                    position = source.tell()
+                    start = position / source.getframerate()
                     state['stage'] = f'Transcribing {int(start)} / {int(duration)} seconds'
                     raw = source.readframes(16000 * 120)
+                    if source.tell() < source.getnframes():
+                        # The next section starts in a pause, not inside a word.
+                        frames = quiet_end(raw)
+                        raw = raw[:frames * 2]
+                        source.setpos(position + frames)
                     target = io.BytesIO()
                     with wave.open(target, 'wb') as chunk:
                         chunk.setnchannels(1); chunk.setsampwidth(2); chunk.setframerate(16000); chunk.writeframes(raw)

@@ -136,6 +136,10 @@ async function runLocalTranscription(
     );
     const text = await localText(local, job, result.file);
     signal.throwIfAborted();
+    if (!text.trim())
+      throw new Error(
+        "No speech was recognized. The extracted audio remains saved.",
+      );
     await db.transaction(
       "rw",
       [db.notes, db.media, db.transcriptionJobs],

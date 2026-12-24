@@ -4,6 +4,7 @@ import { db, newNote, removeNote } from "../src/core/db";
 
 const state = vi.hoisted(() => ({
   onRead: undefined as undefined | (() => Promise<void>),
+  text: "Machine transcript",
 }));
 vi.mock("../src/archive/native", () => ({
   LocalArchive: class {
@@ -21,7 +22,7 @@ vi.mock("../src/archive/native", () => ({
         };
       if (method === "read-text") {
         await state.onRead?.();
-        return { text: "Machine transcript", done: true };
+        return { text: state.text, done: true };
       }
       return {};
     }
@@ -31,6 +32,7 @@ import { transcribeLocally } from "../src/archive/audio";
 
 beforeEach(async () => {
   state.onRead = undefined;
+  state.text = "Machine transcript";
   vi.stubGlobal("navigator", {
     locks: {
       request: async (
@@ -127,6 +129,16 @@ it("does not resurrect a transcript deleted while recovery is running", async ()
     transcribeLocally(note, media, signal(), () => {}),
   ).rejects.toThrow("changed in another window");
   expect(await db.notes.get("transcript")).toBeUndefined();
+});
+
+it("does not save an empty transcript of a silent recording as complete", async () => {
+  const { note, media } = await recording();
+  state.text = "";
+  await expect(
+    transcribeLocally(note, media, signal(), () => {}),
+  ).rejects.toThrow("No speech was recognized");
+  expect(await db.notes.count()).toBe(1);
+  expect((await db.transcriptionJobs.get(note.id))?.complete).toBe(false);
 });
 
 it("refuses to run concurrently with another transcription window", async () => {
