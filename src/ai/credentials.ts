@@ -1,5 +1,5 @@
 import Dexie, { liveQuery, type EntityTable } from "dexie";
-import { endpoint } from "./endpoint";
+import { endpoint, isLoopback } from "./endpoint";
 
 type Entry = { id: string; base: string; key: string; revision: string };
 export type KeyState =
@@ -7,6 +7,8 @@ export type KeyState =
   | "Saved"
   | "Session only"
   | "Not set"
+  /** A server on this computer without a key of its own; it may need none. */
+  | "Optional"
   | "Re-enter key"
   | "Storage unavailable";
 
@@ -126,9 +128,11 @@ export class CredentialStore {
       return this.saved.get(id)?.revision === entry.revision
         ? "Saved"
         : "Session only";
-    if (entry || this.saved.has(id)) return "Re-enter key";
+    const local = isLoopback(normalized);
+    if (!local && (entry || this.saved.has(id))) return "Re-enter key";
     if (!this.ready) return "Loading";
-    return this.failed ? "Storage unavailable" : "Not set";
+    if (this.failed) return "Storage unavailable";
+    return local ? "Optional" : "Not set";
   }
   useSession(id: string, base: string, key: string) {
     const value = key.trim(),

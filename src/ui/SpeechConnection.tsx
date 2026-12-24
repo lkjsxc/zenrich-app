@@ -3,8 +3,8 @@ import { useApp } from "./context";
 import { Field } from "./shared";
 import { updateSettings } from "../core/db";
 import { credentials } from "../ai/credentials";
-import { useKeyState } from "../ai/useCredentials";
-import { endpoint } from "../ai/endpoint";
+import { keyLabel, useKeyState } from "../ai/useCredentials";
+import { endpoint, isLoopback } from "../ai/endpoint";
 import { DEFAULT_SPEECH, SPEECH_ID } from "../ai/transcription";
 export function SpeechConnection({ disabled }: { disabled: boolean }) {
   const { settings } = useApp();
@@ -33,8 +33,8 @@ export function SpeechConnection({ disabled }: { disabled: boolean }) {
   return (
     <details className="speech-connection">
       <summary>
-        Advanced speech connection · {settings.speech?.model ?? DEFAULT_SPEECH.model} ·{" "}
-        {state}
+        Advanced speech connection ·{" "}
+        {settings.speech?.model ?? DEFAULT_SPEECH.model} · {keyLabel(state)}
       </summary>
       <form
         className="connection-editor"
@@ -44,12 +44,9 @@ export function SpeechConnection({ disabled }: { disabled: boolean }) {
             const baseUrl = endpoint(config.baseUrl),
               model = config.model.trim();
             if (!model) throw new Error("Enter a speech model ID.");
-            const local = ["localhost", "127.0.0.1", "[::1]"].includes(
-              new URL(baseUrl).hostname,
-            );
             if (key.trim() || credentials.key(SPEECH_ID, baseUrl))
               await credentials.save(SPEECH_ID, baseUrl, key);
-            else if (!local)
+            else if (!isLoopback(baseUrl))
               throw new Error(
                 "Enter the speech provider's key. The Study key is not reused.",
               );

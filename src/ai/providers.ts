@@ -5,7 +5,7 @@ function studyPrompt(local: boolean) {
 }
 export const STUDY_PROMPT = studyPrompt(false);
 import { credentials } from "./credentials";
-import { endpoint } from "./endpoint";
+import { endpoint, isLoopback } from "./endpoint";
 export { endpoint } from "./endpoint";
 export const setProfileKey = (id: string, base: string, key: string) =>
   credentials.useSession(id, base, key);
@@ -213,7 +213,7 @@ export function bindProvider(
     credential === undefined &&
     !secret &&
     credentials.has("primary") &&
-    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(p.baseUrl).hostname)
+    !isLoopback(p.baseUrl)
   )
     throw new Error("The provider changed. Re-enter its API key in Settings.");
   const request = providerRequest(p, prompt, secret, instruction);

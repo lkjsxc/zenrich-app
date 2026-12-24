@@ -112,3 +112,40 @@ it("reports a limit only when the provider reported one", async () => {
   await click("Test connection");
   await shows("The provider says the limit was reached.");
 });
+
+it("does not ask for a key for a server on this computer", async () => {
+  await type("API endpoint", "http://localhost:11434/v1");
+  await type("Model ID", "local-model");
+  // The saved online key is not this server's, and it can still be deleted.
+  await shows("Key optional");
+  expect(host.textContent).not.toContain("Re-enter key");
+  expect(button("Delete key").disabled).toBe(false);
+  await click("Test connection");
+  await shows("Save the connection first, then test it.");
+  expect(fetchStub).not.toHaveBeenCalled();
+  await click("Save connection");
+  await shows("Connection saved.");
+  fetchStub.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await click("Test connection");
+  await shows("could not reach the server on this computer");
+  fetchStub.mockResolvedValueOnce(
+    Response.json({
+      choices: [
+        {
+          message: { content: '{"answers":[{"id":"q1","choices":[2]}]}' },
+          finish_reason: "stop",
+        },
+      ],
+    }),
+  );
+  await click("Test connection");
+  await shows("It works.");
+  const [url, init] = fetchStub.mock.calls[1];
+  expect(url).toBe("http://localhost:11434/v1/chat/completions");
+  expect(JSON.stringify(init)).not.toContain("made-up-cloud-key");
+});
+
+it("still asks for the key again when the online service changes", async () => {
+  await type("API endpoint", "https://other.example.test/v1");
+  await shows("Re-enter key");
+});

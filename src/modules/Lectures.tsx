@@ -27,7 +27,7 @@ import {
   SPEECH_ID,
 } from "../ai/transcription";
 import { credentials } from "../ai/credentials";
-import { useKeyState } from "../ai/useCredentials";
+import { keyLabel, useKeyState } from "../ai/useCredentials";
 import { makeCardsFrom } from "../ui/review/model";
 import { SourceSummary } from "../ui/Summary";
 // The lecture in use, kept for this session so returning from Review (after
@@ -235,7 +235,7 @@ export function Lectures() {
       <section className="panel transcription-workspace">
         <div className="panel-heading">
           <h2>Audio transcription</h2>
-          {!automatic && <span className="badge">{keyState}</span>}
+          {!automatic && <span className="badge">{keyLabel(keyState)}</span>}
         </div>
         <div className="transcription-body">
           {automatic && (

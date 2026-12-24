@@ -4,8 +4,8 @@ import { useApp } from "./context";
 import { isDesktop } from "../core/desktop-browser";
 import { Field } from "./shared";
 import { credentials } from "../ai/credentials";
-import { useKeyState } from "../ai/useCredentials";
-import { endpoint } from "../ai/endpoint";
+import { keyLabel, useKeyState } from "../ai/useCredentials";
+import { endpoint, isLoopback } from "../ai/endpoint";
 import { updateSettings } from "../core/db";
 import type { Provider, Protocol } from "../core/schema";
 import type { ProviderProfile } from "../study/model";
@@ -58,7 +58,7 @@ function KeySummary({ profile }: { profile: ProviderProfile }) {
           {profile.provider.model || "Choose a model in connection settings"}
         </small>
       </div>
-      <span className="badge">{state}</span>
+      <span className="badge">{keyLabel(state)}</span>
     </div>
   );
 }
@@ -102,9 +102,7 @@ function ConnectionEditor({
     act(async () => {
       const base = endpoint(provider.baseUrl);
       if (!provider.model.trim()) throw new Error("Enter a model ID.");
-      const local = ["localhost", "127.0.0.1", "[::1]"].includes(
-        new URL(base).hostname,
-      );
+      const local = isLoopback(base);
       if (
         persist &&
         (key.trim() || credentials.key(profile.id, base) || !local)
@@ -128,6 +126,11 @@ function ConnectionEditor({
       );
     });
   const hasKey = ["Saved", "Session only"].includes(keyState);
+  const local = isLoopback(provider.baseUrl);
+  const edited =
+    provider.baseUrl !== profile.provider.baseUrl ||
+    provider.protocol !== profile.provider.protocol ||
+    provider.model !== profile.provider.model;
   const isFree =
     provider.baseUrl.includes("openrouter.ai") && !!provider.freeOnly;
   const preset = () => {
@@ -143,7 +146,12 @@ function ConnectionEditor({
   };
   const test = () =>
     act(async () => {
-      if (!hasKey || isLocalProvider(profile.provider))
+      // The test uses the saved connection, not unsaved fields.
+      if (edited) throw new Error("Save the connection first, then test it.");
+      if (
+        !(hasKey || keyState === "Optional") ||
+        isLocalProvider(profile.provider)
+      )
         throw new Error("Save a key first, then test the connection.");
       const c = new AbortController();
       control.current = c;
@@ -197,13 +205,7 @@ function ConnectionEditor({
           className={"badge " + (hasKey ? "ok" : "")}
           title="Where the key for this connection lives"
         >
-          {keyState === "Saved"
-            ? "Key saved"
-            : keyState === "Session only"
-              ? "Key for this session"
-              : keyState === "Not set"
-                ? "No key yet"
-                : keyState}
+          {keyLabel(keyState)}
         </span>
       </div>
       <fieldset disabled={busy || session.armed}>
@@ -235,11 +237,19 @@ function ConnectionEditor({
           </div>
         )}
         <Field
-          label={hasKey ? "Replace API key" : "API key"}
+          label={
+            hasKey
+              ? "Replace API key"
+              : keyState === "Optional"
+                ? "API key (optional)"
+                : "API key"
+          }
           hint={
             keyState === "Saved"
               ? "Saved keys are never shown again. Leave blank to keep the current key."
-              : "Paste the key from your provider. It stays in this browser profile."
+              : keyState === "Optional"
+                ? "Leave blank if the server on this computer needs no key. A key saved for another service is not sent to it."
+                : "Paste the key from your provider. It stays in this browser profile."
           }
         >
           <input
@@ -392,7 +402,11 @@ function ConnectionEditor({
         <button
           className="text-link danger"
           type="button"
-          disabled={busy || ["Not set", "Loading"].includes(keyState)}
+          disabled={
+            busy ||
+            ["Not set", "Loading"].includes(keyState) ||
+            (keyState === "Optional" && !credentials.has(profile.id))
+          }
           onClick={() => {
             if (!confirm("Delete the saved key? Related Study activity stops."))
               return;
@@ -414,7 +428,7 @@ function ConnectionEditor({
       )}
       {error && (
         <p className="inline-error" role="alert">
-          {friendly(error)}
+          {friendly(error, local)}
         </p>
       )}
       <p className="connection-feedback" role="status">
@@ -423,13 +437,21 @@ function ConnectionEditor({
     </form>
   );
 }
-function friendly(message: string) {
+function friendly(message: string, local: boolean) {
+  if (local && /\b(401|403)\b|unauthor|forbidden/i.test(message))
+    return "The server on this computer did not accept the request. If it needs a key, enter it above and save.";
   if (/\b(401|403)\b|unauthor|invalid.{0,12}key|forbidden/i.test(message))
     return "The provider did not accept this key. Check that you copied all of it and that it belongs to this provider.";
   if (/\b429\b|rate.?limit|quota/i.test(message))
     return "The provider says the limit was reached. Try again later or choose another model.";
-  if (/failed to fetch|network|cors|load failed/i.test(message))
-    return "Zenrich could not reach the provider. Check your internet connection. Some providers block requests from a browser; the desktop app avoids that.";
+  if (
+    /failed to fetch|network|cors|load failed|error sending request/i.test(
+      message,
+    )
+  )
+    return local
+      ? "Zenrich could not reach the server on this computer. Check that it is running and that the API endpoint is right."
+      : "Zenrich could not reach the provider. Check your internet connection. Some providers block requests from a browser; the desktop app avoids that.";
   return message;
 }
 // Where an online connection starts when the student leaves local AI: the
