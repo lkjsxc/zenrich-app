@@ -208,7 +208,13 @@ export function bindProvider(
   credential?: string,
 ) {
   const secret = credential ?? credentials.key("primary", p.baseUrl);
-  if (credential === undefined && !secret && credentials.has("primary"))
+  // A server on this computer may need no key; none is sent to it here.
+  if (
+    credential === undefined &&
+    !secret &&
+    credentials.has("primary") &&
+    !["localhost", "127.0.0.1", "[::1]"].includes(new URL(p.baseUrl).hostname)
+  )
     throw new Error("The provider changed. Re-enter its API key in Settings.");
   const request = providerRequest(p, prompt, secret, instruction);
   const revoked = new AbortController();
@@ -224,6 +230,13 @@ export function bindProvider(
     redact: (detail: string) =>
       secret ? detail.split(secret).join("[credential]") : detail,
   };
+}
+
+/** What to do when the server gave no reason. Connections.tsx reads "quota" as a limit. */
+function statusHint(status: number) {
+  if (status === 429) return "The rate limit or quota was reached.";
+  if (status >= 500) return "The server had a problem. Try again later.";
+  return "Check the API endpoint, key and model ID in Settings.";
 }
 
 export async function generate(
@@ -307,7 +320,7 @@ export async function generate(
         /* Status alone is enough if the server returned a non-JSON error. */
       }
       throw new ProviderError(
-        `Provider returned HTTP ${response.status}. ${detail || "Check credentials, model access, or quota."}`,
+        `Provider returned HTTP ${response.status}. ${detail || statusHint(response.status)}`,
         response.status,
         response.status === 429 && daily
           ? "daily"
