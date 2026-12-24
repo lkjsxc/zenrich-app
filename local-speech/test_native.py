@@ -116,7 +116,7 @@ class RecognitionResumeTests(unittest.TestCase):
                 engine.transcribe.assert_not_called()
             self.assertEqual((folder/result['file']).read_text().count('Saved speech'),1)
 
-    def test_a_word_across_two_minutes_stays_in_one_section(self):
+    def test_a_sentence_across_two_minutes_stays_in_one_section(self):
         import native_host
         sections = []
         class Engine:
@@ -124,9 +124,10 @@ class RecognitionResumeTests(unittest.TestCase):
                 with wave.open(io.BytesIO(raw), 'rb') as part:
                     sections.append(part.readframes(part.getnframes()))
                 return {'segments': [{'start': 0, 'end': 1, 'text': 'x'}]}
-        # Speech throughout, except for a pause at 118.0-118.4 seconds.
+        # Speech throughout, except for a pause at 113.0-113.8 seconds and a
+        # breath at 118.8-119.0 seconds.
         voice = b'\xe8\x03' * 16000
-        audio = voice * 118 + bytes(12800) + voice * 4
+        audio = voice * 113 + bytes(25600) + voice * 5 + bytes(6400) + voice * 4
         with tempfile.TemporaryDirectory() as root:
             host = Host(Path(root)); folder = host.directory('words')
             with wave.open(str(folder/'audio.wav'), 'wb') as out:
@@ -136,8 +137,8 @@ class RecognitionResumeTests(unittest.TestCase):
             text = (folder/'transcript.md').read_text(encoding='utf-8')
         self.assertEqual(b''.join(sections), audio)
         self.assertEqual(len(sections), 2)
-        self.assertTrue(118 <= len(sections[0]) / 32000 <= 118.4, len(sections[0]) / 32000)
-        self.assertIn('[01:58–01:59]', text)
+        self.assertAlmostEqual(len(sections[0]) / 32000, 113.4, places=1)
+        self.assertIn('[01:53–01:54]', text)
 
     def test_stop_retains_last_recognition_checkpoint(self):
         import json, threading
@@ -152,7 +153,7 @@ class RecognitionResumeTests(unittest.TestCase):
                     return {'segments':[{'start':0,'end':1,'text':'Checkpoint'}]}
             with patch.object(native_host,'ENGINE',Engine()):
                 with self.assertRaises(InterruptedError):host.transcribe('stop',{'files':[]},{'cancel':threading.Event()})
-            saved=json.loads((folder/'transcript.json').read_text());self.assertEqual(saved['seconds'],120);self.assertEqual(len(saved['segments']),1)
+            saved=json.loads((folder/'transcript.json').read_text());self.assertEqual(saved['seconds'],115);self.assertEqual(len(saved['segments']),1)
 
 
 class FrozenEntryTests(unittest.TestCase):

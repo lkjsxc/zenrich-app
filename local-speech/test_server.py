@@ -3,7 +3,7 @@ import json
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
-from server import make_handler, MODEL_ID
+from server import make_handler, pause_end, MODEL_ID
 
 
 class Engine:
@@ -13,6 +13,18 @@ class Engine:
     def transcribe(self, raw):
         self.received.append(raw)
         return {'text': 'test transcript'}
+
+
+class PauseTests(unittest.TestCase):
+    def test_a_piece_ends_in_the_longest_pause_not_the_quietest_breath(self):
+        voice = [1e6] * 50
+        # A silent breath inside a sentence, then a longer pause with some noise.
+        energy = voice + [0] * 10 + voice + [300] * 40 + voice
+        self.assertEqual(pause_end(energy), 50 + 10 + 50 + 20)
+
+    def test_without_a_pause_a_piece_ends_at_the_quietest_moment(self):
+        self.assertEqual(pause_end([1e6] * 30 + [5e5] + [1e6] * 30), 31)
+        self.assertEqual(pause_end([0.0] * 100), 50)
 
 
 class BoundaryTests(unittest.TestCase):

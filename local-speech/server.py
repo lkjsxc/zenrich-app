@@ -33,6 +33,27 @@ def parse_upload(content_type, data):
     return fields['file']
 
 
+SEARCH = 10  # Seconds at the end of a piece in which to look for a pause.
+
+
+def pause_end(energy):
+    """How many frames of 20 ms to keep, given the energy of each: up to the
+    middle of the longest pause. The model ends every piece with a full stop,
+    so a short breath inside a sentence is a poor place to cut."""
+    low, mean = min(energy), sum(energy) / len(energy)
+    limit = min(max(4 * low, mean / 1000), mean / 30)
+    longest, middle, start = 0, 0, None
+    for i, value in enumerate([*energy, float('inf')]):
+        if value <= limit:
+            start = i if start is None else start
+        elif start is not None:
+            if i - start > longest:
+                longest, middle = i - start, (start + i + 1) // 2
+            start = None
+    # Without a clear pause, the quietest moment still spares most words.
+    return middle or energy.index(low) + 1
+
+
 class SpeechEngine:
     def __init__(self, directory, threads):
         import sherpa_onnx
@@ -56,7 +77,7 @@ class SpeechEngine:
             if audio.getsampwidth() != 2: raise ValueError("Use 16-bit PCM WAV audio.")
             if not rate or frames_total / rate > 7200 or channels > 8:
                 raise ValueError('Use audio under two hours with at most eight channels.')
-            # Bounded decoding; split near quiet points to reduce word truncation.
+            # Bounded decoding; split in a pause, not inside a word or sentence.
             while audio.tell() < frames_total:
                 if cancel(): raise InterruptedError('Transcription stopped.')
                 start = audio.tell()
@@ -65,10 +86,10 @@ class SpeechEngine:
                     break
                 if len(samples) == rate * 25 and audio.tell() < frames_total:
                     hop = max(1, rate // 50)
-                    tail = samples[rate * 20:]
+                    tail = samples[rate * (25 - SEARCH):]
                     frames = len(tail) // hop
-                    quiet = int(np.argmin(np.mean(tail[:frames * hop].reshape(frames, hop) ** 2, axis=1)))
-                    end = rate * 20 + (quiet + 1) * hop
+                    energy = np.mean(tail[:frames * hop].reshape(frames, hop) ** 2, axis=1).tolist()
+                    end = rate * (25 - SEARCH) + pause_end(energy) * hop
                     samples = samples[:end]
                     audio.setpos(start + end)
                 stream = self.recognizer.create_stream()

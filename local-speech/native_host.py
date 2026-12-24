@@ -16,6 +16,7 @@ import wave
 import zipfile
 import urllib.request
 from local_ai import LocalAI
+from server import SEARCH, pause_end
 
 ROOT = Path(os.environ.get('ZENRICH_DATA_DIR', str(Path.home() / '.zenrich')))
 BUNDLE = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
@@ -33,12 +34,13 @@ def write_json(path, data):
     temporary.replace(path)
 
 
-def quiet_end(raw, rate=16000):
-    """Length of 16-bit mono audio up to its quietest 20 ms in the last 5 seconds."""
+def section_end(raw, rate=16000):
+    """Samples of 16-bit mono audio to keep, so that it ends in a pause."""
     samples = memoryview(raw).cast('h')
     hop = rate // 50
-    return min(range(len(samples), len(samples) - rate * 5, -hop),
-               key=lambda end: sum(s * s for s in samples[end - hop:end]))
+    first = len(samples) - rate * SEARCH
+    return first + hop * pause_end([sum(s * s for s in samples[at:at + hop])
+                                    for at in range(first, len(samples), hop)])
 
 
 class Host:
@@ -222,8 +224,8 @@ class Host:
                     state['stage'] = f'Transcribing {int(start)} / {int(duration)} seconds'
                     raw = source.readframes(16000 * 120)
                     if source.tell() < source.getnframes():
-                        # The next section starts in a pause, not inside a word.
-                        frames = quiet_end(raw)
+                        # The next section starts in a pause, not inside a word or sentence.
+                        frames = section_end(raw)
                         raw = raw[:frames * 2]
                         source.setpos(position + frames)
                     target = io.BytesIO()
