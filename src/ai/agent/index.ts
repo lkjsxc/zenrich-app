@@ -156,7 +156,7 @@ function signature({ name, args }: Call) {
 
 /** One in-memory session per provider. Only complete conversation turns persist. */
 export class StudyAgent {
-  private readonly provider: Provider;
+  private provider: Provider;
   private history: ChatTurn[];
   private labels = new Map<string, string>();
   /** Lines read earlier in this conversation, while their page is unchanged. */
@@ -174,6 +174,11 @@ export class StudyAgent {
   }
   get busy() {
     return !!this.active;
+  }
+  /** Limits and preferences saved since the last question; history stays. */
+  configure(provider: Provider) {
+    if (this.busy) throw new Error("busy");
+    this.provider = { ...provider };
   }
   abort() {
     this.active?.abort();
@@ -414,7 +419,8 @@ export class StudyAgent {
       runStudyLoop({
         provider: this.provider,
         signal,
-        seed: history,
+        // Started over, the answer still has to follow what the student corrected.
+        seed: [...history, ...pending.slice(1)],
         emit: (event) => {
           if ("step" in event) {
             step = event.step + after;

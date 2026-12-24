@@ -130,7 +130,10 @@ const keyOf = (p: Provider) => JSON.stringify([p.protocol, p.baseUrl, p.model]);
 
 function sessionFor(provider: Provider, model: string) {
   const key = keyOf(provider);
-  if (agent && agentKey === key) return agent;
+  if (agent && agentKey === key) {
+    agent.configure(provider);
+    return agent;
+  }
   if (agent && state.entries.some((e) => e.kind === "turn"))
     set({
       entries: [
