@@ -226,7 +226,10 @@ export class StudyDOM {
       ),
     ]
       .filter((b) => {
-        const text = renderedText(b.closest("li") ?? b.parentElement);
+        // As in lessons(): a word in the title is not the report's status.
+        // A row with nothing beside the button can only show it inside.
+        const row = renderedText(b.closest("li") ?? b.parentElement);
+        const text = row.replace(normalized(b.innerText), "").trim() || row;
         return !/提出済み|受講済み|合格/.test(text) || /不合格/.test(text);
       })
       .map((b) => ({ chapter, title: normalized(b.innerText).slice(0, 500) }));

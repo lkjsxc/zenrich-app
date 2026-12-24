@@ -73,8 +73,16 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
     (record) => rpc!.call("save", { record }),
     render,
   );
+  // The chapter and list that the starting points on show belong to.
+  let listed = "";
+  const currentList = () =>
+    JSON.stringify([
+      chapterPath(location.pathname),
+      lessons().map((item) => item.label),
+    ]);
   const refresh = () => {
     if (runner.running) return;
+    listed = currentList();
     const items = lessons();
     select.replaceChildren(
       ...items.map((item) => {
@@ -163,7 +171,16 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
         const end = Date.now() + 15000;
         while (dom.scope() && Date.now() < end)
           await new Promise((resolve) => setTimeout(resolve, 250));
+        if (!select.options.length) refresh();
+      }
+      // Study can open another chapter without reloading the page. A number
+      // chosen from the old list must not select a material in the new one.
+      if (select.options.length && listed !== currentList()) {
         refresh();
+        if (select.options.length)
+          throw new Error(
+            "The material list changed. Check the starting point, then start again.",
+          );
       }
       if (!select.options.length)
         throw new Error("Wait for the material list and refresh it.");
