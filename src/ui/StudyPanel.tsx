@@ -61,6 +61,7 @@ const basisName = {
   unsure: "AI unsure",
   excerpts: "From excerpts",
   guess: "Fallback pick",
+  confident: "AI answer",
 } as const;
 
 /**
@@ -157,8 +158,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
                   : `${failed.length} quizzes were not passed`}
               </h4>
               <p className="small">
-                The AI could not answer, so Zenrich picked a choice and it was
-                wrong. It will not try again; redo{" "}
+                Zenrich will not try again. Redo{" "}
                 {failed.length === 1 ? "it" : "them"} yourself on ZEN Study.
               </p>
               <ul>
@@ -338,7 +338,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
       )}
       <p className="small muted helper-foot">
         {study.quizzes
-          ? "A single-choice quiz the AI cannot answer gets a fallback pick so the run keeps going; it is listed under Answers to check. If that pick is wrong, the quiz is listed as not passed and the run goes on. Any other failed result, or another kind of question the AI cannot answer, pauses the run. Reports are never submitted for you."
+          ? "A wrong answer to a single-choice quiz is tried again with a different choice, up to 5 times. A quiz that is still not passed is listed for you and the run goes on if ZEN Study allows it. A diagram, or a written question the AI cannot answer, pauses the run. Reports are never submitted for you."
           : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (
@@ -378,7 +378,7 @@ export function RunQuizzes() {
           <span className="small muted">
             {study.active
               ? "Fixed while the run plays; a change applies when you resume."
-              : "Answers from the preceding lecture’s transcript and materials, then checks the answer once on the page."}
+              : "Answers from the preceding lecture’s transcript and materials, then tries another choice if ZEN Study says it is wrong."}
           </span>
         </span>
       </label>

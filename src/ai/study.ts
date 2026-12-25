@@ -303,6 +303,52 @@ export function guessChoice(
   return (h % q.options.length) + 1;
 }
 
+/** The chosen option texts, one per question of a single-choice quiz. */
+export const chosenOptions = (quiz: Quiz, solution: Solution) =>
+  quiz.questions.map(
+    (q, i) => q.options[(solution.answers[i]?.choices[0] ?? 0) - 1] ?? "",
+  );
+
+/**
+ * The next answer after wrong ones, never one of them again. Options are
+ * compared by text, so a quiz that reorders them is still recognized. With
+ * several questions one choice of the first answer is changed at a time: it
+ * was the best one, and most of it may be right. Returns undefined when the
+ * wrong answers are not for this quiz or nothing is left to try.
+ */
+export function nextSolution(
+  quiz: Quiz,
+  wrong: string[][],
+): Solution | undefined {
+  if (!quiz.questions.every(guessable)) return undefined;
+  const first = wrong.find(
+    (w) =>
+      w.length === quiz.questions.length &&
+      w.every((text, i) => quiz.questions[i].options.includes(text)),
+  );
+  if (!first) return undefined;
+  for (const [i, q] of quiz.questions.entries())
+    for (const option of q.options) {
+      const next = first.map((text, j) => (j === i ? option : text));
+      if (wrong.some((w) => JSON.stringify(w) === JSON.stringify(next)))
+        continue;
+      return validateSolution(
+        {
+          certain: false,
+          basis: "guess",
+          explanation: `Try ${wrong.length + 1} — the earlier answer was wrong. Picked ${choiceLabel(option).slice(0, 60)}.`,
+          answers: quiz.questions.map((question, j) => ({
+            id: question.id,
+            choices: [question.options.indexOf(next[j]) + 1],
+            text: "",
+          })),
+        },
+        quiz,
+      );
+    }
+  return undefined;
+}
+
 /**
  * When AI cannot answer, single-choice questions still get a pick so the run
  * continues (owner, 2026-12-21: 4択 should never stop the run). Usable AI

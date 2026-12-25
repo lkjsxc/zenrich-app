@@ -7,6 +7,8 @@ import { version } from "../../package.json";
 export const STUDY_VERSION = version;
 export const MAX_MATERIALS = 1000;
 export const MAX_ATTEMPTS = 500;
+/** Tries after a wrong answer to one quiz (owner, 2026-12-25). */
+export const MAX_QUIZ_RETRIES = 5;
 // Bound automated page actions; this is load control, not a detection guarantee.
 export const MIN_ACTION_INTERVAL_MS = 10000;
 export const coursePath = (path: string) =>
@@ -86,11 +88,12 @@ export const checkpointSchema = z
       .array(
         z.object({
           title: z.string().max(500),
-          basis: z.enum(["unsure", "excerpts", "guess"]),
+          /** "confident": listed only because Study did not pass it. */
+          basis: z.enum(["unsure", "excerpts", "guess", "confident"]),
           detail: z.string().max(1000),
           /** The quiz's page, so that a resumed run recognizes it. */
           url: z.string().max(1000).default(""),
-          /** Submitted once and not passed; the student redoes it on Study. */
+          /** Not passed and not tried again; the student redoes it on Study. */
           failed: z.boolean().default(false),
         }),
       )
@@ -104,6 +107,15 @@ export const checkpointSchema = z
      * saved choice so its other options are no longer shown; this lets the
      * runner still confirm that view before submitting it. */
     quiz: quizSchema.nullable().default(null),
+    /** Wrong answers to the quiz at `url`, oldest first: for each question
+     * the text of the chosen option. None of them is submitted again. */
+    wrong: z
+      .object({
+        url: z.string().max(1000),
+        answers: z.array(z.array(z.string().max(3000)).max(20)).max(20),
+      })
+      .nullable()
+      .default(null),
     context: studyContextSchema.optional(),
     retries: z
       .record(
@@ -157,6 +169,7 @@ export function newRun(plan: RunPlan): RunRecord {
       question: "",
       answer: null,
       quiz: null,
+      wrong: null,
       retries: {},
     },
   };

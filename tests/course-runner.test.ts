@@ -364,9 +364,9 @@ describe("starting a lecture video", () => {
     done(f);
   });
   it.each([
-    [{ stuck: true }, "said it was playing, but the video did not move"],
-    [{ refusals: Infinity }, "refused to start"],
-    [{ readyAfter: Infinity }, "did not load"],
+    [{ stuck: true }, "動画が動きませんでした"],
+    [{ refusals: Infinity }, "再生を始められませんでした"],
+    [{ readyAfter: Infinity }, "読み込めませんでした"],
   ])(
     "pauses with what happened when a reload does not help: %j",
     async (options, reason) => {
@@ -378,22 +378,203 @@ describe("starting a lecture video", () => {
       expect(f.navigate).toHaveBeenCalledOnce();
       expect(f.saved().status).toBe("paused");
       expect(f.saved().checkpoint.message).toContain(reason);
-      expect(f.saved().checkpoint.message).toContain("did not help");
+      expect(f.saved().checkpoint.message).toContain(
+        "再読み込みしても直りません",
+      );
       expect(f.saved().checkpoint.completed).toBe(0);
       f.d.window.close();
     },
   );
   it("leaves a pause the student made alone", async () => {
     const f = lecture({});
+    let act = () => {};
+    vi.spyOn(f.dom, "onStudentInput").mockImplementation((_, fn) => {
+      act = fn;
+      return () => {};
+    });
     const run = f.runner.run(f.record);
     await vi.advanceTimersByTimeAsync(4000);
+    act();
     f.made[0].video.paused = true;
     const asked = f.made[0].video.play.mock.calls.length;
     await finish(f.runner, run);
     expect(f.made[0].video.play).toHaveBeenCalledTimes(asked);
     expect(f.navigate).not.toHaveBeenCalled();
     expect(f.saved().status).toBe("paused");
-    expect(f.saved().checkpoint.message).toContain("Playback was paused");
+    expect(f.saved().checkpoint.message).toContain(
+      "ページの操作で動画が一時停止",
+    );
+    expect(f.saved().checkpoint.message).toContain("Resume saved run");
+    f.d.window.close();
+  });
+  it("plays on after a pause the student did not make", async () => {
+    const f = lecture({ length: 60 });
+    const run = f.runner.run(f.record);
+    for (const at of [4000, 20000]) {
+      await vi.advanceTimersByTimeAsync(at);
+      expect(f.made[0].video.paused).toBe(false);
+      f.made[0].video.paused = true;
+    }
+    await finish(f.runner, run);
+    expect(f.navigate).not.toHaveBeenCalled();
+    expect(f.made[0].seeks).toEqual([]);
+    done(f);
+  });
+  it("follows a player that Study builds again during playback", async () => {
+    const f = lecture({ length: 60 });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(5000);
+    const again = player({
+      onEnded: () =>
+        f.d.window.document.querySelector("li")!.append("視聴済み"),
+    });
+    f.setObservation({ kind: "loading" });
+    await vi.advanceTimersByTimeAsync(2000);
+    f.setObservation({ kind: "video", video: again.element });
+    await finish(f.runner, run);
+    expect(f.navigate).not.toHaveBeenCalled();
+    done(f);
+  });
+  it("gives up with a reason when the video is paused every time", async () => {
+    const f = lecture({ length: 600 });
+    const timer = setInterval(() => {
+      for (const p of f.made)
+        if (p.video.currentTime % 5 > 3) p.video.paused = true;
+    }, 500);
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.navigate).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("running");
+    await finish(f.runner, f.runner.run(f.saved()));
+    clearInterval(timer);
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toContain("何度も一時停止");
+    expect(f.navigate).toHaveBeenCalledOnce();
+    f.d.window.close();
+  });
+});
+describe("retrying a wrong quiz answer", () => {
+  /** A quiz page that grades what the runner fills in. */
+  function site(
+    options: string[],
+    correct: string,
+    how: { control?: boolean; reorder?: boolean; kind?: "word" } = {},
+  ) {
+    vi.useFakeTimers();
+    const f = fixture();
+    const sent: string[] = [];
+    let shown = options,
+      picked = "";
+    const show = () => {
+      if (how.reorder && sent.length) shown = [...shown.slice(1), shown[0]];
+      f.setObservation({
+        kind: "quiz",
+        quiz: {
+          ...quiz,
+          questions: [
+            {
+              ...quiz.questions[0],
+              kind: how.kind ?? "single",
+              options: how.kind ? [] : shown,
+            },
+          ],
+        },
+        inputs: [
+          shown.map(() => ({ checked: false, value: "" })),
+        ] as HTMLInputElement[][],
+        submit: {} as HTMLElement,
+      });
+    };
+    f.open.mockImplementation(() => {
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+      if (sent.length) f.setObservation({ kind: "result", passed: false });
+      else show();
+    });
+    vi.spyOn(f.dom, "apply").mockImplementation((_, s) => {
+      picked = s.answers[0].text || shown[s.answers[0].choices[0] - 1];
+    });
+    const again = {} as HTMLElement;
+    vi.spyOn(f.dom, "retryButton").mockImplementation(() =>
+      how.control === false ? null : again,
+    );
+    f.submit.mockImplementation((button) => {
+      if (button === again) return show();
+      sent.push(picked);
+      f.setObservation({ kind: "result", passed: picked === correct });
+    });
+    f.solve.mockImplementation(async () => ({
+      ...answer,
+      answers: [
+        how.kind
+          ? { id: "q1", choices: [], text: "wrong" }
+          : { id: "q1", choices: [2], text: "" },
+      ],
+    }));
+    return { ...f, sent };
+  }
+  it.each([false, true])(
+    "reaches the right one of four choices, each tried once (reordered: %s)",
+    async (reorder) => {
+      const f = site(["a", "b", "c", "d"], "d", { reorder });
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.sent[0]).toBe("b");
+      expect(f.sent.at(-1)).toBe("d");
+      expect(new Set(f.sent).size).toBe(f.sent.length);
+      expect(f.solve).toHaveBeenCalledOnce();
+      expect(f.saved()).toMatchObject({
+        status: "done",
+        checkpoint: { completed: 1 },
+      });
+      expect(f.saved().checkpoint.notices.some((n) => n.failed)).toBe(false);
+      f.d.window.close();
+    },
+  );
+  it("stops after five retries, records the quiz and goes on", async () => {
+    const f = site([..."abcdefgh"], "h");
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.sent).toEqual(["b", "a", "c", "d", "e", "f"]);
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.notices).toMatchObject([
+      { failed: true, detail: expect.stringContaining("Tried 6 different") },
+    ]);
+    f.d.window.close();
+  });
+  it("records the quiz and goes on when Study offers no other try", async () => {
+    const f = site(["a", "b", "c", "d"], "d", { control: false });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.sent).toEqual(["b"]);
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.notices).toMatchObject([
+      { failed: true, detail: expect.stringContaining("did not open") },
+    ]);
+    f.d.window.close();
+  });
+  it("records a wrong written answer without repeating it, and goes on", async () => {
+    const f = site([], "right", { kind: "word" });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.sent).toEqual(["wrong"]);
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.notices).toMatchObject([
+      { failed: true, basis: "confident" },
+    ]);
+    f.d.window.close();
+  });
+  it("never repeats a wrong choice after an interruption", async () => {
+    const f = site(["a", "b", "c", "d"], "d");
+    const run = f.runner.run(f.record);
+    while (f.sent.length < 2) {
+      await realDelay(1);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    f.runner.pause();
+    await run;
+    const stored = runRecordSchema.parse(JSON.parse(JSON.stringify(f.saved())));
+    expect(stored.status).toBe("paused");
+    await finish(f.runner, f.runner.run(stored, true));
+    expect(f.sent).toEqual(["b", "a", "c", "d"]);
+    expect(f.saved().status).toBe("done");
     f.d.window.close();
   });
 });
@@ -647,7 +828,7 @@ describe("course continuation and checkpoints", () => {
     await finish(f.runner, f.runner.run(f.record, true));
     expect(f.saved().status).toBe("paused");
     expect(f.saved().checkpoint.reconcilePhase).toBe("submitting");
-    expect(f.saved().checkpoint.message).toContain("cannot be identified");
+    expect(f.saved().checkpoint.message).toContain("見分けられない");
     expect(f.open).not.toHaveBeenCalled();
     expect(f.submit).not.toHaveBeenCalled();
     f.d.window.close();
@@ -659,7 +840,7 @@ describe("course continuation and checkpoints", () => {
     f.record.checkpoint.labels = ["Practice"];
     await finish(f.runner, f.runner.run(f.record, true));
     expect(f.saved().status).toBe("paused");
-    expect(f.saved().checkpoint.message).toContain("not confirmed");
+    expect(f.saved().checkpoint.message).toContain("まだ完了になっていない");
     expect(f.open).not.toHaveBeenCalled();
     expect(f.submit).not.toHaveBeenCalled();
     f.d.window.close();
@@ -795,7 +976,7 @@ describe("course continuation and checkpoints", () => {
       });
       await finish(f.runner, f.runner.run(f.record, true));
       expect(f.saved().status).toBe("paused");
-      expect(f.saved().checkpoint.message).toContain("differs from the saved");
+      expect(f.saved().checkpoint.message).toContain("並びが前回と違う");
       expect(f.saved().checkpoint.completed).toBe(0);
       expect(f.solve).not.toHaveBeenCalled();
       expect(f.submit).not.toHaveBeenCalled();
@@ -839,9 +1020,10 @@ describe("course continuation and checkpoints", () => {
     await finish(f.runner, f.runner.run(f.record));
     const c = f.saved().checkpoint;
     expect(f.saved().status).toBe("done");
-    // The synthetic site gives every quiz of a chapter the same address, so
-    // the second row is recognized as the failed one and not submitted.
-    expect(f.submit).toHaveBeenCalledTimes(2);
+    // Both choices are tried. The synthetic site gives every quiz of a
+    // chapter the same address, so the second row is recognized as the
+    // failed one and not submitted.
+    expect(f.submit).toHaveBeenCalledTimes(4);
     expect(c.completed).toBe(0);
     expect(c.notices.map((n) => [n.basis, n.failed, n.url])).toEqual([
       ["guess", true, "/courses/1/chapters/1/exercise/1"],
@@ -860,7 +1042,7 @@ describe("course continuation and checkpoints", () => {
       quiz,
       answer: { ...answer, certain: false, basis: "guess" },
     });
-    f.open.mockImplementationOnce(() => {
+    f.open.mockImplementation(() => {
       f.d.reconfigure({
         url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
       });
@@ -868,6 +1050,7 @@ describe("course continuation and checkpoints", () => {
     });
     await finish(f.runner, f.runner.run(f.record, true));
     expect(f.saved().status).toBe("done");
+    // Study never offered the quiz again.
     expect(f.submit).not.toHaveBeenCalled();
     expect(f.saved().checkpoint.notices).toMatchObject([{ failed: true }]);
     f.d.window.close();
@@ -894,7 +1077,7 @@ describe("course continuation and checkpoints", () => {
     f.d.window.close();
   });
   it.each([undefined, "unsure", "excerpts"] as const)(
-    "pauses on a failed answer the AI gave (%s)",
+    "tries another choice after a wrong answer the AI gave, then goes on (%s)",
     async (basis) => {
       vi.useFakeTimers();
       const f = fixture(1, { failed: true });
@@ -904,10 +1087,11 @@ describe("course continuation and checkpoints", () => {
         ...(basis ? { basis } : {}),
       });
       await finish(f.runner, f.runner.run(f.record));
-      expect(f.saved().status).toBe("paused");
-      expect(f.saved().checkpoint.message).toContain("not a pass");
-      expect(f.saved().checkpoint.notices.some((n) => n.failed)).toBe(false);
-      expect(f.submit).toHaveBeenCalledOnce();
+      expect(f.saved().status).toBe("done");
+      expect(f.saved().checkpoint.notices).toMatchObject([{ failed: true }]);
+      expect(f.saved().checkpoint.wrong!.answers).toEqual([["4"], ["3"]]);
+      expect(f.solve).toHaveBeenCalledOnce();
+      expect(f.submit).toHaveBeenCalledTimes(2);
       f.d.window.close();
     },
   );
@@ -1102,7 +1286,7 @@ describe("course continuation and checkpoints", () => {
     await finish(f.runner, f.runner.run(f.record));
     expect(f.saved().status).toBe("paused");
     expect(f.saved().checkpoint.completed).toBe(1);
-    expect(f.saved().checkpoint.message).toContain("not unlocked");
+    expect(f.saved().checkpoint.message).toContain("まだ開けない");
     expect(f.close).not.toHaveBeenCalled();
     expect(f.open).not.toHaveBeenCalled();
     expect(f.submit).not.toHaveBeenCalled();
@@ -1189,18 +1373,15 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().checkpoint.skipped).toBe(3);
     f.d.window.close();
   });
-  it.each([{ locked: true }, { failed: true }])(
-    "pauses at official locks or a failed result: %j",
-    async (options) => {
-      vi.useFakeTimers();
-      const f = fixture(3, options);
-      await finish(f.runner, f.runner.run(f.record));
-      expect(f.saved().status).toBe("paused");
-      expect(f.next).not.toHaveBeenCalled();
-      expect(f.submit.mock.calls.length).toBeLessThanOrEqual(1);
-      f.d.window.close();
-    },
-  );
+  it("pauses at official locks", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { locked: true });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved().status).toBe("paused");
+    expect(f.next).not.toHaveBeenCalled();
+    expect(f.submit).not.toHaveBeenCalled();
+    f.d.window.close();
+  });
   it("submits the selected choice after Study finishes re-rendering it", async () => {
     vi.useFakeTimers();
     const f = fixture(1, { slowSave: true });
@@ -1251,8 +1432,8 @@ describe("course continuation and checkpoints", () => {
     await finish(f.runner, f.runner.run(f.record, true));
     expect(f.submit).not.toHaveBeenCalled();
     expect(f.saved().status).toBe("paused");
-    expect(f.saved().checkpoint.message).toBe(
-      "Could not read the complete question. Continue manually.",
+    expect(f.saved().checkpoint.message).toContain(
+      "問題文を最後まで読み取れない",
     );
     f.d.window.close();
   });
@@ -1263,8 +1444,8 @@ describe("course continuation and checkpoints", () => {
     expect(f.solve).not.toHaveBeenCalled();
     expect(f.submit).not.toHaveBeenCalled();
     expect(f.saved().status).toBe("paused");
-    expect(f.saved().checkpoint.message).toBe(
-      "Could not read the complete question. Continue manually.",
+    expect(f.saved().checkpoint.message).toContain(
+      "問題文を最後まで読み取れない",
     );
     f.d.window.close();
   });
@@ -1350,7 +1531,7 @@ describe("course continuation and checkpoints", () => {
     vi.mocked(f.dom.nextChapterDisabled).mockReturnValue(false);
     await finish(f.runner, f.runner.run(f.record));
     expect(f.saved().status).toBe("paused");
-    expect(f.saved().checkpoint.message).toContain("Next button");
+    expect(f.saved().checkpoint.message).toContain("新しい章が増えている");
     f.d.window.close();
   });
   it("continues answering and advancing while the document is hidden", async () => {

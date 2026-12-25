@@ -87,8 +87,6 @@ const SESSION_PREFIX = "desktop-";
 const session = SESSION_PREFIX + crypto.randomUUID();
 const POLL_MS = 400;
 const RELOAD_MS = 60000;
-export const QUIZ_MESSAGE =
-  "Quiz ahead. Answer it on the page yourself, then choose Resume, or turn on Answer quizzes with AI.";
 /** How long a quiz waits for another collection or transcription to finish. */
 const COLLECTOR_WAIT_MS = 120000;
 
@@ -184,7 +182,7 @@ function staleRuns() {
         r.status = "paused";
         r.checkpoint.resumeAt = 0;
         r.checkpoint.message =
-          "Zenrich was closed during this run. Resume from the saved position.";
+          "自動学習の途中でZenrichが終了しました。続けるには「Resume saved run」を押してください。";
         r.updatedAt = Date.now();
         await db.studyRuns.put(r);
       }
@@ -320,8 +318,8 @@ async function begin(label: string, record: RunRecord, reconcile: boolean) {
 export async function haltDesktopRun(stopped: boolean) {
   await cancel(
     stopped
-      ? "Stopped. Resume explicitly when ready."
-      : "Paused. Resume when ready.",
+      ? "停止しました。続きの位置は保存してあります。"
+      : "一時停止しました。続けるには「Resume saved run」を押してください。",
     stopped,
   );
 }
@@ -335,7 +333,7 @@ export async function stopSavedRun(runId: string) {
     if (r.status === "done") return r;
     r.status = "stopped";
     r.checkpoint.resumeAt = 0;
-    r.checkpoint.message = "Stopped. Resume explicitly when ready.";
+    r.checkpoint.message = "停止しました。続きの位置は保存してあります。";
     r.updatedAt = Date.now();
     await db.studyRuns.put(r);
     return r;
@@ -377,8 +375,6 @@ async function save(raw: unknown, label: string, runId: string) {
     )
       throw new Error("Run ownership mismatch.");
     mergeCheckpoint(old, next);
-    if (next.checkpoint.message.startsWith("A short quiz is ready. Enable"))
-      next.checkpoint.message = QUIZ_MESSAGE;
     await db.studyRuns.put(next);
     return next;
   });
@@ -406,7 +402,9 @@ async function loop(label: string, runId: string, mine: number) {
     if ("detached" in result) return;
     if ("closed" in result) {
       if (state.active)
-        await cancel("Study tab closed. Resume from the saved position.");
+        await cancel(
+          "ZEN Studyのタブが閉じられたため、止めました。コースを開いて「Resume saved run」を押してください。",
+        );
       return;
     }
     if ("lost" in result) {
@@ -455,7 +453,9 @@ let solvingProfiles: string[] = [];
 // A deleted or replaced key stops the request that uses it, as in Edge.
 credentials.onInvalidate((id) => {
   if (solving && solvingProfiles.includes(id))
-    void cancel("The AI key changed. Enter it in Settings, then resume.");
+    void cancel(
+      "AIのキーが変わったため、止めました。Settingsで入力してから「Resume saved run」を押してください。",
+    );
 });
 
 /** Save AI progress on the run; it refuses once the run is paused. */
@@ -517,7 +517,7 @@ async function answerQuiz(
       const { localStatus } = await import("../ai/local");
       if ((await localStatus()).state !== "ready")
         throw new Error(
-          "Local AI is not set up. Download it in Settings → AI and transcription, or turn off Answer quizzes with AI, then resume.",
+          "このパソコンのAIがまだ準備できていません。「Settings → AI and transcription」でダウンロードするか、「Answer quizzes with AI」をオフにして「Resume saved run」を押してください。",
         );
     }
     solvingProfiles = profiles
@@ -579,7 +579,7 @@ async function prepareLecture(
   while (desktopTaskBusy()) {
     if (Date.now() > deadline)
       throw new Error(
-        "Zenrich is still collecting or transcribing. Resume when it finishes.",
+        "別の教材の取得か文字起こしが終わっていません。終わってから「Resume saved run」を押してください。",
       );
     await sleep(1000);
     signal.throwIfAborted();
@@ -609,7 +609,7 @@ async function reattach(label: string, runId: string) {
     !["discovering", "navigating"].includes(record.checkpoint.phase)
   ) {
     await cancel(
-      "The page reloaded or changed. Check the saved position and resume.",
+      "ZEN Studyのページが再読み込みされたか切り替わったため、止めました。続けるには「Resume saved run」を押してください。",
     );
     return false;
   }
@@ -619,7 +619,9 @@ async function reattach(label: string, runId: string) {
       (t) => t.label === label,
     );
     if (!tab) {
-      await cancel("Study tab closed. Resume from the saved position.");
+      await cancel(
+        "ZEN Studyのタブが閉じられたため、止めました。コースを開いて「Resume saved run」を押してください。",
+      );
       return false;
     }
     if (!tab.loading) {
@@ -635,7 +637,7 @@ async function reattach(label: string, runId: string) {
       }
       if (page && coursePath(page.path) !== record.plan.course) {
         await cancel(
-          "You left the running course. Resume from the saved course.",
+          "別のコースに移動したため、止めました。元のコースを開いて「Resume saved run」を押してください。",
         );
         return false;
       }
@@ -644,7 +646,7 @@ async function reattach(label: string, runId: string) {
   }
   if (state.active)
     await cancel(
-      "The saved chapter did not open. Sign in if Study asks, then resume.",
+      "続きの章が1分待っても開きませんでした。ログイン画面が出ていればログインしてから「Resume saved run」を押してください。",
     );
   return false;
 }

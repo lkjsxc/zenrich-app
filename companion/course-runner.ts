@@ -1,11 +1,15 @@
 import {
+  chosenOptions,
   fallbackSolution,
+  guessable,
+  nextSolution,
   validateSolution,
   type Quiz,
   type Solution,
 } from "../src/ai/study";
 import {
   MAX_MATERIALS,
+  MAX_QUIZ_RETRIES,
   MIN_ACTION_INTERVAL_MS,
   coursePath,
   type RunRecord,
@@ -52,10 +56,18 @@ const NUDGES = 3;
 const REFUSED_MS = 30000;
 /** How long a player may wait for data. */
 const LOADING_MS = 60000;
+/** A pause the student did not make is undone after these waits, in turn. */
+const HALT_WAITS_MS = [2000, 5000, 15000, 30000, 60000];
+/** Playback this long after such a pause starts the waits over. */
+const HELD_MS = 10000;
+/** A pause this soon after a click or key on the page is the student's. */
+const STUDENT_MS = 2000;
 const clock = (time: number) => {
   const seconds = Math.floor(time);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
+const QUIZ_NOT_PASSED =
+  "確認テストが不合格のままです。ページで解き直してから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。";
 export class CourseRunner {
   private abort?: AbortController;
   private video?: HTMLVideoElement;
@@ -71,7 +83,10 @@ export class CourseRunner {
     readonly save: Save,
     readonly update: (record: RunRecord, running: boolean) => void,
   ) {}
-  pause(message = "Paused. Resume when ready.", stopped = false) {
+  pause(
+    message = "一時停止しました。続けるには「Resume saved run」を押してください。",
+    stopped = false,
+  ) {
     this.abort?.abort();
     this.video?.pause();
     this.video = undefined;
@@ -104,8 +119,10 @@ export class CourseRunner {
    * Play the open video to its end at normal speed. Returns why it could not
    * be played, or nothing once it ended. A player can say it is playing while
    * its clock stands still (WebKit, when play follows the page's own first
-   * seek), so only a clock that keeps moving counts as playing. A pause made
-   * after playback began is the student's and ends the run.
+   * seek), so only a clock that keeps moving counts as playing. The browser
+   * and the system pause players too (another app's sound, a changed audio
+   * device, a covered window), and Study may rebuild its player. Only a pause
+   * right after the student's own click or key ends the run (owner, 2026-12-25).
    */
   private async play(
     first: HTMLVideoElement,
@@ -123,7 +140,13 @@ export class CourseRunner {
       nudges = 0,
       waited = 0,
       still = 0,
-      last = Date.now();
+      last = Date.now(),
+      halts = 0,
+      held = 0,
+      resumeAt = 0,
+      input = -Infinity,
+      ignore = () => {};
+    const path = this.dom.doc.location.pathname;
     const ask = () => {
       const mine = ++request;
       pending = true;
@@ -142,76 +165,110 @@ export class CourseRunner {
     const begin = (next: HTMLVideoElement) => {
       this.video = video = next;
       time = video.currentTime;
-      moves = nudges = waited = still = 0;
+      moves = nudges = waited = still = held = resumeAt = 0;
+      ignore();
+      ignore = this.dom.onStudentInput(next, () => (input = Date.now()));
       ask();
     };
-    begin(first);
-    for (;;) {
-      await delay(500, signal);
-      // Time asleep or throttled in the background is not time spent stuck.
-      const passed = Math.min(Date.now() - last, 2000);
-      waited += passed;
-      last = Date.now();
-      const current = observe();
-      if (current.kind !== "video" || current.video !== video) {
-        // Study may still be building its player before the video starts.
-        if (started || !["video", "loading"].includes(current.kind))
-          throw new Error(
-            "The player changed. Resume after checking this material.",
-          );
-        if (current.kind === "video") begin(current.video);
-        else if (waited >= LOADING_MS) return "The video did not load.";
-        continue;
-      }
-      if (video.ended) return;
-      if (video.error)
-        return started
-          ? `The player reported an error at ${clock(time)}.`
-          : "The player reported an error and did not start the video.";
-      // One change can be a seek; two in a row are playback.
-      moves = video.currentTime === time ? 0 : moves + 1;
-      time = video.currentTime;
-      if (moves > 1) {
-        started = accepted = true;
-        pending = false;
-        request++;
-        nudges = waited = still = 0;
-        const c = this.record!.checkpoint;
-        c.message = `Playing ${clock(time)} · normal playback. Stop pauses the video.`;
-        this.update(this.record!, true);
-      }
-      if (video.paused) {
-        if (accepted)
-          throw new Error("Playback was paused. Resume when ready.");
-        if (waited >= REFUSED_MS)
-          return "The player refused to start the video.";
-        if (!pending && Date.now() - asked >= 2000) ask();
-        continue;
-      }
-      // HAVE_FUTURE_DATA: below it the player is still loading.
-      if (video.readyState < 3) {
-        still = 0;
-        if (waited >= LOADING_MS)
+    try {
+      begin(first);
+      for (;;) {
+        await delay(500, signal);
+        // Time asleep or throttled in the background is not time spent stuck.
+        const since = last,
+          passed = Math.min(Date.now() - last, 2000);
+        waited += passed;
+        last = Date.now();
+        const current = observe();
+        if (current.kind !== "video" || current.video !== video) {
+          // Study may still be building its player, or build it again.
+          if (
+            !["video", "loading"].includes(current.kind) ||
+            this.dom.doc.location.pathname !== path
+          )
+            throw new Error(
+              "再生中に動画のページが切り替わったため、止めました。続けるには「Resume saved run」を押してください。",
+            );
+          if (current.kind === "video") {
+            if (!started || ++halts <= HALT_WAITS_MS.length)
+              begin(current.video);
+            else
+              return `動画のプレーヤーが${clock(time)}付近で何度も作り直されました。`;
+          } else if (waited >= LOADING_MS)
+            return "動画を読み込めませんでした。";
+          continue;
+        }
+        if (video.ended) return;
+        if (video.error)
           return started
-            ? `The video stopped loading at ${clock(time)}.`
-            : "The video did not load.";
-        continue;
-      }
-      still += passed;
-      if (still < STILL_MS) continue;
-      still = 0;
-      if (nudges >= NUDGES)
-        return started
-          ? `The video stopped moving at ${clock(time)}.`
-          : "The player said it was playing, but the video did not move.";
-      nudges++;
-      if (nudges === 1) video.pause();
-      else {
-        // A tenth of a second, as Study's own player seeks when it opens.
-        video.currentTime = time + 0.1;
+            ? `動画が${clock(time)}付近でエラーになりました。`
+            : "動画がエラーになり、再生を始められませんでした。";
+        // One change can be a seek; two in a row are playback.
+        moves = video.currentTime === time ? 0 : moves + 1;
         time = video.currentTime;
+        if (moves > 1) {
+          started = accepted = true;
+          pending = false;
+          request++;
+          nudges = waited = still = resumeAt = 0;
+          held += passed;
+          if (held >= HELD_MS) halts = 0;
+          const c = this.record!.checkpoint;
+          c.message = `Playing ${clock(time)} · normal playback. Stop pauses the video.`;
+          this.update(this.record!, true);
+        }
+        if (video.paused) {
+          if (accepted) {
+            if (input >= since - STUDENT_MS)
+              throw new Error(
+                "ページの操作で動画が一時停止されたため、自動学習も止めました。続けるには「Resume saved run」を押してください。",
+              );
+            if (halts >= HALT_WAITS_MS.length)
+              return `動画が${clock(time)}付近で何度も一時停止されました。`;
+            accepted = false;
+            held = 0;
+            resumeAt = Date.now() + HALT_WAITS_MS[halts++];
+            this.record!.checkpoint.message = `The video was paused at ${clock(time)}, not by you. Playing it again shortly…`;
+            this.update(this.record!, true);
+          }
+          if (resumeAt) {
+            waited = 0;
+            if (Date.now() < resumeAt) continue;
+            resumeAt = 0;
+            ask();
+            continue;
+          }
+          if (waited >= REFUSED_MS) return "動画の再生を始められませんでした。";
+          if (!pending && Date.now() - asked >= 2000) ask();
+          continue;
+        }
+        // HAVE_FUTURE_DATA: below it the player is still loading.
+        if (video.readyState < 3) {
+          still = 0;
+          if (waited >= LOADING_MS)
+            return started
+              ? `動画の読み込みが${clock(time)}付近で止まりました。`
+              : "動画を読み込めませんでした。";
+          continue;
+        }
+        still += passed;
+        if (still < STILL_MS) continue;
+        still = 0;
+        if (nudges >= NUDGES)
+          return started
+            ? `動画が${clock(time)}付近で動かなくなりました。`
+            : "再生中の表示のまま、動画が動きませんでした。";
+        nudges++;
+        if (nudges === 1) video.pause();
+        else {
+          // A tenth of a second, as Study's own player seeks when it opens.
+          video.currentTime = time + 0.1;
+          time = video.currentTime;
+        }
+        ask();
       }
-      ask();
+    } finally {
+      ignore();
     }
   }
   async run(input: RunRecord, reconcile = false) {
@@ -227,7 +284,9 @@ export class CourseRunner {
     const guard = () => {
       if (signal.aborted) throw new Error("Paused.");
       if (coursePath(this.dom.doc.location.pathname) !== r.plan.course)
-        throw new Error("You left this course. Resume from the saved course.");
+        throw new Error(
+          "別のコースに移動したため、止めました。元のコースを開いて「Resume saved run」を押してください。",
+        );
     };
     const plan = (): LessonPlan => ({
       chapter: c.chapter,
@@ -252,7 +311,7 @@ export class CourseRunner {
       }
       throw new Error(
         reason ??
-          "The page did not confirm the expected state. Resume after checking it; no submission was repeated.",
+          "ZEN Studyの画面が1分待っても切り替わらなかったため、止めました。画面を確かめて「Resume saved run」を押してください。回答は二重に送っていません。",
       );
     };
     // The quiz re-renders while Study saves a selection; read it once settled.
@@ -272,29 +331,98 @@ export class CourseRunner {
     };
     const failed = (url: string) =>
       !!url && c.notices.some((n) => n.failed && n.url === url);
-    // A fallback pick is a guess, so its failed result is recorded for the
-    // student and the run goes on (lead, 2026-12-23). An answer the AI gave
-    // pauses the run instead. Neither is ever submitted again.
-    const passOver = async (url: string) => {
+    // A quiz that stays wrong is recorded for the student and the run goes on
+    // (lead, 2026-12-23; owner, 2026-12-25 for answers the AI gave). It is
+    // never submitted again.
+    const passOver = async (url: string, why = "") => {
       if (!failed(url)) {
-        if (c.answer?.basis !== "guess" || c.materialUrl !== url) return false;
         const notice = c.notices.find((n) => n.url === url) ?? {
           title: (c.quiz?.title || c.labels[c.index] || "Quiz").slice(0, 500),
-          basis: "guess" as const,
-          detail: c.answer.explanation.slice(0, 1000),
+          basis: c.answer?.basis ?? ("confident" as const),
+          detail: c.answer?.explanation ?? "",
           url,
           failed: true,
         };
         c.notices = [
           ...c.notices.filter((n) => n !== notice),
-          { ...notice, failed: true },
+          {
+            ...notice,
+            detail: `${notice.detail} ${why}`.trim().slice(0, 1000),
+            failed: true,
+          },
         ].slice(-MAX_MATERIALS);
       }
       c.phase = "advancing";
       await this.persist(
-        "The fallback pick was not passed. Recorded for your review; continuing without another submission.",
+        "The quiz was not passed. Recorded for your review; continuing without another submission.",
       );
-      return true;
+    };
+    const tried = () =>
+      `Tried ${c.wrong?.answers.length} different ${c.wrong?.answers.length === 1 ? "answer" : "answers"}.`;
+    /**
+     * Study's result is not a pass. Remember the wrong answer, then open the
+     * quiz again through Study's own control and let the main loop answer it
+     * differently. When Study offers no other try, or the tries are used up,
+     * the quiz is recorded and the run goes on.
+     */
+    const retry = async (url: string) => {
+      if (failed(url)) return passOver(url);
+      if (c.wrong?.url !== url) c.wrong = { url, answers: [] };
+      const { quiz, answer } = c;
+      if (quiz && answer) {
+        // Only single-choice quizzes have a different answer to pick.
+        if (!quiz.questions.every(guessable))
+          return passOver(url, "Written and checkbox answers are not retried.");
+        c.wrong.answers.push(chosenOptions(quiz, answer));
+        // Saved before anything else, so no resume can repeat this answer.
+        c.answer = null;
+        c.phase = "ready";
+        await this.persist();
+      }
+      if (
+        c.wrong.answers.length > MAX_QUIZ_RETRIES ||
+        (quiz && c.wrong.answers.length && !nextSolution(quiz, c.wrong.answers))
+      )
+        return passOver(url, tried());
+      const reopened = async () => {
+        const end = Date.now() + 30000;
+        while (Date.now() < end) {
+          await delay(500, signal);
+          const o = observe();
+          if (o.kind === "quiz" && this.dom.doc.location.pathname === url)
+            return true;
+        }
+        return false;
+      };
+      await this.persist(
+        `Not passed. Trying another answer (retry ${Math.max(1, c.wrong.answers.length)} of ${MAX_QUIZ_RETRIES})…`,
+      );
+      await pace();
+      const button = this.dom.retryButton();
+      if (button) {
+        this.dom.submit(button);
+        if (await reopened()) return;
+      } else {
+        // Without a known control, opening the quiz again may offer it.
+        this.dom.close();
+        await until((o) => o.kind === "list", 30000);
+        await pace();
+        this.dom.open(plan(), c.index);
+        const o = await until(
+          (s) => !["list", "loading"].includes(s.kind),
+          30000,
+        );
+        if (o.kind === "quiz") return;
+      }
+      const offered = this.dom
+        .resultControls()
+        .map((el) => el.innerText.trim())
+        .filter(Boolean)
+        .join(" / ");
+      await passOver(
+        url,
+        `Study did not open the quiz again${offered ? ` (its buttons: ${offered.slice(0, 300)})` : ""}.`,
+      );
     };
     const navigate = async (
       target: string,
@@ -338,7 +466,9 @@ export class CourseRunner {
           }
           r.plan.chapters = this.dom.courseChapters();
           if (!r.plan.chapters.some((x) => x.path === r.plan.originChapter))
-            throw new Error("Could not read this chapter in the course list.");
+            throw new Error(
+              "コースの一覧にこの章が見つからないため、止めました。章のページを開き直して「Resume saved run」を押してください。",
+            );
           c.chapter = r.plan.originChapter;
           c.target = c.chapter;
           c.phase = "navigating";
@@ -372,7 +502,7 @@ export class CourseRunner {
         }
         if (this.dom.scope())
           throw new Error(
-            "The material did not close. Check Study and resume.",
+            "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
           );
       }
       if (c.phase === "navigating") {
@@ -383,7 +513,7 @@ export class CourseRunner {
         if (c.chapter !== c.target) {
           if (c.reconciling && c.reconcilePhase === "submitting")
             throw new Error(
-              "The pending submission belongs to another chapter. Check its official result manually before continuing.",
+              "別の章で送った回答の結果を確認できないため、止めました。その章のテスト結果を見てから「Resume saved run」を押してください。",
             );
           c.chapter = c.target;
           c.index = 0;
@@ -396,11 +526,11 @@ export class CourseRunner {
       if (chapterPath(this.dom.doc.location.pathname) !== c.chapter) {
         if (!c.reconciling)
           throw new Error(
-            "Open the saved chapter to resume. No other chapter will be changed.",
+            "別の章が開いているため、止めました。続きの章を開いて「Resume saved run」を押してください。",
           );
         if (this.dom.scope())
           throw new Error(
-            "Close the open material before checking the saved chapter.",
+            "別の教材が開いているため、止めました。教材を閉じて「Resume saved run」を押してください。",
           );
         await navigate(c.chapter, "navigating");
         return;
@@ -415,7 +545,7 @@ export class CourseRunner {
         const items = lessons(this.dom.doc);
         if (!items.length)
           throw new Error(
-            "Could not read the current material list. Check Study and resume.",
+            "教材の一覧を読めないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
           );
         const labels = items.map((item) => item.label);
         const savedLabels = c.labels;
@@ -451,7 +581,7 @@ export class CourseRunner {
           await until((o) => !["list", "loading"].includes(o.kind), 30000);
           if (this.dom.doc.location.pathname !== c.materialUrl)
             throw new Error(
-              "The completed row differs from the saved material. Check its official result manually; it will not be resubmitted.",
+              "教材の並びが前回と違うため、止めました。このテストの結果をページで確かめてから「Resume saved run」を押してください。回答は送り直しません。",
             );
           await pace();
           this.dom.close();
@@ -466,7 +596,7 @@ export class CourseRunner {
               !c.materialUrl)
           )
             throw new Error(
-              "The submitted material cannot be identified in the changed list. Check its official result manually; it will not be resubmitted.",
+              "教材の並びが変わり、回答を送ったテストを見分けられないため、止めました。結果をページで確かめてから「Resume saved run」を押してください。回答は送り直しません。",
             );
           c.index = index;
           if (items[c.index].complete) {
@@ -487,7 +617,7 @@ export class CourseRunner {
               }
               if (this.dom.scope())
                 throw new Error(
-                  "The material did not close. Check Study and resume.",
+                  "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
                 );
             }
           } else {
@@ -507,14 +637,14 @@ export class CourseRunner {
             const index = resolveIndex(c.index);
             if (index < 0 || (duplicateSaved && !c.materialUrl))
               throw new Error(
-                "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+                "前の教材がまだ完了になっていないため、止めました。ページで完了か合格を確かめてから「Resume saved run」を押してください。",
               );
             if (!items[index].complete && !failed(c.materialUrl)) {
               // Study's quiz list can omit the pass text. Inspect the saved
               // material's result without solving or submitting it again.
               if (previousPhase === "video-ended" || !c.materialUrl)
                 throw new Error(
-                  "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+                  "前の教材がまだ完了になっていないため、止めました。ページで完了か合格を確かめてから「Resume saved run」を押してください。",
                 );
               c.index = index;
               c.labels = labels;
@@ -533,7 +663,7 @@ export class CourseRunner {
                 !result.passed
               )
                 throw new Error(
-                  "Study has not confirmed the previous material. Check its official result before resuming; it will not be repeated automatically.",
+                  "前の教材がまだ完了になっていないため、止めました。ページで完了か合格を確かめてから「Resume saved run」を押してください。",
                 );
               await pace();
               this.dom.close();
@@ -547,7 +677,7 @@ export class CourseRunner {
             const selected = resolveIndex(start);
             if (selected < 0)
               throw new Error(
-                "The selected starting material cannot be identified in the changed list. Choose a new starting point.",
+                "教材の並びが変わり、開始位置を見分けられないため、止めました。「Start over from another material」で開始位置を選び直してください。",
               );
             start = selected;
             r.plan.start = start;
@@ -605,7 +735,9 @@ export class CourseRunner {
           (x) => x.path === c.chapter,
         );
         if (chapterIndex < 0)
-          throw new Error("This chapter is not part of the saved course plan.");
+          throw new Error(
+            "この章は今回の自動学習の対象ではないため、止めました。「Start over from another material」で始め直してください。",
+          );
         // A page that was just loaded shows its list a moment later.
         if (!this.dom.scope()) {
           const end = Date.now() + 30000;
@@ -617,12 +749,12 @@ export class CourseRunner {
         if (!c.labels.length) {
           if (this.dom.scope())
             throw new Error(
-              "Close the material and resume from its chapter list.",
+              "教材が開いたままのため、止めました。教材を閉じて「Resume saved run」を押してください。",
             );
           c.labels = lessons(this.dom.doc).map((l) => l.label);
           if (!c.labels.length)
             throw new Error(
-              "No required materials were found in this chapter.",
+              "この章に必修教材が見つからないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
             );
           await this.persist();
         }
@@ -632,7 +764,7 @@ export class CourseRunner {
           // replay the click or treat that material as another completed one.
           if (this.dom.scope())
             throw new Error(
-              "A material transition was interrupted. Close the open material, then resume from the list. No answer will be resubmitted.",
+              "次の教材へ進む途中で中断されたため、止めました。教材を閉じて「Resume saved run」を押してください。回答は送り直しません。",
             );
           c.phase = "advancing";
         }
@@ -645,7 +777,7 @@ export class CourseRunner {
               this.dom.doc.location.pathname !== c.materialUrl
             )
               throw new Error(
-                "The open material changed after completion. Close it and resume from the list to reconcile the saved position.",
+                "別の教材が開かれたため、止めました。教材を閉じて「Resume saved run」を押してください。",
               );
             if (
               nextIndex < c.labels.length &&
@@ -661,7 +793,7 @@ export class CourseRunner {
               }
               if (!lessonUnlocked(this.dom.doc, nextIndex))
                 throw new Error(
-                  "Study has not unlocked the next material. The current view stays open; check the official message, then resume.",
+                  "次の教材がまだ開けないため、止めました。前の動画や確認テストが完了か合格になっているかページで確かめ、済ませてから「Resume saved run」を押してください。",
                 );
             }
             await pace();
@@ -723,7 +855,7 @@ export class CourseRunner {
           ) {
             if (r.plan.scope === "course" && !this.dom.nextChapterDisabled())
               throw new Error(
-                "The course list ended but the official Next button is still enabled. Refresh the course plan before continuing.",
+                "コースに新しい章が増えているため、止めました。「Start over from another material」で始め直してください。",
               );
             r.status = "done";
             c.phase = "done";
@@ -745,7 +877,7 @@ export class CourseRunner {
             c.phase = "ready";
             c.target = "";
             throw new Error(
-              "The next chapter is locked. Complete any official prerequisites, then resume.",
+              "次の章がまだ開けないため、止めました。ページに出ている条件を済ませてから「Resume saved run」を押してください。",
             );
           }
           // SPA navigation stays in this runner; full navigation resumes from the checkpoint.
@@ -756,7 +888,7 @@ export class CourseRunner {
           }
           if (this.dom.doc.location.pathname !== next)
             throw new Error(
-              "The next chapter was not confirmed. No further navigation was attempted.",
+              "次の章が開かなかったため、止めました。次の章を開いて「Resume saved run」を押してください。",
             );
           c.chapter = next;
           c.index = 0;
@@ -770,7 +902,7 @@ export class CourseRunner {
           while (!this.dom.rowsChanged(previousRows)) {
             if (Date.now() >= listed)
               throw new Error(
-                "The next chapter's material list did not appear. Check Study and resume.",
+                "次の章の教材一覧が表示されないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
               );
             guard();
             await delay(500, signal);
@@ -778,7 +910,9 @@ export class CourseRunner {
           continue;
         }
         if (c.completed + c.skipped >= MAX_MATERIALS)
-          throw new Error("The 1,000-material run limit was reached.");
+          throw new Error(
+            "1回の上限の1,000教材に達したため、止めました。「Start over from another material」で続きから始めてください。",
+          );
         if (
           c.phase === "closing" ||
           c.phase === "passed" ||
@@ -801,7 +935,7 @@ export class CourseRunner {
                 !lessonUnlocked(this.dom.doc, c.index + 1))
             )
               throw new Error(
-                "Study has not confirmed this video or unlocked the next material. The player stays open so it can save progress. Check its message, then resume.",
+                "動画は最後まで再生しましたが、ZEN Studyで視聴済みになりません。ページの表示を確かめて「Resume saved run」を押してください。",
               );
           }
           c.completed++;
@@ -842,7 +976,7 @@ export class CourseRunner {
         const path = this.dom.doc.location.pathname;
         if (c.materialUrl && c.materialUrl !== path)
           throw new Error(
-            "The open material differs from the saved position. Close it and resume.",
+            "続きとは別の教材が開いているため、止めました。教材を閉じて「Resume saved run」を押してください。",
           );
         c.materialUrl = path;
         const submitOnce = async (button: HTMLElement) => {
@@ -851,12 +985,7 @@ export class CourseRunner {
           guard();
           this.dom.submit(button);
           const result = await until((s) => s.kind === "result");
-          if (result.kind !== "result" || !result.passed) {
-            if (await passOver(path)) return;
-            throw new Error(
-              "The official result was not a pass. Review it manually; no retry was made.",
-            );
-          }
+          if (result.kind !== "result" || !result.passed) return retry(path);
           c.phase = "passed";
           await this.persist();
         };
@@ -864,17 +993,17 @@ export class CourseRunner {
           await pace();
           const button = saved();
           if (!button)
-            throw new Error("The saved answer changed. Nothing was submitted.");
+            throw new Error(
+              "選んだ答えが途中で変わったため、送らずに止めました。続けるには「Resume saved run」を押してください。",
+            );
           await submitOnce(button);
           continue;
         }
         if (c.phase === "submitting") {
           if (o.kind !== "result") o = await until((s) => s.kind === "result");
           if (o.kind !== "result" || !o.passed) {
-            if (await passOver(path)) continue;
-            throw new Error(
-              "The previous submission is not confirmed as passed. Review its official result manually; it will not be resubmitted.",
-            );
+            await retry(path);
+            continue;
           }
           c.phase = "passed";
           await this.persist();
@@ -882,10 +1011,12 @@ export class CourseRunner {
         }
         if (o.kind === "result") {
           if (!o.passed) {
-            if (failed(path) && (await passOver(path))) continue;
-            throw new Error(
-              "The official result was not a pass. Review it manually; no retry was made.",
-            );
+            // Without quiz answers this result is the student's own.
+            if (!r.plan.quizzes && !failed(path))
+              throw new Error(QUIZ_NOT_PASSED);
+            c.answer = null;
+            await retry(path);
+            continue;
           }
           c.phase = "passed";
           await this.persist();
@@ -898,14 +1029,14 @@ export class CourseRunner {
           if (problem) {
             if (c.reloaded === path)
               throw new Error(
-                `${problem} Reloading the page did not help. Try playing it on the page, then resume.`,
+                `${problem}ページを再読み込みしても直りません。ページの再生ボタンで動画が動くか確かめてから「Resume saved run」を押してください。`,
               );
             // A fresh page gives the material a new player. Once only.
             c.reloaded = path;
             await navigate(
               c.chapter,
               "navigating",
-              `${problem} Reloading the page once…`,
+              `${problem}ページを1回だけ再読み込みします…`,
             );
             return;
           }
@@ -916,11 +1047,18 @@ export class CourseRunner {
           continue;
         }
         if (o.kind !== "quiz")
-          throw new Error("This material format needs manual review.");
-        // Study may offer a failed quiz again. Trying it again is the student's.
-        if (failed(path) && (await passOver(path))) continue;
+          throw new Error(
+            "この教材は自動で進められない形式のため、止めました。ページで済ませてから「Resume saved run」を押してください。",
+          );
+        // Its tries are used up; another one is the student's.
+        if (failed(path)) {
+          await passOver(path);
+          continue;
+        }
         if (!r.plan.quizzes)
-          throw new Error("A short quiz is ready. Enable quiz AI to continue.");
+          throw new Error(
+            "確認テストに着きました。ページで答えてから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。",
+          );
         const signature = JSON.stringify(o.quiz),
           initial = JSON.stringify(
             o.inputs.map((a) => a.map((f) => [f.checked, f.value])),
@@ -936,12 +1074,14 @@ export class CourseRunner {
         await this.persist(
           "Preparing the lecture and materials before answering…",
         );
+        const wrong = c.wrong?.url === path ? c.wrong.answers : [];
         let answer: Solution;
         try {
-          answer = validateSolution(
-            await this.solve(o.quiz, r, signal),
-            o.quiz,
-          );
+          // After a wrong answer the other choices are tried in turn; asking
+          // the AI again would take minutes and mostly repeat its answer.
+          answer =
+            nextSolution(o.quiz, wrong) ??
+            validateSolution(await this.solve(o.quiz, r, signal), o.quiz);
         } catch (error) {
           // Pause and Stop end the run; any other failure on a single-choice
           // quiz gets a fallback pick so the run continues (owner, 2026-12-21).
@@ -954,6 +1094,17 @@ export class CourseRunner {
           answer = fallback;
         }
         guard();
+        // Every choice of this quiz was wrong before; never send one again.
+        if (
+          wrong.some(
+            (w) =>
+              JSON.stringify(w) ===
+              JSON.stringify(chosenOptions(o.quiz, answer)),
+          )
+        ) {
+          await passOver(path, tried());
+          continue;
+        }
         const fresh = await settled();
         if (
           fresh.kind !== "quiz" ||
@@ -964,7 +1115,7 @@ export class CourseRunner {
           ) !== initial
         )
           throw new Error(
-            "The question or selection changed during AI work. Nothing was submitted.",
+            "答えを考えている間に問題か選択が変わったため、送らずに止めました。続けるには「Resume saved run」を押してください。",
           );
         c.answer = answer;
         c.quiz = o.quiz;
@@ -1015,7 +1166,8 @@ export class CourseRunner {
         }
         if (!button)
           throw new Error(
-            reason ?? "The prepared answer changed. Nothing was submitted.",
+            reason ??
+              "選んだ答えが途中で変わったため、送らずに止めました。続けるには「Resume saved run」を押してください。",
           );
         await submitOnce(button);
       }

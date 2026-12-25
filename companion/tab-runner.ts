@@ -66,7 +66,7 @@ export function createTabRunner(doc: Document = document) {
               signal?.removeEventListener("abort", abort);
               reject(
                 new Error(
-                  "Zenrich did not respond. Your saved position is kept; resume when ready.",
+                  "Zenrichの応答がないため、止めました。続きの位置は保存してあります。「Resume saved run」を押してください。",
                 ),
               );
             }, timeout)
@@ -165,10 +165,10 @@ export function createTabRunner(doc: Document = document) {
         }
         case "pause":
           runner.pause(
-            String(message.reason ?? "Paused. Resume when ready.").slice(
-              0,
-              1000,
-            ),
+            String(
+              message.reason ??
+                "一時停止しました。続けるには「Resume saved run」を押してください。",
+            ).slice(0, 1000),
             message.stopped === true,
           );
           return { paused: true };

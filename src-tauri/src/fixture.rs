@@ -164,9 +164,10 @@ const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promis
 /// from the lecture text: quiz_helper.py) answers, and the runner checks the
 /// answer once on the synthetic page; the run then finishes. When local AI
 /// always fails, an extra quiz comes first and the fallback pick gets it wrong:
-/// the run records it, does not submit it again and goes on. The page world
+/// the run tries each other choice once until the page accepts one. The page world
 /// tampers with play() and querySelectorAll and never sees the runner. The
-/// player is stuck twice: the run reloads the page, then pauses and plays.
+/// player is stuck twice: the run reloads the page, then pauses and plays. It is
+/// then paused from outside once, and the run plays it on.
 fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     main.eval(LECTURE).map_err(|_| "seed lecture")?;
     if wait(main, "JSON.stringify(window.__seeded)")? != true {
@@ -215,7 +216,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     // Pacing keeps 10 s between page actions: course page, chapter, video,
     // quiz, answer. Allow for all of them and the lecture preparation.
     let mut runs = Value::Null;
-    for _ in 0..300 {
+    for _ in 0..480 {
         thread::sleep(Duration::from_secs(1));
         runs = study_runs(main)?;
         if runs[0]["status"] != "running" && !runs[0]["status"].is_null() {
@@ -224,15 +225,17 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let run = &runs[0];
     // The stand-in answers only the retry with an answer schema. When it
-    // always fails, both questions get a fallback pick and the first is wrong.
+    // always fails, both questions get a fallback pick. The first is wrong and
+    // its right choice is the last one: four submissions, then the other quiz.
+    let submissions = if failing { 5 } else { 1 };
     let notices = if failing {
-        serde_json::json!(["guess failed", "guess"])
+        serde_json::json!(["guess", "guess"])
     } else {
         serde_json::json!([])
     };
     if runs.as_array().map(Vec::len) != Some(1)
         || run["status"] != "done"
-        || run["completed"] != 2
+        || run["completed"] != quizzes + 1
         || run["index"] != quizzes + 1
         || run["attempts"] != quizzes
         || run["quizzes"] != true
@@ -263,12 +266,12 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         &tab,
         "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
-    // Each answer is checked once by the page. The run above counts only a
+    // No answer is checked twice by the page. The run above counts only a
     // 合格 result as completed; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
-        || seen["stuck"] != "freed"
-        || seen["counts"] != format!("Submissions: {quizzes}")
+        || seen["stuck"] != "halted"
+        || seen["counts"] != format!("Submissions: {submissions}")
         || seen["watched"] != "視聴済み"
         || seen["path"] != "/courses/1/chapters/2"
     {
@@ -285,11 +288,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         "JSON.stringify(document.querySelector('.study-failed')?.innerText ?? '')",
     )?;
     println!("Study run with {quizzes} quiz(zes): {run}; review {review}");
-    if failing
-        != review.as_str().is_some_and(|t| {
-            t.contains("1 quiz was not passed") && t.contains("Misleading practice")
-        })
-    {
+    if review != "" {
         return Err(format!("quizzes to review: {review}"));
     }
     screenshot("study-finished.png");

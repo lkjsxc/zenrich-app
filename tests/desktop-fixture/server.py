@@ -9,8 +9,8 @@ from socketserver import TCPServer
 from urllib.parse import urlsplit
 
 LECTURE = os.environ.get('ZENRICH_FIXTURE_LECTURE')
-# With no AI, the fallback pick gets this extra quiz wrong: the run must record
-# that and still go on to the ordinary quiz after it.
+# With no AI, the fallback pick gets this extra quiz wrong: the run must try
+# the other choices, then go on to the ordinary quiz after it.
 MISLEADING = os.environ.get('ZENRICH_FIXTURE_AI') == 'fail'
 
 
@@ -68,17 +68,19 @@ new MutationObserver(() => {
 </script>"""
 # A player that says it is playing while its clock stands still. The first page
 # load never recovers, so the run must reload the page; on the second one the
-# clock moves again after a pause, so pausing and playing must be enough.
+# clock moves again after a pause, so pausing and playing must be enough. Then
+# the player is paused once from outside, which the run must undo.
 STUCK = """<script>
 new MutationObserver(() => {
   for (const f of document.getElementsByTagName("iframe"))
     if (!f.dataset.stuck) { f.dataset.stuck = "1"; f.addEventListener("load", () => {
       const v = f.contentDocument.getElementsByTagName("video")[0];
-      if (!v || sessionStorage.stuck === "freed") return;
+      if (!v || sessionStorage.stuck === "halted") return;
       const again = sessionStorage.stuck === "reload";
       sessionStorage.stuck = "reload";
       v.playbackRate = 0;
-      v.addEventListener("pause", () => { if (again) { v.playbackRate = 1; sessionStorage.stuck = "freed"; } });
+      v.addEventListener("timeupdate", () => { if (sessionStorage.stuck === "freed" && v.currentTime > 1) { sessionStorage.stuck = "halted"; v.pause(); } });
+      v.addEventListener("pause", () => { if (again && v.playbackRate === 0) { v.playbackRate = 1; sessionStorage.stuck = "freed"; } });
     }); }
 }).observe(document.getElementById("material"), {childList: true, subtree: true});
 </script>"""

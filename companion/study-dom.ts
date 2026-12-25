@@ -56,7 +56,10 @@ function enabled(el: HTMLElement) {
  * a pointer click. This event remains untrusted; no page handlers are patched.
  */
 export function activateVisibleControl(el: HTMLElement) {
-  if (!enabled(el)) throw new Error("The control is unavailable.");
+  if (!enabled(el))
+    throw new Error(
+      "ページのボタンが押せない状態のため、止めました。ページを確かめて「Resume saved run」を押してください。",
+    );
   el.scrollIntoView?.({
     block: "nearest",
     inline: "nearest",
@@ -79,6 +82,13 @@ export function activateVisibleControl(el: HTMLElement) {
     }),
   );
 }
+const controlName = (el: HTMLElement) =>
+  normalized(
+    el.getAttribute("aria-label") ||
+      el.innerText ||
+      (el as HTMLInputElement).value ||
+      "",
+  );
 function namedButton(root: ParentNode, names: string[]) {
   const matches = [
     ...root.querySelectorAll<HTMLElement>('button, a[href], [role="button"]'),
@@ -88,7 +98,9 @@ function namedButton(root: ParentNode, names: string[]) {
       names.includes(normalized(el.getAttribute("aria-label") || el.innerText)),
   );
   if (matches.length > 1)
-    throw new Error("More than one matching control. Continue manually.");
+    throw new Error(
+      "同じ名前のボタンが複数あり、選べないため止めました。ページで操作してから「Resume saved run」を押してください。",
+    );
   return matches[0];
 }
 function lessonButtons(doc: Document) {
@@ -106,7 +118,7 @@ function matchesLessons(doc: Document, plan: LessonPlan) {
     buttons.some((b, i) => normalized(b.innerText) !== plan.labels[i])
   )
     throw new Error(
-      "The material list changed. Choose the starting point again.",
+      "教材の一覧が変わったため、止めました。続けるには「Resume saved run」を押してください。",
     );
   return buttons;
 }
@@ -242,19 +254,26 @@ export class StudyDOM {
       (b) => normalized(b.getAttribute("aria-label") || b.innerText) === "次へ",
     );
     if (next.length !== 1)
-      throw new Error("Could not confirm the final chapter navigation.");
+      throw new Error(
+        "最後の章かどうかを確認できないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
+      );
     return next[0].matches(':disabled, [aria-disabled="true"]');
   }
   nextChapter() {
     const root = this.doc.querySelector('[aria-label="ページネーション"]');
-    if (!root) throw new Error("The chapter navigation is unavailable.");
+    if (!root)
+      throw new Error(
+        "「次へ」ボタンが見つからないため、止めました。次の章を開いて「Resume saved run」を押してください。",
+      );
     const candidates = [
       ...root.querySelectorAll<HTMLElement>("button, a[href]"),
     ].filter(
       (b) => normalized(b.getAttribute("aria-label") || b.innerText) === "次へ",
     );
     if (candidates.length !== 1)
-      throw new Error("Could not identify the next chapter control.");
+      throw new Error(
+        "「次へ」ボタンを見分けられないため、止めました。次の章を開いて「Resume saved run」を押してください。",
+      );
     if (!enabled(candidates[0])) return false;
     candidates[0].click();
     return true;
@@ -299,13 +318,13 @@ export class StudyDOM {
   open(plan: LessonPlan, index: number) {
     if (this.doc.location.pathname !== plan.chapter)
       throw new Error(
-        "The chapter changed. Start again from its material list.",
+        "別の章に移動したため、止めました。元の章を開いて「Resume saved run」を押してください。",
       );
     const buttons = matchesLessons(this.doc, plan);
     const button = buttons[index];
     if (!button || !enabled(button))
       throw new Error(
-        "The next material is locked or unavailable. Continue manually.",
+        "次の教材がまだ開けないため、止めました。前の教材を済ませてから「Resume saved run」を押してください。",
       );
     button.click();
   }
@@ -348,7 +367,7 @@ export class StudyDOM {
     const button = this.inlineNext(plan, index);
     if (!button)
       throw new Error(
-        "The next material is no longer directly accessible. Review the page and resume.",
+        "次の教材を一覧から開けなかったため、止めました。教材を閉じて「Resume saved run」を押してください。",
       );
     button.click();
   }
@@ -365,14 +384,18 @@ export class StudyDOM {
   close() {
     const modal = this.scope();
     const button = modal && namedButton(modal, ["閉じる"]);
-    if (!button) throw new Error("Could not find the material's Close button.");
+    if (!button)
+      throw new Error(
+        "教材の「閉じる」ボタンが見つからないため、止めました。教材を閉じて「Resume saved run」を押してください。",
+      );
     button.click();
   }
   observe(plan: LessonPlan): Observation {
     if (chapterPath(this.doc.location.pathname) !== plan.chapter)
       return {
         kind: "blocked",
-        reason: "You left this chapter. Start again when ready.",
+        reason:
+          "別の章に移動したため、止めました。元の章を開いて「Resume saved run」を押してください。",
       };
     const modal = this.scope();
     if (!modal && this.doc.location.pathname === plan.chapter)
@@ -383,7 +406,7 @@ export class StudyDOM {
       return {
         kind: "blocked",
         reason:
-          "Reports and exams need your own review. Automation has stopped.",
+          "レポートか試験のため、止めました。自分で済ませてから「Resume saved run」を押してください。",
       };
     for (const doc of this.documents()) {
       if (doc !== this.doc && /\/result(?:\/|$)/.test(doc.location.pathname)) {
@@ -406,7 +429,7 @@ export class StudyDOM {
           return {
             kind: "blocked",
             reason:
-              "Could not identify the latest official result. Review it manually; no submission was repeated.",
+              "テストの結果を読み取れないため、止めました。ページで結果を確かめてから「Resume saved run」を押してください。回答は送り直していません。",
           };
         return { kind: "result", passed: outcomes[0][2] === "合格" };
       }
@@ -443,14 +466,14 @@ export class StudyDOM {
           return {
             kind: "blocked",
             reason:
-              "This question contains a diagram, formula, or media. Answer it manually.",
+              "図や数式のある問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
           };
         for (const [i, item] of items.entries()) {
           if (item.querySelector("textarea, select, [contenteditable=true]"))
             return {
               kind: "blocked",
               reason:
-                "Written reports and unsupported answer types need manual input.",
+                "自動で答えられない記述式の問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
             };
           const fields = [
             ...item.querySelectorAll<HTMLInputElement>(
@@ -471,7 +494,8 @@ export class StudyDOM {
           )
             return {
               kind: "blocked",
-              reason: "This answer format is not supported.",
+              reason:
+                "自動で答えられない形式の問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
             };
           const options =
             kind === "word"
@@ -512,7 +536,8 @@ export class StudyDOM {
         if (!parsed.success)
           return {
             kind: "loading",
-            reason: "Could not read the complete question. Continue manually.",
+            reason:
+              "問題文を最後まで読み取れないため、止めました。ページで答えてから「Resume saved run」を押してください。",
           };
         const button =
           submit ??
@@ -537,14 +562,19 @@ export class StudyDOM {
       if (observation.quiz.questions[i].kind === "word") {
         const input = fields[0];
         if (input.maxLength > 0 && answer.text.length > input.maxLength)
-          throw new Error("The word answer is too long.");
+          throw new Error(
+            "AIの答えが入力欄に収まらないため、止めました。ページで答えてから「Resume saved run」を押してください。",
+          );
         const view = input.ownerDocument.defaultView!;
         const setter = Object.getOwnPropertyDescriptor(
           (view as unknown as { HTMLInputElement: typeof HTMLInputElement })
             .HTMLInputElement.prototype,
           "value",
         )?.set;
-        if (!setter) throw new Error("This text field is unsupported.");
+        if (!setter)
+          throw new Error(
+            "入力欄に書き込めないため、止めました。ページで答えてから「Resume saved run」を押してください。",
+          );
         setter.call(input, answer.text);
         const EventType = (view as unknown as { Event: typeof Event }).Event;
         input.dispatchEvent(new EventType("input", { bubbles: true }));
@@ -643,10 +673,60 @@ export class StudyDOM {
     }
     return null;
   }
+  /**
+   * Study's own control for taking a quiz again, on its result page. Its exact
+   * wording has not been observed, so it is recognized by meaning and only
+   * when exactly one enabled control matches.
+   */
+  retryButton(): HTMLElement | null {
+    const found = this.resultControls().filter(
+      (el) =>
+        enabled(el) &&
+        /もう(?:一|1|１)度|もう(?:一|1|１)回|再挑戦|再チャレンジ|リトライ|再受験|再テスト|再解答|(?:やり|解き|とき|受け)(?:直|なお)/.test(
+          controlName(el),
+        ) &&
+        !/動画|視聴|レポート|試験/.test(controlName(el)),
+    );
+    return found.length === 1 ? found[0] : null;
+  }
+  /** What the result page offers, to explain why a retry was not possible. */
+  resultControls() {
+    return this.documents()
+      .filter(
+        (d) => d !== this.doc && /\/result(?:\/|$)/.test(d.location.pathname),
+      )
+      .flatMap((d) => [
+        ...d.querySelectorAll<HTMLElement>(
+          'button, a[href], [role="button"], input[type="submit"], input[type="button"]',
+        ),
+      ])
+      .filter((el) => visible(el) && !!controlName(el));
+  }
+  /**
+   * Report the student's own clicks and keys on the page, so that a pause they
+   * made can be told from one the browser or the system made. Events made by
+   * scripts do not count.
+   */
+  onStudentInput(video: HTMLVideoElement, act: () => void) {
+    const docs = new Set([this.doc, video.ownerDocument ?? this.doc]);
+    const types = ["pointerdown", "mousedown", "touchstart", "keydown"];
+    const listener = (event: Event) => {
+      if (event.isTrusted) act();
+    };
+    const each = (change: (doc: Document, type: string) => void) =>
+      docs.forEach((doc) => types.forEach((type) => change(doc, type)));
+    each((doc, type) =>
+      doc.addEventListener(type, listener, { capture: true, passive: true }),
+    );
+    return () =>
+      each((doc, type) =>
+        doc.removeEventListener(type, listener, { capture: true }),
+      );
+  }
   submit(button: HTMLElement) {
     if (!enabled(button))
       throw new Error(
-        "The answer button did not become available. Continue manually.",
+        "ボタンが押せる状態にならないため、止めました。ページで操作してから「Resume saved run」を押してください。",
       );
     activateVisibleControl(button);
   }

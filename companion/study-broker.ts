@@ -85,7 +85,9 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
         record?.tabId === tabId &&
         ["running", "waiting"].includes(record.status)
       )
-        await cancel("Study tab closed. Resume from the saved position.");
+        await cancel(
+          "ZEN Studyのタブが閉じられたため、止めました。コースを開いて「Resume saved run」を押してください。",
+        );
     });
   });
   chrome.runtime.onConnect.addListener((port) => {
@@ -154,7 +156,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
                 throw new Error("Invalid session.");
               if (activeId && session !== message.session) {
                 await cancel(
-                  "Study processing restarted. Resume from the saved position.",
+                  "自動学習の処理が再起動したため、止めました。続けるには「Resume saved run」を押してください。",
                 );
                 activeId = "";
               }
@@ -192,7 +194,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
               ["running", "waiting"].includes(active.status)
             )
               await cancel(
-                "You left the running course. Resume from the saved position.",
+                "別のページに移動したため、止めました。元のコースを開いて「Resume saved run」を押してください。",
               );
             const records = course
               ? await db.studyRuns.where("plan.course").equals(course).toArray()
@@ -293,7 +295,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
                   profileId: message.profileId,
                 });
                 await cancel(
-                  "Study connection changed. Review the connection and resume.",
+                  "AIの接続が変わったため、止めました。接続を確かめて「Resume saved run」を押してください。",
                   true,
                 );
               }
@@ -398,7 +400,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
               await lifecycle.protect?.(r.tabId);
             } catch {
               await cancel(
-                "Could not protect the Study tab from automatic discard. Review the tab and resume.",
+                "ZEN Studyのタブを開いたままにする設定ができず、止めました。タブを確かめて「Resume saved run」を押してください。",
               );
               throw new Error("Could not prepare background Study.");
             }
@@ -411,13 +413,16 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
             if (!record || record.plan.course !== coursePath(url.pathname))
               throw new Error("No run for this course to stop.");
             if (record.id === activeId) {
-              await cancel("Stopped. Resume explicitly when ready.", true);
+              await cancel(
+                "停止しました。続きの位置は保存してあります。",
+                true,
+              );
               reply(pageRecord((await db.studyRuns.get(record.id))!));
             } else {
               record.status = "stopped";
               record.checkpoint.resumeAt = 0;
               record.checkpoint.message =
-                "Stopped. Resume explicitly when ready.";
+                "停止しました。続きの位置は保存してあります。";
               record.updatedAt = Date.now();
               await db.studyRuns.put(record);
               reply(pageRecord(record));
@@ -457,7 +462,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
           if (message.type === "pause" || message.type === "stop") {
             await cancel(
               message.type === "stop"
-                ? "Stopped. Resume explicitly when ready."
+                ? "停止しました。続きの位置は保存してあります。"
                 : "Paused. Return to Study and resume.",
               message.type === "stop",
             );
@@ -498,7 +503,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
         void db.studyRuns.get(activeId).then(async (r) => {
           if (r && ["running", "waiting"].includes(r.status))
             await cancel(
-              "Study runtime disconnected. Resume from the saved position.",
+              "自動学習の処理が切断されたため、止めました。続けるには「Resume saved run」を押してください。",
             );
           else await lifecycle.release?.();
           await remember();
@@ -514,7 +519,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
               r.status !== "running")
           )
             void cancel(
-              "Study disconnected. Review the saved position and resume.",
+              "ZEN Studyのページとの接続が切れたため、止めました。コースを開いて「Resume saved run」を押してください。",
             );
         });
       }

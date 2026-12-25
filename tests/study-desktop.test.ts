@@ -286,7 +286,9 @@ describe("desktop Study controller", () => {
     expect(prompts).toEqual([]);
     const value = (solved as { value: Solution }).value;
     expect(value.basis).toBe("guess");
-    expect(value.explanation).toMatch(/Fallback pick.*Local AI is not set up/);
+    expect(value.explanation).toMatch(
+      /Fallback pick.*AIがまだ準備できていません/,
+    );
     expect(value.answers[0].choices).toHaveLength(1);
     await study.haltDesktopRun(false);
   });
@@ -298,7 +300,7 @@ describe("desktop Study controller", () => {
     };
     const { solved } = await quizRun("Lecture", false, { quiz: word });
     expect(solved).toEqual({
-      error: expect.stringMatching(/^Local AI is not set up/),
+      error: expect.stringMatching(/AIがまだ準備できていません/),
     });
     await study.haltDesktopRun(false);
   });
@@ -584,7 +586,7 @@ describe("desktop Study controller", () => {
       const [r] = await core.db.studyRuns.toArray();
       return r?.status === "paused" ? r : undefined;
     });
-    expect(record.checkpoint.message).toMatch(/reloaded or changed/);
+    expect(record.checkpoint.message).toMatch(/再読み込みされたか切り替わった/);
     expect(study.desktopStudyState().active).toBe(false);
   });
 
@@ -624,7 +626,7 @@ describe("desktop Study controller", () => {
       const [r] = await core.db.studyRuns.toArray();
       return r?.status === "paused" ? r : undefined;
     });
-    expect(record.checkpoint.message).toMatch(/tab closed/);
+    expect(record.checkpoint.message).toMatch(/タブが閉じられた/);
     await study.stopSavedRun(record.id);
     expect((await core.db.studyRuns.get(record.id))?.status).toBe("stopped");
   });

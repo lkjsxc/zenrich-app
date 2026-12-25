@@ -4,6 +4,7 @@ import {
   choiceLabel,
   fallbackSolution,
   guessChoice,
+  nextSolution,
   parseReply,
   QuizAnswerError,
   readSolution,
@@ -50,6 +51,32 @@ const word: Quiz = {
   questions: [{ id: "q1", text: "Write", kind: "word", options: [] }],
 };
 
+describe("the next answer after a wrong one", () => {
+  it("changes one question at a time and never repeats an answer", () => {
+    const [a, b, c, d] = two.questions[0].options;
+    const wrong = [[b, "メートル"]];
+    const tried = () => {
+      const next = nextSolution(two, wrong)!;
+      const labels = next.answers.map(
+        (x, i) => two.questions[i].options[x.choices[0] - 1],
+      );
+      wrong.push(labels);
+      return labels;
+    };
+    expect([tried(), tried(), tried(), tried()]).toEqual([
+      [a, "メートル"],
+      [c, "メートル"],
+      [d, "メートル"],
+      [b, "キログラム"],
+    ]);
+    expect(nextSolution(two, wrong)).toBeUndefined();
+  });
+  it("has nothing to offer for a written or a different quiz", () => {
+    expect(nextSolution(word, [["x"]])).toBeUndefined();
+    expect(nextSolution(quiz, [["another quiz's option"]])).toBeUndefined();
+    expect(nextSolution(quiz, [])).toBeUndefined();
+  });
+});
 describe("reading model replies", () => {
   it("repairs option text in `text`, numeric strings, circled marks and zero-based numbers", () => {
     const ok = { id: "q1", choices: [1], text: "" };

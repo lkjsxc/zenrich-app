@@ -2,7 +2,7 @@
 // practice in a modal, as the real page renders them. No runner here; the
 // web demo (study.ts) and the desktop fixture each drive it. When its AI always
 // fails, the fixture server lists a second practice before the first one, whose
-// answer the lecture's words do not give.
+// answer the lecture's words do not give: the run has to try other choices.
 export {};
 const path = "/courses/1/chapters/2";
 history.replaceState(null, "", path);
@@ -70,44 +70,61 @@ function open(index: number) {
       };
     } else {
       const quiz = quizzes[title];
-      doc.body.innerHTML = `<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
-      const submit = doc.querySelector("button")!;
-      const statement = doc.querySelector(".statement")!;
-      doc.addEventListener("change", () => {
-        // A slow save: Study re-renders the exercise after a choice is
-        // selected, and its text stays missing past the 5-second answer
-        // countdown before it returns with the solved badge, showing only
-        // the chosen option.
-        const chosen = doc.querySelector<HTMLInputElement>("input:checked")!;
-        const label = chosen.parentElement!.textContent!;
-        statement.textContent = "";
-        setTimeout(() => {
-          statement.textContent = quiz.statement;
-          doc.querySelector(".choice-options")!.innerHTML =
-            `<p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
-          doc
-            .querySelector(".exercise-item")!
-            .insertAdjacentHTML(
-              "afterbegin",
-              '<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>',
-            );
-          submit.disabled = false;
-        }, 12000);
-      });
-      submit.onclick = () => {
-        submissions++;
-        document.querySelector("#counts")!.textContent =
-          `Submissions: ${submissions}`;
-        const correct =
-          doc.querySelector<HTMLInputElement>("input:checked")?.value ===
-          quiz.correct;
-        frame.contentWindow!.history.replaceState(
-          null,
-          "",
-          `${path}/exercises/${index + 1}/result`,
-        );
-        doc.body.innerHTML = `<ul><li>初回 ${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)</li></ul><p>Expected answer: ${Number(quiz.correct) + 2}</p>`;
+      let first = "";
+      const ask = () => {
+        doc.body.innerHTML = `<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+        const submit = doc.querySelector("button")!;
+        const statement = doc.querySelector(".statement")!;
+        doc.querySelector("section")!.addEventListener("change", () => {
+          // A slow save: Study re-renders the exercise after a choice is
+          // selected, and its text stays missing past the 5-second answer
+          // countdown before it returns with the solved badge, showing only
+          // the chosen option.
+          const chosen = doc.querySelector<HTMLInputElement>("input:checked")!;
+          const label = chosen.parentElement!.textContent!;
+          statement.textContent = "";
+          setTimeout(() => {
+            statement.textContent = quiz.statement;
+            doc.querySelector(".choice-options")!.innerHTML =
+              `<p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
+            doc
+              .querySelector(".exercise-item")!
+              .insertAdjacentHTML(
+                "afterbegin",
+                '<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>',
+              );
+            submit.disabled = false;
+          }, 12000);
+        });
+        submit.onclick = () => {
+          submissions++;
+          document.querySelector("#counts")!.textContent =
+            `Submissions: ${submissions}`;
+          const correct =
+            doc.querySelector<HTMLInputElement>("input:checked")?.value ===
+            quiz.correct;
+          frame.contentWindow!.history.replaceState(
+            null,
+            "",
+            `${path}/exercises/${index + 1}/result`,
+          );
+          const outcome = `${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)`;
+          const latest = first ? `<li>前回 ${outcome}</li>` : "";
+          first ||= outcome;
+          doc.body.innerHTML = `<ul><li>初回 ${first}</li>${latest}</ul><p>Expected answer: ${Number(quiz.correct) + 2}</p>${correct ? "" : "<button>もう一度挑戦する</button>"}`;
+          const again = doc.querySelector("button");
+          if (again)
+            again.onclick = () => {
+              frame.contentWindow!.history.replaceState(
+                null,
+                "",
+                `${path}/exercises/${index + 1}`,
+              );
+              ask();
+            };
+        };
       };
+      ask();
     }
   };
 }

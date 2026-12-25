@@ -117,7 +117,9 @@ describe("Study DOM boundary", () => {
     expect(list.getAttribute("aria-hidden")).toBe("true");
     hit = doc.querySelector('[role="dialog"]');
     expect(adapter.inlineNext(plan, 1)).toBeNull();
-    expect(() => adapter.openInline(plan, 1)).toThrow("accessible");
+    expect(() => adapter.openInline(plan, 1)).toThrow(
+      "次の教材を一覧から開けなかった",
+    );
     hit = next;
     list.setAttribute("inert", "");
     expect(adapter.inlineNext(plan, 1)).toBeNull();
@@ -132,7 +134,7 @@ describe("Study DOM boundary", () => {
     expect(adapter.inlineNext(plan, 1)).toBeNull();
     list.style.opacity = "";
     next.textContent = "Changed";
-    expect(() => adapter.inlineNext(plan, 1)).toThrow("list changed");
+    expect(() => adapter.inlineNext(plan, 1)).toThrow("教材の一覧が変わった");
     expect(click).toHaveBeenCalledOnce();
     d.window.close();
   });
@@ -167,14 +169,62 @@ describe("Study DOM boundary", () => {
       result.window.close();
     },
   );
+  it("finds Study's one retry control, and explains when there is none", () => {
+    const d = page(),
+      result = page(),
+      adapter = new StudyDOM(d.window.document);
+    result.reconfigure({
+      url: "https://www.nnn.ed.nico/contents/courses/1/chapters/2/exercises/1/result",
+    });
+    vi.spyOn(adapter, "documents").mockReturnValue([
+      d.window.document,
+      result.window.document,
+    ]);
+    const body = result.window.document.body;
+    const found = (html: string) => {
+      body.innerHTML = html;
+      return adapter.retryButton()?.textContent ?? null;
+    };
+    for (const label of [
+      "もう一度挑戦する",
+      "再挑戦",
+      "やり直す",
+      "解きなおす",
+    ])
+      expect(found(`<a href="#">解説</a><button>${label}</button>`)).toBe(
+        label,
+      );
+    expect(found("<button>もう一度動画を見る</button>")).toBeNull();
+    expect(found("<button disabled>再挑戦</button>")).toBeNull();
+    expect(
+      found("<button>再挑戦</button><button>やり直す</button>"),
+    ).toBeNull();
+    expect(found("<button>次へ</button>")).toBeNull();
+    expect(adapter.resultControls().map((e) => e.textContent)).toEqual([
+      "次へ",
+    ]);
+    d.window.close();
+    result.window.close();
+  });
+  it("does not take a script's click for the student's", () => {
+    const d = page(),
+      adapter = new StudyDOM(d.window.document),
+      act = vi.fn(),
+      video = d.window.document.createElement("video");
+    const stop = adapter.onStudentInput(video, act);
+    d.window.document.body.click();
+    expect(act).not.toHaveBeenCalled();
+    stop();
+    d.window.close();
+  });
   it("refuses changed lists, locked controls, and another chapter", () => {
     const d = page(),
       doc = d.window.document,
       adapter = new StudyDOM(doc),
       plan = createPlan(doc, 0);
-    expect(() => adapter.open(plan, 1)).toThrow("locked");
+    expect(() => adapter.open(plan, 1)).toThrow("次の教材がまだ開けない");
     doc.querySelector("button")!.textContent = "Changed";
-    expect(() => adapter.open(plan, 0)).toThrow("list changed");
+    expect(() => adapter.open(plan, 0)).toThrow("教材の一覧が変わった");
     expect(chapterPath("/courses/1/chapters/22")).not.toBe(plan.chapter);
     d.window.close();
   });
@@ -322,11 +372,13 @@ describe("Study DOM boundary", () => {
     statement.textContent = "";
     expect(adapter.observe(plan)).toEqual({
       kind: "loading",
-      reason: "Could not read the complete question. Continue manually.",
+      reason: expect.stringContaining("問題文を最後まで読み取れない"),
     });
     statement.textContent = "2 + 2?";
     expect(adapter.observe(plan).kind).toBe("quiz");
-    expect(() => adapter.submit(o.submit)).toThrow("available");
+    expect(() => adapter.submit(o.submit)).toThrow(
+      "ボタンが押せる状態にならない",
+    );
     o.inputs[0][1].checked = false;
     expect(adapter.matches(o, solution)).toBe(false);
     doc
