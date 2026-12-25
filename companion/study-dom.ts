@@ -685,7 +685,9 @@ export class StudyDOM {
         /もう(?:一|1|１)度|もう(?:一|1|１)回|再挑戦|再チャレンジ|リトライ|再受験|再テスト|再解答|(?:やり|解き|とき|受け)(?:直|なお)/.test(
           controlName(el),
         ) &&
-        !/動画|視聴|レポート|試験/.test(controlName(el)),
+        !/動画|視聴|再生|レポート|試験|解説|教材|資料|講義|授業|学習|見る|読む|聞く/.test(
+          controlName(el),
+        ),
     );
     return found.length === 1 ? found[0] : null;
   }

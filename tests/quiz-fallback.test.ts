@@ -71,6 +71,16 @@ describe("the next answer after a wrong one", () => {
     ]);
     expect(nextSolution(two, wrong)).toBeUndefined();
   });
+  it("recognizes a wrong option whose number changed, but not 2.5 as one", () => {
+    const ask = (options: string[], wrong: string) => {
+      const q = { ...quiz, questions: [{ ...quiz.questions[0], options }] };
+      const next = nextSolution(q, [[wrong]])!;
+      return options[next.answers[0].choices[0] - 1];
+    };
+    expect(ask(["① b", "② a"], "② b")).toBe("② a");
+    expect(ask(["1. b", "2. a"], "2. b")).toBe("2. a");
+    expect(ask(["1.5", "2.5"], "1.5")).toBe("2.5");
+  });
   it("has nothing to offer for a written or a different quiz", () => {
     expect(nextSolution(word, [["x"]])).toBeUndefined();
     expect(nextSolution(quiz, [["another quiz's option"]])).toBeUndefined();

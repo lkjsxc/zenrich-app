@@ -435,6 +435,46 @@ describe("starting a lecture video", () => {
     expect(f.navigate).not.toHaveBeenCalled();
     done(f);
   });
+  it("keeps the student's pause while the player is starting again", async () => {
+    const f = lecture({ length: 60 });
+    let act = () => {};
+    vi.spyOn(f.dom, "onStudentInput").mockImplementation((_, fn) => {
+      act = fn;
+      return () => {};
+    });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(4000);
+    const { video } = f.made[0];
+    let refuse = (_: Error) => {};
+    video.play.mockImplementation(() => {
+      video.paused = false;
+      return new Promise<void>((_, no) => (refuse = no));
+    });
+    video.paused = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(video.paused).toBe(false);
+    act();
+    video.paused = true;
+    refuse(new Error("AbortError"));
+    await finish(f.runner, run);
+    expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toContain("ページの操作");
+    f.d.window.close();
+  });
+  it("does not follow a player that is rebuilt forever before it starts", async () => {
+    const f = lecture({ readyAfter: Infinity });
+    const timer = setInterval(() => {
+      if (f.made.length)
+        f.setObservation({
+          kind: "video",
+          video: player({ readyAfter: Infinity }).element,
+        });
+    }, 10000);
+    await finish(f.runner, f.runner.run(f.record));
+    clearInterval(timer);
+    expect(f.navigate).toHaveBeenCalledOnce();
+    f.d.window.close();
+  });
   it("gives up with a reason when the video is paused every time", async () => {
     const f = lecture({ length: 600 });
     const timer = setInterval(() => {
@@ -558,6 +598,60 @@ describe("retrying a wrong quiz answer", () => {
     expect(f.saved().checkpoint.notices).toMatchObject([
       { failed: true, basis: "confident" },
     ]);
+    f.d.window.close();
+  });
+  it.each([true, false])(
+    "does not count an answer that was never sent as wrong (reconcile %s)",
+    async (reconcile) => {
+      const f = site(["a", "b", "c", "d"], "a");
+      Object.assign(f.record.checkpoint, {
+        phase: "submitting",
+        sent: false,
+        labels: ["Practice"],
+        materialUrl: "/courses/1/chapters/1/exercise/1",
+        quiz: {
+          ...quiz,
+          questions: [{ ...quiz.questions[0], options: ["a", "b", "c", "d"] }],
+        },
+        answer: { ...answer, answers: [{ id: "q1", choices: [1], text: "" }] },
+        wrong: { url: "/courses/1/chapters/1/exercise/1", answers: [["b"]] },
+      });
+      f.sent.push("b");
+      await finish(f.runner, f.runner.run(f.record, reconcile));
+      expect(f.sent).toEqual(["b", "a"]);
+      expect(f.saved().status).toBe("done");
+      f.d.window.close();
+    },
+  );
+  it("submits nothing more once the tries are used up", async () => {
+    const f = site([..."abcdefgh"], "h");
+    Object.assign(f.record.checkpoint, {
+      labels: ["Practice"],
+      wrong: {
+        url: "/courses/1/chapters/1/exercise/1",
+        answers: [..."bacdef"].map((x) => [x]),
+      },
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.sent).toEqual([]);
+    expect(f.saved().checkpoint.notices).toMatchObject([{ failed: true }]);
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("forgets a failure once the student has passed the quiz", async () => {
+    vi.useFakeTimers();
+    const f = fixture(1, { completed: true });
+    const url = "/courses/1/chapters/1/exercise/1";
+    Object.assign(f.record.checkpoint, {
+      phase: "ready",
+      labels: ["Practice"],
+      materialUrl: url,
+      notices: [{ title: "Q", basis: "guess", detail: "", url, failed: true }],
+    });
+    f.open.mockImplementation(() => {});
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.notices).toEqual([]);
     f.d.window.close();
   });
   it("never repeats a wrong choice after an interruption", async () => {

@@ -195,6 +195,8 @@ describe("Study DOM boundary", () => {
         label,
       );
     expect(found("<button>もう一度動画を見る</button>")).toBeNull();
+    expect(found("<button>解説をもう一度見る</button>")).toBeNull();
+    expect(found("<button>もう一度学習する</button>")).toBeNull();
     expect(found("<button disabled>再挑戦</button>")).toBeNull();
     expect(
       found("<button>再挑戦</button><button>やり直す</button>"),

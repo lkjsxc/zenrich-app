@@ -1,4 +1,5 @@
 import {
+  alreadyWrong,
   chosenOptions,
   fallbackSolution,
   guessable,
@@ -66,6 +67,8 @@ const clock = (time: number) => {
   const seconds = Math.floor(time);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
+const STUDENT_PAUSED =
+  "ページの操作で動画が一時停止されたため、自動学習も止めました。続けるには「Resume saved run」を押してください。";
 const QUIZ_NOT_PASSED =
   "確認テストが不合格のままです。ページで解き直してから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。";
 export class CourseRunner {
@@ -145,6 +148,7 @@ export class CourseRunner {
       held = 0,
       resumeAt = 0,
       input = -Infinity,
+      wasPlaying = false,
       ignore = () => {};
     const path = this.dom.doc.location.pathname;
     const ask = () => {
@@ -161,6 +165,7 @@ export class CourseRunner {
         () => settle(true),
         () => settle(false),
       );
+      wasPlaying = !video.paused;
     };
     const begin = (next: HTMLVideoElement) => {
       this.video = video = next;
@@ -190,8 +195,7 @@ export class CourseRunner {
               "再生中に動画のページが切り替わったため、止めました。続けるには「Resume saved run」を押してください。",
             );
           if (current.kind === "video") {
-            if (!started || ++halts <= HALT_WAITS_MS.length)
-              begin(current.video);
+            if (++halts <= HALT_WAITS_MS.length) begin(current.video);
             else
               return `動画のプレーヤーが${clock(time)}付近で何度も作り直されました。`;
           } else if (waited >= LOADING_MS)
@@ -217,12 +221,13 @@ export class CourseRunner {
           c.message = `Playing ${clock(time)} · normal playback. Stop pauses the video.`;
           this.update(this.record!, true);
         }
+        const stopped = wasPlaying && video.paused;
+        wasPlaying = !video.paused;
         if (video.paused) {
+          // Also while the player was still loading or starting again.
+          if (stopped && input >= since - STUDENT_MS)
+            throw new Error(STUDENT_PAUSED);
           if (accepted) {
-            if (input >= since - STUDENT_MS)
-              throw new Error(
-                "ページの操作で動画が一時停止されたため、自動学習も止めました。続けるには「Resume saved run」を押してください。",
-              );
             if (halts >= HALT_WAITS_MS.length)
               return `動画が${clock(time)}付近で何度も一時停止されました。`;
             accepted = false;
@@ -331,6 +336,10 @@ export class CourseRunner {
     };
     const failed = (url: string) =>
       !!url && c.notices.some((n) => n.failed && n.url === url);
+    /** The student passed it since: it no longer needs their review. */
+    const redone = (url: string) => {
+      if (failed(url)) c.notices = c.notices.filter((n) => n.url !== url);
+    };
     // A quiz that stays wrong is recorded for the student and the run goes on
     // (lead, 2026-12-23; owner, 2026-12-25 for answers the AI gave). It is
     // never submitted again.
@@ -587,6 +596,8 @@ export class CourseRunner {
           this.dom.close();
           await until((o) => o.kind === "list", 30000);
         }
+        if (savedIndex >= 0 && items[savedIndex].complete)
+          redone(c.materialUrl);
         if (previousPhase === "submitting") {
           const index = savedIndex;
           if (
@@ -981,9 +992,12 @@ export class CourseRunner {
         c.materialUrl = path;
         const submitOnce = async (button: HTMLElement) => {
           c.phase = "submitting";
+          c.sent = false;
           await this.persist("Submitting once; awaiting the official result…");
           guard();
           this.dom.submit(button);
+          c.sent = true;
+          await this.persist();
           const result = await until((s) => s.kind === "result");
           if (result.kind !== "result" || !result.passed) return retry(path);
           c.phase = "passed";
@@ -998,6 +1012,13 @@ export class CourseRunner {
             );
           await submitOnce(button);
           continue;
+        }
+        // Interrupted before the button was pressed: nothing was sent, so the
+        // question may be answered, and an old result is not this answer's.
+        if (c.phase === "submitting" && !c.sent) {
+          c.phase = "prepared";
+          c.sent = true;
+          if (o.kind === "result") c.answer = null;
         }
         if (c.phase === "submitting") {
           if (o.kind !== "result") o = await until((s) => s.kind === "result");
@@ -1018,6 +1039,7 @@ export class CourseRunner {
             await retry(path);
             continue;
           }
+          redone(path);
           c.phase = "passed";
           await this.persist();
           continue;
@@ -1075,6 +1097,10 @@ export class CourseRunner {
           "Preparing the lecture and materials before answering…",
         );
         const wrong = c.wrong?.url === path ? c.wrong.answers : [];
+        if (wrong.length > MAX_QUIZ_RETRIES) {
+          await passOver(path, tried());
+          continue;
+        }
         let answer: Solution;
         try {
           // After a wrong answer the other choices are tried in turn; asking
@@ -1095,13 +1121,7 @@ export class CourseRunner {
         }
         guard();
         // Every choice of this quiz was wrong before; never send one again.
-        if (
-          wrong.some(
-            (w) =>
-              JSON.stringify(w) ===
-              JSON.stringify(chosenOptions(o.quiz, answer)),
-          )
-        ) {
+        if (alreadyWrong(o.quiz, wrong, answer)) {
           await passOver(path, tried());
           continue;
         }

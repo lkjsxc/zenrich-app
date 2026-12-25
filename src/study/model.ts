@@ -107,6 +107,9 @@ export const checkpointSchema = z
      * saved choice so its other options are no longer shown; this lets the
      * runner still confirm that view before submitting it. */
     quiz: quizSchema.nullable().default(null),
+    /** In "submitting": whether the answer button was pressed. False only
+     * between saving the phase and the press, when nothing was sent yet. */
+    sent: z.boolean().default(true),
     /** Wrong answers to the quiz at `url`, oldest first: for each question
      * the text of the chosen option. None of them is submitted again. */
     wrong: z
@@ -169,6 +172,7 @@ export function newRun(plan: RunPlan): RunRecord {
       question: "",
       answer: null,
       quiz: null,
+      sent: true,
       wrong: null,
       retries: {},
     },

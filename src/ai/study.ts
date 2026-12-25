@@ -310,6 +310,33 @@ export const chosenOptions = (quiz: Quiz, solution: Solution) =>
   );
 
 /**
+ * Compare answers by option text without a leading ① or "1. ": such marks
+ * can stay in place when the options are reordered. "2.5" is not a mark, and
+ * the marks count when the options cannot be told apart without them.
+ */
+function answerKey(quiz: Quiz, texts: string[]) {
+  const bare = (s: string) =>
+    s.replace(/^\s*(?:[①-⑳]\s*|\d{1,2}[.．)）]\s+)/, "").trim();
+  return JSON.stringify(
+    texts.map((text, i) => {
+      const options = quiz.questions[i]?.options.map(bare) ?? [];
+      return new Set(options).size === options.length && !options.includes("")
+        ? bare(text)
+        : text;
+    }),
+  );
+}
+export const alreadyWrong = (
+  quiz: Quiz,
+  wrong: string[][],
+  solution: Solution,
+) =>
+  wrong.some(
+    (w) =>
+      answerKey(quiz, w) === answerKey(quiz, chosenOptions(quiz, solution)),
+  );
+
+/**
  * The next answer after wrong ones, never one of them again. Options are
  * compared by text, so a quiz that reorders them is still recognized. With
  * several questions one choice of the first answer is changed at a time: it
@@ -321,17 +348,26 @@ export function nextSolution(
   wrong: string[][],
 ): Solution | undefined {
   if (!quiz.questions.every(guessable)) return undefined;
-  const first = wrong.find(
-    (w) =>
-      w.length === quiz.questions.length &&
-      w.every((text, i) => quiz.questions[i].options.includes(text)),
-  );
+  // The earliest wrong answer, in this quiz's current wording.
+  const first = wrong
+    .filter((w) => w.length === quiz.questions.length)
+    .map((w) =>
+      quiz.questions.map((q, i) => {
+        const at = (text: string) =>
+          answerKey(
+            quiz,
+            w.map((x, j) => (j === i ? text : x)),
+          );
+        return q.options.find((option) => at(option) === at(w[i]));
+      }),
+    )
+    .find((w): w is string[] => w.every((text) => text !== undefined));
   if (!first) return undefined;
+  const tried = new Set(wrong.map((w) => answerKey(quiz, w)));
   for (const [i, q] of quiz.questions.entries())
     for (const option of q.options) {
       const next = first.map((text, j) => (j === i ? option : text));
-      if (wrong.some((w) => JSON.stringify(w) === JSON.stringify(next)))
-        continue;
+      if (tried.has(answerKey(quiz, next))) continue;
       return validateSolution(
         {
           certain: false,
