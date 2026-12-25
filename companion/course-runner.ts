@@ -71,6 +71,8 @@ const STUDENT_PAUSED =
   "ページの操作で動画が一時停止されたため、自動学習も止めました。続けるには「Resume saved run」を押してください。";
 const QUIZ_NOT_PASSED =
   "確認テストが不合格のままです。ページで解き直してから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。";
+const QUIZ_REACHED =
+  "確認テストに着きました。ページで答えてから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。";
 export class CourseRunner {
   private abort?: AbortController;
   private video?: HTMLVideoElement;
@@ -1003,7 +1005,16 @@ export class CourseRunner {
           c.phase = "passed";
           await this.persist();
         };
+        // Interrupted before the button was pressed: nothing was sent, so the
+        // question may be answered, and an old result is not this answer's.
+        if (c.phase === "submitting" && !c.sent) {
+          c.phase = "prepared";
+          c.sent = true;
+          if (o.kind === "result") c.answer = null;
+        }
         if (o.kind === "loading" && c.phase !== "submitting") {
+          // The student turned AI answers off since: this one is theirs.
+          if (!r.plan.quizzes) throw new Error(QUIZ_REACHED);
           await pace();
           const button = saved();
           if (!button)
@@ -1012,13 +1023,6 @@ export class CourseRunner {
             );
           await submitOnce(button);
           continue;
-        }
-        // Interrupted before the button was pressed: nothing was sent, so the
-        // question may be answered, and an old result is not this answer's.
-        if (c.phase === "submitting" && !c.sent) {
-          c.phase = "prepared";
-          c.sent = true;
-          if (o.kind === "result") c.answer = null;
         }
         if (c.phase === "submitting") {
           if (o.kind !== "result") o = await until((s) => s.kind === "result");
@@ -1077,10 +1081,7 @@ export class CourseRunner {
           await passOver(path);
           continue;
         }
-        if (!r.plan.quizzes)
-          throw new Error(
-            "確認テストに着きました。ページで答えてから「Resume saved run」を押すか、AIで答える設定をオンにして再開してください。",
-          );
+        if (!r.plan.quizzes) throw new Error(QUIZ_REACHED);
         const signature = JSON.stringify(o.quiz),
           initial = JSON.stringify(
             o.inputs.map((a) => a.map((f) => [f.checked, f.value])),

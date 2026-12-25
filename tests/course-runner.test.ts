@@ -1531,6 +1531,74 @@ describe("course continuation and checkpoints", () => {
     );
     f.d.window.close();
   });
+  /** Pause once an answer is chosen but not sent. Study then shows only the
+   * saved choice. */
+  async function pausedUnsent(phase: "prepared" | "submitting") {
+    vi.useFakeTimers();
+    const options = {
+      slowSave: true,
+      collapse: true,
+      savedChoice: undefined as number | undefined,
+    };
+    const f = fixture(1, options);
+    const { save } = f.runner;
+    let paused = false;
+    Object.assign(f.runner, {
+      save: async (r: RunRecord) => {
+        const stored = await save(r);
+        if (
+          !paused &&
+          r.checkpoint.phase === phase &&
+          (phase === "submitting" || r.checkpoint.message.includes("5 seconds"))
+        ) {
+          paused = true;
+          f.runner.pause();
+        }
+        return stored;
+      },
+    });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.submit).not.toHaveBeenCalled();
+    expect(f.saved()).toMatchObject({
+      status: "paused",
+      checkpoint: { phase },
+    });
+    // Study finishes saving the choice meanwhile.
+    await vi.advanceTimersByTimeAsync(20000);
+    // Resume closes and reopens the quiz, except while a submission is open.
+    if (phase === "prepared")
+      f.d.window.document.querySelector('[role="dialog"]')!.remove();
+    options.savedChoice = 1;
+    return {
+      ...f,
+      stored: runRecordSchema.parse(JSON.parse(JSON.stringify(f.saved()))),
+    };
+  }
+  it("sends the saved choice on resume after a pause just before the press", async () => {
+    const f = await pausedUnsent("submitting");
+    expect(f.stored.checkpoint.sent).toBe(false);
+    await finish(f.runner, f.runner.run(f.stored, true));
+    expect(f.saved().checkpoint.message).not.toContain(
+      "自動で進められない形式",
+    );
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.solve).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it.each(["prepared", "submitting"] as const)(
+    "leaves an unsent answer to the student once AI answers are off (%s)",
+    async (phase) => {
+      const f = await pausedUnsent(phase);
+      // As resumeDesktopRun does after the student turns the option off.
+      f.stored.plan.quizzes = false;
+      await finish(f.runner, f.runner.run(f.stored, true));
+      expect(f.submit).not.toHaveBeenCalled();
+      expect(f.saved().status).toBe("paused");
+      expect(f.saved().checkpoint.message).toContain("確認テストに着きました");
+      f.d.window.close();
+    },
+  );
   it("pauses with the reading problem when a question stays unreadable", async () => {
     vi.useFakeTimers();
     const f = fixture(1, { slowSave: true, unreadable: true });
