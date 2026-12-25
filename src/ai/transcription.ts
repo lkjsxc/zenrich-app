@@ -2,8 +2,8 @@ import { db, newNote } from "../core/db";
 import type { Media, Note, TranscriptionJob } from "../core/schema";
 import {
   AUDIO_RATE,
-  AUDIO_CHUNK_SECONDS,
   decodeRecording,
+  sectionEnd,
   timeLabel,
   wavFile,
 } from "../core/audio";
@@ -106,7 +106,9 @@ export async function transcribeRecording(
         start = checkpoint.nextSeconds
       ) {
         signal.throwIfAborted();
-        const end = Math.min(start + AUDIO_CHUNK_SECONDS, duration);
+        const from = Math.round(start * AUDIO_RATE),
+          to = sectionEnd(samples, from),
+          end = to / AUDIO_RATE;
         const before = await db.notes.get(checkpoint.transcriptId);
         if (!before)
           throw new Error(
@@ -119,12 +121,7 @@ export async function transcribeRecording(
         const text = await send(
           base,
           model,
-          wavFile(
-            samples.slice(
-              Math.round(start * AUDIO_RATE),
-              Math.round(end * AUDIO_RATE),
-            ),
-          ),
+          wavFile(samples.slice(from, to)),
           AbortSignal.any([signal, timeout]),
           credentials.key(SPEECH_ID, base),
         );

@@ -321,7 +321,7 @@ export function Lectures() {
                     Audio is sent only when you start, to{" "}
                     <strong>{config.baseUrl}</strong> using{" "}
                     <strong>{config.model}</strong>. Completed sections are
-                    saved every two minutes of audio. Keep this page open.
+                    saved about every two minutes of audio. Keep this page open.
                   </p>
                   {!ready && (
                     <p className="muted small">

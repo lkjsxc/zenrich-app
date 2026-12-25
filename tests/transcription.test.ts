@@ -61,7 +61,7 @@ describe("durable audio transcription", () => {
       ),
     ).rejects.toThrow("busy");
     const job = await db.transcriptionJobs.get(note.id);
-    expect(job).toMatchObject({ nextSeconds: 120, complete: false });
+    expect(job).toMatchObject({ nextSeconds: 115, complete: false });
     expect(await db.notes.get(job!.transcriptId)).toMatchObject({
       course: note.course,
       sourceUrl: note.sourceUrl,
@@ -82,8 +82,8 @@ describe("durable audio transcription", () => {
     );
     const transcript = await db.notes.get(id!);
     expect(transcript!.body.match(/first section/g)).toHaveLength(1);
-    expect(transcript!.body).toContain("## 2:00–4:00");
-    expect(transcript!.body).toContain("## 4:00–4:10");
+    expect(transcript!.body).toContain("## 1:55–3:50");
+    expect(transcript!.body).toContain("## 3:50–4:10");
     expect(resume).toHaveBeenCalledTimes(2);
     expect(await db.transcriptionJobs.get(note.id)).toMatchObject({
       nextSeconds: 250,
@@ -102,6 +102,32 @@ describe("durable audio transcription", () => {
       ),
     ).rejects.toThrow("complete");
     expect(resume).toHaveBeenCalledTimes(2);
+  });
+  it("keeps a sentence across two minutes in one section and loses no audio", async () => {
+    const { note, media } = await recording();
+    // Speech throughout, except for a pause at 113.0-113.8 seconds and a
+    // breath at 118.8-119.0 seconds.
+    const audio = new Float32Array(AUDIO_RATE * 123).fill(0.1);
+    audio.fill(0, AUDIO_RATE * 113, AUDIO_RATE * 113.8);
+    audio.fill(0, AUDIO_RATE * 118.8, AUDIO_RATE * 119);
+    const seconds: number[] = [];
+    const id = await transcribeRecording(
+      note,
+      media,
+      DEFAULT_SPEECH,
+      new AbortController().signal,
+      () => {},
+      false,
+      async () => audio,
+      async (_base, _model, file) => {
+        seconds.push((file.size - 44) / 2 / AUDIO_RATE);
+        return "x";
+      },
+    );
+    expect(seconds).toHaveLength(2);
+    expect(seconds[0]).toBeCloseTo(113.4, 1);
+    expect(seconds[0] + seconds[1]).toBeCloseTo(123, 6);
+    expect((await db.notes.get(id!))!.body).toContain("## 1:53–2:03");
   });
   it("does not append a cancelled response, and preserves previous text on a new transcript", async () => {
     const { note, media } = await recording(),

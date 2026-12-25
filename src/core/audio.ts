@@ -1,5 +1,42 @@
 export const AUDIO_RATE = 16000;
 export const AUDIO_CHUNK_SECONDS = 120;
+// Seconds at the end of a section in which to look for a pause.
+const PAUSE_SEARCH_SECONDS = 10;
+
+// Where the section that begins at sample `from` ends: in the middle of the
+// longest pause of its last seconds, so that words and sentences stay whole.
+// This is the rule of pause_end in local-speech/server.py.
+export function sectionEnd(samples: Float32Array, from: number) {
+  const end = from + AUDIO_CHUNK_SECONDS * AUDIO_RATE;
+  if (end >= samples.length) return samples.length;
+  const hop = AUDIO_RATE / 50;
+  const first = end - PAUSE_SEARCH_SECONDS * AUDIO_RATE;
+  const energy: number[] = [];
+  for (let at = first; at < end; at += hop) {
+    let sum = 0;
+    for (let i = at; i < at + hop; i++) sum += samples[i] ** 2;
+    energy.push(sum);
+  }
+  const low = Math.min(...energy);
+  const mean = energy.reduce((a, b) => a + b, 0) / energy.length;
+  const limit = Math.min(Math.max(4 * low, mean / 1000), mean / 30);
+  let longest = 0,
+    middle = 0,
+    start = -1;
+  [...energy, Infinity].forEach((value, i) => {
+    if (value <= limit) {
+      if (start < 0) start = i;
+    } else if (start >= 0) {
+      if (i - start > longest) {
+        longest = i - start;
+        middle = Math.floor((start + i + 1) / 2);
+      }
+      start = -1;
+    }
+  });
+  // Without a clear pause, the quietest moment still spares most words.
+  return first + hop * (middle || energy.indexOf(low) + 1);
+}
 export function timeLabel(seconds: number) {
   const s = Math.max(0, Math.floor(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
