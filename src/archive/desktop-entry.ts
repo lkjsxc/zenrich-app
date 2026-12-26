@@ -3,7 +3,7 @@ import { discoverAndSaveCourse } from "./save";
 import { runCollection } from "./runner";
 import { prepareSpeech, transcribeLocally } from "./audio";
 import { refreshCourses, refreshDeadlines } from "../study/catalog";
-import { prepareQuizContext } from "../study/context";
+import { collectPlayingLecture, prepareQuizContext } from "../study/context";
 import { applyAiState } from "../study/checkpoint";
 import { quizSchema } from "../ai/study";
 import { db } from "../core/db";
@@ -136,6 +136,15 @@ installDesktopRuntime(async (task, signal, progress) => {
       return follow(task.course, task.run, signal, progress);
     case "collect":
       return collect(task.id, signal, progress);
+    case "lecture": {
+      const record = await db.studyRuns.get(task.run);
+      if (!record || !["running", "waiting"].includes(record.status))
+        return undefined;
+      await collectPlayingLecture(record, task.movie, signal, async (message) =>
+        progress(message),
+      );
+      return undefined;
+    }
     case "quizContext":
       await quizContext(task.run, task.quiz, signal, progress);
       return undefined;

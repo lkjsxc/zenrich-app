@@ -10,6 +10,7 @@ import {
 } from "../src/study/checkpoint";
 import {
   STUDY_VERSION,
+  arrivedAt,
   coursePath,
   runPlanSchema,
   runRecordSchema,
@@ -211,7 +212,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
               ["running", "waiting"].includes(record.status) &&
               record.id === activeId &&
               (["discovering", "navigating"].includes(record.checkpoint.phase)
-                ? record.checkpoint.target === url.pathname
+                ? arrivedAt(record.checkpoint.target, url.pathname)
                 : coursePath(url.pathname) === record.plan.course);
             if (resume && (!page || page === port)) {
               page = port;

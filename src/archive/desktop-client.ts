@@ -45,7 +45,12 @@ export async function desktopTask(
   active = {
     token,
     archiveId: task.kind === "collect" ? task.id : undefined,
-    course: task.kind === "follow" ? task.course : undefined,
+    course:
+      task.kind === "follow"
+        ? task.course
+        : task.kind === "lecture"
+          ? task.movie.split("/")[2]
+          : undefined,
   };
   let started = false;
   const abort = () => {

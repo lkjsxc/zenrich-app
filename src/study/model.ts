@@ -13,6 +13,14 @@ export const MAX_QUIZ_RETRIES = 5;
 export const MIN_ACTION_INTERVAL_MS = 10000;
 export const coursePath = (path: string) =>
   path.match(/^\/courses\/\d+(?=\/|$)/)?.[0] ?? null;
+/**
+ * A planned navigation reached its page. Study may answer a material's
+ * address with the chapter's list; the run then opens the material from there.
+ */
+export const arrivedAt = (target: string, path: string) =>
+  path === target ||
+  (/\/(?:movie|exercise)\/\d+$/.test(target) &&
+    path === target.replace(/\/(?:movie|exercise)\/\d+$/, ""));
 const course = z.string().regex(/^\/courses\/\d+$/);
 const chapter = z.string().regex(/^\/courses\/\d+\/chapters\/\d+$/);
 export const runPlanSchema = z

@@ -11,7 +11,11 @@ import { testLocks } from "./helpers/locks";
 import { newRun } from "../src/study/model";
 import { DOCUMENT_EXTRACTION_VERSION } from "../src/core/document-formats";
 import { precedingLecture } from "../src/archive/source";
-import { prepareQuizContext } from "../src/study/context";
+import {
+  collectPlayingLecture,
+  prepareQuizContext,
+} from "../src/study/context";
+import { refreshArchive } from "../src/archive/model";
 import { runCollection } from "../src/archive/runner";
 import type { ArchiveItem, CourseArchive } from "../src/archive/model";
 import { refreshDocumentExtraction } from "../src/archive/documents";
@@ -58,6 +62,7 @@ const makeRun = () => {
 };
 let sections: any[];
 let references: string[];
+let watched: string;
 let fetcher: ReturnType<typeof vi.fn>;
 beforeEach(async () => {
   await Promise.all([
@@ -81,13 +86,14 @@ beforeEach(async () => {
     { id: 4, title: "Later", resource_type: "movie", passed: true },
   ];
   references = ["https://www.nnn.ed.nico/reference.pdf"];
+  watched = "passed";
   fetcher = vi.fn(
     async (url: string) =>
       new Response(
         JSON.stringify(
           url.includes("/movies/")
             ? {
-                progress_status: "passed",
+                progress_status: watched,
                 permissions: { section_use: { active: true } },
                 videos: [],
                 references: references.map((url) => ({ content_urls: [url] })),
@@ -157,6 +163,53 @@ it("resolves the nearest movie by official ID and order despite duplicate titles
       locked: true,
     }),
   );
+});
+it("collects the lecture while it plays, so the quiz after it is ready at once", async () => {
+  const r = makeRun();
+  sections[1].passed = false;
+  watched = "watching";
+  await collectPlayingLecture(
+    r,
+    "/courses/1/chapters/2/movie/2",
+    new AbortController().signal,
+    async () => {},
+  );
+  expect(runCollection).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    expect.objectContaining({
+      itemIds: ["1-2-audio-2", "1-2-audio-2-ref0"],
+      playing: "1-2-audio-2",
+    }),
+  );
+  // Reading the course again before the video is finished keeps the text.
+  const [saved] = await db.courseArchives.toArray();
+  const again = refreshArchive({ ...saved, items: [] }, saved);
+  expect(again.items.map((i) => [i.id, i.status])).toEqual([
+    ["1-2-audio-2", "done"],
+    ["1-2-audio-2-ref0", "done"],
+  ]);
+  sections[1].passed = true;
+  watched = "passed";
+  const { notes } = await prepare(r);
+  expect(notes).toContain("Lecture evidence");
+  expect(runCollection).toHaveBeenCalledOnce();
+});
+it("leaves an excluded lecture to the quiz, and other unwatched videos alone", async () => {
+  await prepare();
+  const [saved] = await db.courseArchives.toArray();
+  saved.items[0].selected = false;
+  saved.items[0].status = "pending";
+  await db.courseArchives.put(saved);
+  vi.mocked(runCollection).mockClear();
+  await collectPlayingLecture(
+    makeRun(),
+    "/courses/1/chapters/2/movie/2",
+    new AbortController().signal,
+    async () => {},
+  );
+  expect(runCollection).not.toHaveBeenCalled();
+  watched = "watching";
+  await expect(prepare()).rejects.toThrow("no longer marks this video");
 });
 it("reuses cached text and student edits; appends persistent extra notes", async () => {
   const first = await prepare();

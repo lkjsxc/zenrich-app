@@ -18,6 +18,14 @@ function run(completed: number, status: RunRecord["status"] = "running") {
   return record;
 }
 
+const MOVIE = "/courses/42/chapters/1/movie/7";
+function watching(movie = MOVIE, completed = 0) {
+  const record = run(completed);
+  record.checkpoint.phase = "playing";
+  record.checkpoint.materialUrl = movie;
+  return record;
+}
+
 describe("transcripts as you go", () => {
   let tasks: DesktopTask[];
   let release: (() => void)[];
@@ -60,6 +68,102 @@ describe("transcripts as you go", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(f.state().running).toBe(false);
     expect(f.state().finishedAt).toBeTypeOf("number");
+  });
+
+  it("transcribes the lecture that is playing, once, before it is finished", async () => {
+    const f = make();
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(tasks).toEqual([]);
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(tasks).toEqual([{ kind: "lecture", movie: MOVIE, run: "run-1" }]);
+    expect(f.state()).toMatchObject({ running: true, movie: MOVIE });
+    release[0]();
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(tasks).toHaveLength(1);
+  });
+
+  it("starts over when the run is paused before the lecture's pass began", async () => {
+    const f = make();
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(5000);
+    f.observe({ ...watching(), status: "paused" }, true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(tasks).toEqual([]);
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(tasks).toHaveLength(1);
+  });
+
+  it("puts the playing lecture before a longer pass over the course", async () => {
+    const f = createFollower({
+      delay: 1000,
+      busy: () => false,
+      task: (task, signal) =>
+        new Promise<void>((resolve) => {
+          tasks.push(task);
+          release.push(resolve);
+          signal.addEventListener("abort", () => resolve());
+        }),
+    });
+    f.observe(run(0), true);
+    f.observe(run(1), true);
+    await vi.advanceTimersByTimeAsync(1000);
+    f.observe(watching(MOVIE, 1), true);
+    await vi.advanceTimersByTimeAsync(10001);
+    expect(tasks.map((t) => t.kind)).toEqual(["follow", "lecture"]);
+    release[1]();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(tasks.map((t) => t.kind)).toEqual(["follow", "lecture", "follow"]);
+  });
+
+  it("lets the quiz wait for the lecture's pass instead of starting it over", async () => {
+    const f = make();
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(10000);
+    const seen: string[] = [];
+    let settled: boolean | undefined;
+    const signal = new AbortController().signal;
+    void f
+      .settle("run-1", signal, (m) => seen.push(m))
+      .then((v) => (settled = v));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(settled).toBeUndefined();
+    expect(seen).toContain("Transcribing lecture 1/1…");
+    release[0]();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(settled).toBe(true);
+    // Nothing to wait for: the caller stops other passes as before.
+    expect(await f.settle("run-1", signal, () => {})).toBe(false);
+  });
+
+  it("does not wait for the pass of an earlier lecture", async () => {
+    const f = make();
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(10000);
+    f.observe(watching("/courses/42/chapters/1/movie/8"), true);
+    expect(
+      await f.settle("run-1", new AbortController().signal, () => {}),
+    ).toBe(false);
+  });
+
+  it("does not retry a failed lecture by itself", async () => {
+    const f = createFollower({
+      busy: () => false,
+      task: async (task) => {
+        tasks.push(task);
+        throw new Error("Study is temporarily unavailable.");
+      },
+    });
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(10000);
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(tasks).toHaveLength(1);
+    expect(f.state()).toMatchObject({ running: false, movie: MOVIE });
+    expect(f.state().error).toContain("temporarily unavailable");
   });
 
   it("runs one more pass for completions during a pass", async () => {

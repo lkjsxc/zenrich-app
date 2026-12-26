@@ -119,6 +119,18 @@ export function refreshArchive(
         }
       : item;
   });
+  // Study lists only watched lectures. One transcribed while it plays is not
+  // watched yet; keep its finished text.
+  const listed = new Set(items.map((i) => i.id));
+  const chapters = new Set(discovered.chapters.map((c) => c.id));
+  for (const item of previous.items)
+    if (
+      item.kind === "audio" &&
+      item.status === "done" &&
+      !listed.has(item.id) &&
+      chapters.has(item.chapterId)
+    )
+      items.push(item);
   const parents = new Set(items.map((i) => i.id));
   for (const item of previous.items)
     if (

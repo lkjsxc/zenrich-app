@@ -540,6 +540,30 @@ describe("desktop Study controller", () => {
     );
   });
 
+  it("shows what the player is doing instead of the text saved before it played", async () => {
+    const tab = fakeNative(page([{ label: "Video" }]).window.document);
+    await study.startDesktopRun(LABEL, { scope: "chapter", start: 0 });
+    await until(async () => {
+      const [r] = await core.db.studyRuns.toArray();
+      return r?.checkpoint.phase === "opening";
+    });
+    const { runner } = tab.world!;
+    const playing = structuredClone(runner.record!);
+    playing.checkpoint.phase = "playing";
+    playing.checkpoint.message = "Starting the video…";
+    await runner.save(playing);
+    const shown = () => study.desktopStudyState().record?.checkpoint.message;
+    await until(() => shown() === "Starting the video…");
+    playing.checkpoint.message = "Playing the video at normal speed · 0:05";
+    runner.update(playing, true);
+    await until(() => shown() === playing.checkpoint.message);
+    // A late report must not cover why the run was paused.
+    await study.haltDesktopRun(false);
+    runner.update(playing, true);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(shown()).toContain("一時停止しました");
+  });
+
   it("attaches again after a planned navigation and resumes at its target", async () => {
     const tab = fakeNative(page([{ label: "Video" }]).window.document);
     // A course run first reads the chapter list on the course page.

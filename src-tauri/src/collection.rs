@@ -32,6 +32,11 @@ pub enum Task {
         course: String,
         run: Option<String>,
     },
+    /// Collect the lecture at `movie` (a Study path) while `run` plays it.
+    Lecture {
+        movie: String,
+        run: String,
+    },
     /// Prepare the lecture before a quiz of the running Study run `run` and
     /// save the exact request text on that run. The quiz is page text that
     /// the collector validates; it never reaches Rust as anything but data.
@@ -46,6 +51,16 @@ const QUIZ_BYTES: usize = 2 * 1024 * 1024;
 
 fn valid_course(course: &str) -> bool {
     !course.is_empty() && course.len() <= 32 && course.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `/courses/1/chapters/2/movie/3`
+fn valid_movie(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    matches!(
+        parts.as_slice(),
+        ["", "courses", course, "chapters", chapter, "movie", movie]
+            if [course, chapter, movie].iter().all(|id| valid_course(id))
+    )
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -69,6 +84,7 @@ impl Task {
             Self::Follow { course, run } => {
                 valid_course(course) && run.as_ref().is_none_or(|id| valid_id(id))
             }
+            Self::Lecture { movie, run } => valid_movie(movie) && valid_id(run),
             Self::QuizContext { run, quiz } => {
                 valid_id(run)
                     && quiz.is_object()
@@ -200,6 +216,7 @@ mod tests {
             r#"{"kind":"transcribe","note":"0b6a2c1e-7f1d-4c8e-9a44-2f0a6c1d9e11"}"#,
             r#"{"kind":"follow","course":"123","run":"run-1"}"#,
             r#"{"kind":"follow","course":"123","run":null}"#,
+            r#"{"kind":"lecture","movie":"/courses/1/chapters/2/movie/3","run":"run-1"}"#,
             r#"{"kind":"transcribe","note":"n1","restart":true}"#,
             r#"{"kind":"quizContext","run":"run-1","quiz":{"title":"","statement":"x","questions":[]}}"#,
         ] {
@@ -215,6 +232,9 @@ mod tests {
             r#"{"kind":"follow","course":"1","run":"../x"}"#,
             r#"{"kind":"transcribe","note":""}"#,
             r#"{"kind":"transcribe","note":"a/b"}"#,
+            r#"{"kind":"lecture","movie":"/courses/1/chapters/2/exercise/3","run":"run-1"}"#,
+            r#"{"kind":"lecture","movie":"/courses/1/chapters/2/movie/3?x","run":"run-1"}"#,
+            r#"{"kind":"lecture","movie":"/courses/1/chapters/2/movie/3"}"#,
             r#"{"kind":"unknown"}"#,
             r#"{"kind":"quizContext","run":"../x","quiz":{}}"#,
             r#"{"kind":"quizContext","run":"run-1","quiz":"code()"}"#,

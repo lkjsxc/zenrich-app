@@ -12,6 +12,7 @@ import {
   MAX_MATERIALS,
   MAX_QUIZ_RETRIES,
   MIN_ACTION_INTERVAL_MS,
+  arrivedAt,
   coursePath,
   type RunRecord,
 } from "../src/study/model";
@@ -152,7 +153,12 @@ export class CourseRunner {
       input = -Infinity,
       wasPlaying = false,
       ignore = () => {};
+    let announced = false;
     const path = this.dom.doc.location.pathname;
+    const tell = (message: string) => {
+      this.record!.checkpoint.message = message;
+      this.update(this.record!, true);
+    };
     const ask = () => {
       const mine = ++request;
       pending = true;
@@ -219,9 +225,13 @@ export class CourseRunner {
           nudges = waited = still = resumeAt = 0;
           held += passed;
           if (held >= HELD_MS) halts = 0;
-          const c = this.record!.checkpoint;
-          c.message = `Playing ${clock(time)} · normal playback. Stop pauses the video.`;
-          this.update(this.record!, true);
+          // The saved text must be true for the whole video: other views, and
+          // a later start of the app, show it without the live clock.
+          if (!announced) {
+            announced = true;
+            await this.persist("Playing the video at normal speed.");
+          }
+          tell(`Playing the video at normal speed · ${clock(time)}`);
         }
         const stopped = wasPlaying && video.paused;
         wasPlaying = !video.paused;
@@ -235,8 +245,9 @@ export class CourseRunner {
             accepted = false;
             held = 0;
             resumeAt = Date.now() + HALT_WAITS_MS[halts++];
-            this.record!.checkpoint.message = `The video was paused at ${clock(time)}, not by you. Playing it again shortly…`;
-            this.update(this.record!, true);
+            tell(
+              `The video was paused at ${clock(time)}, not by you. Playing it again shortly…`,
+            );
           }
           if (resumeAt) {
             waited = 0;
@@ -252,6 +263,11 @@ export class CourseRunner {
         // HAVE_FUTURE_DATA: below it the player is still loading.
         if (video.readyState < 3) {
           still = 0;
+          tell(
+            started
+              ? `The video is loading at ${clock(time)}…`
+              : "Loading the video…",
+          );
           if (waited >= LOADING_MS)
             return started
               ? `動画の読み込みが${clock(time)}付近で止まりました。`
@@ -266,6 +282,11 @@ export class CourseRunner {
             ? `動画が${clock(time)}付近で動かなくなりました。`
             : "再生中の表示のまま、動画が動きませんでした。";
         nudges++;
+        tell(
+          started
+            ? `The video stopped moving at ${clock(time)}. Starting it again…`
+            : "The video has not started moving. Trying again…",
+        );
         if (nudges === 1) video.pause();
         else {
           // A tenth of a second, as Study's own player seeks when it opens.
@@ -487,23 +508,7 @@ export class CourseRunner {
           return;
         }
       }
-      // A user may have opened another material while the run was paused.
-      // Close it through Study's visible control before reading the list or
-      // returning to the checkpoint. Only retain a pending submission's own
-      // confirmed URL for result inspection.
-      if (
-        c.reconciling &&
-        this.dom.scope() &&
-        !(
-          c.reconcilePhase === "submitting" &&
-          c.materialUrl &&
-          this.dom.doc.location.pathname === c.materialUrl &&
-          chapterPath(c.materialUrl) === c.chapter
-        )
-      ) {
-        await this.persist(
-          "Closing the open material to check Study progress…",
-        );
+      const closeOpen = async () => {
         await pace();
         this.dom.close();
         const end = Date.now() + 30000;
@@ -515,18 +520,46 @@ export class CourseRunner {
           throw new Error(
             "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
           );
+      };
+      /** The page is at the saved material's own address. */
+      const atSaved = () =>
+        !!c.materialUrl &&
+        this.dom.doc.location.pathname === c.materialUrl &&
+        chapterPath(c.materialUrl) === c.chapter;
+      // A material's page that was just loaded shows its player a moment
+      // later. If it never does, the chapter's list opens it instead.
+      if (c.reconciling && atSaved() && !this.dom.scope()) {
+        const end = Date.now() + 30000;
+        while (!this.dom.scope() && Date.now() < end) {
+          guard();
+          await delay(500, signal);
+        }
+        if (!this.dom.scope()) {
+          await navigate(c.chapter, "navigating");
+          return;
+        }
+      }
+      // A user may have opened another material while the run was paused.
+      // Close it through Study's visible control before reading the list or
+      // returning to the checkpoint. The saved material itself stays open:
+      // Study's list is readable beside it, so the run goes on in place.
+      if (c.reconciling && this.dom.scope() && !atSaved()) {
+        await this.persist(
+          "Closing the open material to check Study progress…",
+        );
+        await closeOpen();
       }
       if (c.phase === "navigating") {
-        if (this.dom.doc.location.pathname !== c.target) {
+        if (!arrivedAt(c.target, this.dom.doc.location.pathname)) {
           await navigate(c.target, "navigating");
           return;
         }
-        if (c.chapter !== c.target) {
+        if (c.chapter !== chapterPath(c.target)) {
           if (c.reconciling && c.reconcilePhase === "submitting")
             throw new Error(
               "別の章で送った回答の結果を確認できないため、止めました。その章のテスト結果を見てから「Resume saved run」を押してください。",
             );
-          c.chapter = c.target;
+          c.chapter = chapterPath(c.target)!;
           c.index = 0;
           c.labels = [];
         }
@@ -543,7 +576,18 @@ export class CourseRunner {
           throw new Error(
             "別の教材が開いているため、止めました。教材を閉じて「Resume saved run」を押してください。",
           );
-        await navigate(c.chapter, "navigating");
+        // Straight to a material that was left unfinished. Anything already
+        // finished or sent is looked up in the chapter's list first.
+        const unfinished =
+          chapterPath(c.materialUrl) === c.chapter &&
+          ["ready", "opening", "playing", "solving", "prepared"].includes(
+            c.reconcilePhase ?? "",
+          );
+        await navigate(
+          unfinished ? c.materialUrl : c.chapter,
+          "navigating",
+          unfinished ? "Opening the material you left off at…" : undefined,
+        );
         return;
       }
       if (c.reconciling) {
@@ -620,19 +664,7 @@ export class CourseRunner {
             c.question = "";
             c.answer = null;
             c.quiz = null;
-            if (this.dom.scope()) {
-              await pace();
-              this.dom.close();
-              const end = Date.now() + 30000;
-              while (this.dom.scope() && Date.now() < end) {
-                guard();
-                await delay(500, signal);
-              }
-              if (this.dom.scope())
-                throw new Error(
-                  "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
-                );
-            }
+            if (this.dom.scope()) await closeOpen();
           } else {
             c.phase = "submitting";
           }
@@ -664,8 +696,10 @@ export class CourseRunner {
               await this.persist(
                 "Checking the previous material's official result…",
               );
-              await pace();
-              this.dom.open(plan(), index);
+              if (!this.dom.scope()) {
+                await pace();
+                this.dom.open(plan(), index);
+              }
               const result = await until(
                 (o) => !["list", "loading"].includes(o.kind),
                 30000,
@@ -721,9 +755,19 @@ export class CourseRunner {
               (labels.filter((label) => label === previousLabel).length === 1 &&
                 savedLabels.filter((label) => label === previousLabel)
                   .length === 1));
-          c.index = first < 0 ? items.length : first;
-          c.phase = "ready";
-          if (!sameMaterial) {
+          // Finished and still open: go on from it as during a run, through
+          // the list beside it, instead of closing it first.
+          const onward =
+            sameList &&
+            atSaved() &&
+            !!this.dom.scope() &&
+            savedIndex >= 0 &&
+            items[savedIndex].complete &&
+            first === savedIndex + 1;
+          c.index = onward ? savedIndex : first < 0 ? items.length : first;
+          c.phase = onward ? "advancing" : "ready";
+          if (!sameMaterial && !onward) {
+            if (this.dom.scope()) await closeOpen();
             c.materialUrl = "";
             c.question = "";
           }
@@ -1050,7 +1094,7 @@ export class CourseRunner {
         }
         if (o.kind === "video") {
           c.phase = "playing";
-          await this.persist("Waiting for the official player to begin…");
+          await this.persist("Starting the video…");
           const problem = await this.play(o.video, observe, signal);
           if (problem) {
             if (c.reloaded === path)

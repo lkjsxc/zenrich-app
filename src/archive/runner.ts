@@ -97,6 +97,8 @@ export type CollectionOptions = {
   progress?: (message: string) => Promise<void>;
   // Context resolution already holds the same cross-window collection lock.
   locked?: boolean;
+  /** The item a Study run is playing now: not watched to its end yet. */
+  playing?: string;
 };
 export async function runCollection(
   id: string,
@@ -197,7 +199,10 @@ export async function runCollection(
       const movies = new Map<string, ReturnType<typeof movieSources>>();
       const getMovie = (item: ArchiveItem) => {
         if (!movies.has(item.id))
-          movies.set(item.id, movieSources(item, signal));
+          movies.set(
+            item.id,
+            movieSources(item, signal, item.id === options.playing),
+          );
         return movies.get(item.id)!;
       };
       const urlFor = (item: ArchiveItem): Promise<string> => {

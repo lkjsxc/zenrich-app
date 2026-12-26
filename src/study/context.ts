@@ -1,5 +1,5 @@
 import { db, getSettings } from "../core/db";
-import { movieSources, precedingLecture } from "../archive/source";
+import { lectureAt, movieSources, precedingLecture } from "../archive/source";
 import { runCollection } from "../archive/runner";
 import {
   documentSourceIdentity,
@@ -52,6 +52,171 @@ export async function preparedQuizNotes(
   return fitQuizNotes(quiz, saved.notes, budgets);
 }
 
+/**
+ * Collect one lecture and its attached materials into the course's
+ * collection, reusing finished text. The caller holds the collection lock.
+ */
+async function collectLecture(
+  record: RunRecord,
+  lecture: ArchiveItem,
+  signal: AbortSignal,
+  progress: (message: string) => Promise<void>,
+  playing = false,
+): Promise<ArchiveItem[]> {
+  if (
+    `/courses/${lecture.courseId}` !== record.plan.course ||
+    `/courses/${lecture.courseId}/chapters/${lecture.chapterId}` !==
+      record.checkpoint.chapter
+  )
+    throw new Error(
+      "The lecture does not belong to this run's course and chapter.",
+    );
+  // Recheck access/completion and the current reference list even when text is cached.
+  const media = await movieSources(lecture, signal, playing);
+  const archives = await db.courseArchives
+    .where("courseId")
+    .equals(lecture.courseId)
+    .toArray();
+  archives.sort((a, b) => b.updatedAt - a.updatedAt);
+  let archive: CourseArchive = archives.find((a) =>
+    a.items.some((i) => i.id === lecture.id && i.status === "done"),
+  ) ??
+    archives.find((a) => a.items.some((i) => i.id === lecture.id)) ??
+    archives[0] ?? {
+      id: crypto.randomUUID(),
+      courseId: lecture.courseId,
+      title: record.plan.courseTitle ?? lecture.chapterTitle,
+      sourceUrl: `https://www.nnn.ed.nico${record.plan.course}`,
+      chapters: record.plan.chapters.map((chapter, order) => ({
+        id: chapter.path.split("/").pop()!,
+        title: chapter.title,
+        order,
+      })),
+      items: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      keepVideo: false,
+    };
+  if (!archive.chapters.some((chapter) => chapter.id === lecture.chapterId))
+    archive.chapters.push({
+      id: lecture.chapterId,
+      title: lecture.chapterTitle,
+      order: archive.chapters.length,
+    });
+  lecture.order +=
+    archive.chapters.findIndex((chapter) => chapter.id === lecture.chapterId) *
+    10000;
+  if (!archive.items.some((i) => i.id === lecture.id))
+    archive.items.push(lecture);
+  const roots = [lecture.id];
+  for (const [index, url] of media.references.entries()) {
+    const id = `${lecture.id}-ref${index}`;
+    roots.push(id);
+    const old = archive.items.find((i) => i.id === id);
+    const sourceUrl = url.split("?")[0];
+    const sourceIdentity = await documentSourceIdentity(url);
+    const heading = privateText(media.referenceTitles[index] ?? "").slice(
+      0,
+      200,
+    );
+    // A changed attachment at the same index must not reuse the old extracted text.
+    // Backups and the private collector may blank or shorten sourceUrl, so
+    // compare the identity, which covers the whole address.
+    if (old && old.sourceIdentity !== sourceIdentity) {
+      archive.items = archive.items.filter(
+        (i) => i.id !== id && !i.id.startsWith(id + "-a"),
+      );
+    }
+    if (!archive.items.some((i) => i.id === id))
+      archive.items.push({
+        ...lecture,
+        id,
+        materialId: `${lecture.materialId}-ref${index}`,
+        kind: "document",
+        // Final titles come from retitleMaterials below.
+        title: `${lecture.title} · Lecture materials`,
+        ...(heading ? { heading } : {}),
+        sourceUrl,
+        sourceIdentity,
+        order:
+          archive.items.find((i) => i.id === lecture.id)!.order + index + 1,
+        files: [],
+        ...(old ? { noteId: crypto.randomUUID() } : {}),
+      });
+  }
+  const included = (item: ArchiveItem) =>
+    roots.some((id) => item.id === id || item.id.startsWith(id + "-a"));
+  refreshDocumentExtraction(archive, included);
+  if (archive.items.length > 10000)
+    throw new Error(
+      "The collection exceeds 10,000 sources. Review it before resuming.",
+    );
+  const renamed = retitleMaterials(archive);
+  archive.updatedAt = Date.now();
+  await db.courseArchives.put(archive);
+  await syncNoteTitles(renamed);
+  if (archive.items.some((i) => included(i) && i.status !== "done")) {
+    // Use each exact root, not the lecture prefix: obsolete references are excluded.
+    await runCollection(archive.id, {
+      itemIds: roots,
+      ownerRunId: record.id,
+      signal,
+      progress,
+      locked: true,
+      ...(playing ? { playing: lecture.id } : {}),
+    });
+    archive = (await db.courseArchives.get(archive.id))!;
+    const job = await db.archiveJobs.get(archive.id);
+    if (job?.status === "paused" && !signal.aborted)
+      throw new Error(
+        job.message +
+          (job.resumeAt
+            ? ` Resume after ${new Date(job.resumeAt).toLocaleString()}.`
+            : ""),
+      );
+  }
+  signal.throwIfAborted();
+  return archive.items.filter(included).sort((a, b) => a.order - b.order);
+}
+
+/**
+ * While a run plays a lecture: collect and transcribe it, so that the quiz
+ * after it finds the text ready. This reads Study and writes Library only; it
+ * never touches the player, the run or its progress on Study.
+ */
+export async function collectPlayingLecture(
+  record: RunRecord,
+  movie: string,
+  signal: AbortSignal,
+  progress: (message: string) => Promise<void>,
+) {
+  await navigator.locks.request(
+    "zenrich-collection",
+    { ifAvailable: true },
+    async (lock) => {
+      if (!lock) throw new Error("Another collection is running.");
+      signal.throwIfAborted();
+      const lecture = await lectureAt(movie, signal);
+      // One the student left out of the collection waits until a quiz needs it.
+      const excluded = await db.courseArchives
+        .where("courseId")
+        .equals(lecture.courseId)
+        .filter((a) => a.items.some((i) => i.id === lecture.id && !i.selected))
+        .count();
+      if (excluded) return;
+      const items = await collectLecture(
+        record,
+        lecture,
+        signal,
+        progress,
+        true,
+      );
+      const failed = items.find((i) => i.status !== "done");
+      if (failed) throw new Error(failed.error || "No text was saved.");
+    },
+  );
+}
+
 /** The collection lock covers discovery, merging and extraction, not just downloads. */
 export async function prepareQuizContext(
   record: RunRecord,
@@ -75,122 +240,7 @@ export async function prepareQuizContext(
         record.checkpoint.materialUrl,
         signal,
       );
-      if (
-        `/courses/${lecture.courseId}` !== record.plan.course ||
-        `/courses/${lecture.courseId}/chapters/${lecture.chapterId}` !==
-          record.checkpoint.chapter
-      )
-        throw new Error(
-          "The lecture does not belong to this quiz's course and chapter.",
-        );
-      // Recheck access/completion and the current reference list even when text is cached.
-      const media = await movieSources(lecture, signal);
-      const archives = await db.courseArchives
-        .where("courseId")
-        .equals(lecture.courseId)
-        .toArray();
-      archives.sort((a, b) => b.updatedAt - a.updatedAt);
-      let archive: CourseArchive = archives.find((a) =>
-        a.items.some((i) => i.id === lecture.id && i.status === "done"),
-      ) ??
-        archives.find((a) => a.items.some((i) => i.id === lecture.id)) ??
-        archives[0] ?? {
-          id: crypto.randomUUID(),
-          courseId: lecture.courseId,
-          title: record.plan.courseTitle ?? lecture.chapterTitle,
-          sourceUrl: `https://www.nnn.ed.nico${record.plan.course}`,
-          chapters: record.plan.chapters.map((chapter, order) => ({
-            id: chapter.path.split("/").pop()!,
-            title: chapter.title,
-            order,
-          })),
-          items: [],
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          keepVideo: false,
-        };
-      if (!archive.chapters.some((chapter) => chapter.id === lecture.chapterId))
-        archive.chapters.push({
-          id: lecture.chapterId,
-          title: lecture.chapterTitle,
-          order: archive.chapters.length,
-        });
-      lecture.order +=
-        archive.chapters.findIndex(
-          (chapter) => chapter.id === lecture.chapterId,
-        ) * 10000;
-      if (!archive.items.some((i) => i.id === lecture.id))
-        archive.items.push(lecture);
-      const roots = [lecture.id];
-      for (const [index, url] of media.references.entries()) {
-        const id = `${lecture.id}-ref${index}`;
-        roots.push(id);
-        const old = archive.items.find((i) => i.id === id);
-        const sourceUrl = url.split("?")[0];
-        const sourceIdentity = await documentSourceIdentity(url);
-        const heading = privateText(media.referenceTitles[index] ?? "").slice(
-          0,
-          200,
-        );
-        // A changed attachment at the same index must not reuse the old extracted text.
-        // Backups and the private collector may blank or shorten sourceUrl, so
-        // compare the identity, which covers the whole address.
-        if (old && old.sourceIdentity !== sourceIdentity) {
-          archive.items = archive.items.filter(
-            (i) => i.id !== id && !i.id.startsWith(id + "-a"),
-          );
-        }
-        if (!archive.items.some((i) => i.id === id))
-          archive.items.push({
-            ...lecture,
-            id,
-            materialId: `${lecture.materialId}-ref${index}`,
-            kind: "document",
-            // Final titles come from retitleMaterials below.
-            title: `${lecture.title} · Lecture materials`,
-            ...(heading ? { heading } : {}),
-            sourceUrl,
-            sourceIdentity,
-            order:
-              archive.items.find((i) => i.id === lecture.id)!.order + index + 1,
-            files: [],
-            ...(old ? { noteId: crypto.randomUUID() } : {}),
-          });
-      }
-      const included = (item: ArchiveItem) =>
-        roots.some((id) => item.id === id || item.id.startsWith(id + "-a"));
-      refreshDocumentExtraction(archive, included);
-      if (archive.items.length > 10000)
-        throw new Error(
-          "The collection exceeds 10,000 sources. Review it before resuming.",
-        );
-      const renamed = retitleMaterials(archive);
-      archive.updatedAt = Date.now();
-      await db.courseArchives.put(archive);
-      await syncNoteTitles(renamed);
-      if (archive.items.some((i) => included(i) && i.status !== "done")) {
-        // Use each exact root, not the lecture prefix: obsolete references are excluded.
-        await runCollection(archive.id, {
-          itemIds: roots,
-          ownerRunId: record.id,
-          signal,
-          progress,
-          locked: true,
-        });
-        archive = (await db.courseArchives.get(archive.id))!;
-        const job = await db.archiveJobs.get(archive.id);
-        if (job?.status === "paused" && !signal.aborted)
-          throw new Error(
-            job.message +
-              (job.resumeAt
-                ? ` Resume after ${new Date(job.resumeAt).toLocaleString()}.`
-                : ""),
-          );
-      }
-      signal.throwIfAborted();
-      const items = archive.items
-        .filter(included)
-        .sort((a, b) => a.order - b.order);
+      const items = await collectLecture(record, lecture, signal, progress);
       const missing = items.filter(
         (i) => i.status !== "done" || !i.text.trim(),
       );

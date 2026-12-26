@@ -8,6 +8,7 @@ export type DesktopTask =
   | { kind: "transcribe"; note: string; restart?: boolean }
   | { kind: "prepareSpeech" }
   | { kind: "follow"; course: string; run?: string }
+  | { kind: "lecture"; movie: string; run: string }
   | { kind: "quizContext"; run: string; quiz: unknown };
 
 type Reply = { value?: unknown; error?: string };

@@ -19,6 +19,7 @@ import { checkStudyProfiles, studyProfiles } from "./connections";
 import { solveWithPool } from "./pool";
 import { answerOrFallback, noteExcerpts, waitsForCooldown } from "./answer";
 import {
+  arrivedAt,
   coursePath,
   runPlanSchema,
   runRecordSchema,
@@ -42,8 +43,9 @@ import {
  * fills in the answer and checks it once on the official page. Off, the run
  * pauses at each quiz for the student to answer it and resume.
  *
- * With "Save transcripts as you go" on (the default), every finished lecture
- * is collected and transcribed in the background (follow.ts).
+ * With "Save transcripts as you go" on (the default), each lecture is
+ * collected and transcribed in the background while it plays (follow.ts), so
+ * its text is usually ready when the quiz after it is reached.
  */
 
 export type PageLesson = { label: string; index: number; complete: boolean };
@@ -382,6 +384,26 @@ async function save(raw: unknown, label: string, runId: string) {
   return pageRecord(record);
 }
 
+/**
+ * What the player is doing now. The page reports it twice a second without
+ * saving it, so it only replaces the text shown for the same playing video.
+ */
+function live(raw: unknown): Partial<DesktopStudyState> {
+  const shown = state.record;
+  const seen = runRecordSchema.safeParse(raw).data;
+  if (
+    !state.active ||
+    shown?.status !== "running" ||
+    shown.checkpoint.phase !== "playing" ||
+    seen?.id !== shown.id ||
+    seen.checkpoint.phase !== "playing" ||
+    seen.checkpoint.materialUrl !== shown.checkpoint.materialUrl
+  )
+    return {};
+  const { message } = seen.checkpoint;
+  return { record: { ...shown, checkpoint: { ...shown.checkpoint, message } } };
+}
+
 async function loop(label: string, runId: string, mine: number) {
   let runnerRunning = true;
   // Keep answering the runner's last saves after a pause or stop.
@@ -415,7 +437,7 @@ async function loop(label: string, runId: string, mine: number) {
     runnerRunning = result.running;
     for (const event of result.events) {
       if (event.type === "progress") {
-        patch({ running: event.running });
+        patch({ running: event.running, ...live(event.record) });
         continue;
       }
       if (event.type === "solve") {
@@ -574,7 +596,15 @@ async function prepareLecture(
   quiz: unknown,
   signal: AbortSignal,
 ) {
-  await follower.stop(record.plan.course.split("/").pop());
+  let last = "";
+  const progress = (text: string) => {
+    if (!text || text === last) return;
+    last = text;
+    void aiState(record.id, { message: text }).catch(() => {});
+  };
+  // The lecture's transcript was started while it played: let it finish.
+  if (!(await follower.settle(record.id, signal, progress)))
+    await follower.stop(record.plan.course.split("/").pop());
   const deadline = Date.now() + COLLECTOR_WAIT_MS;
   while (desktopTaskBusy()) {
     if (Date.now() > deadline)
@@ -584,15 +614,10 @@ async function prepareLecture(
     await sleep(1000);
     signal.throwIfAborted();
   }
-  let last = "";
   await desktopTask(
     { kind: "quizContext", run: record.id, quiz },
     signal,
-    (progress) => {
-      if (!progress || progress === last) return;
-      last = progress;
-      void aiState(record.id, { message: progress }).catch(() => {});
-    },
+    progress,
   );
 }
 
@@ -626,7 +651,7 @@ async function reattach(label: string, runId: string) {
     }
     if (!tab.loading) {
       const page = await attach(label).catch(() => undefined);
-      if (page && page.path === record.checkpoint.target) {
+      if (page && arrivedAt(record.checkpoint.target, page.path)) {
         patch({ page });
         await send({
           type: "start",

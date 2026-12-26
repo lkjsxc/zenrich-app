@@ -3,15 +3,17 @@ import type { DesktopTask } from "../archive/desktop-runtime";
 import type { RunRecord } from "./model";
 
 /**
- * Transcripts as you go (desktop app). While a Study run plays a course in a
- * Zenrich tab, each newly finished lecture is collected in the background:
- * the private collector re-reads the course from Study (only lectures Study
- * itself marks as passed are listed), downloads what is new, transcribes it
- * locally and saves the text to Library. Finished text is reused, so a later
- * pass only processes what is new.
+ * Transcripts as you go (desktop app). While a Study run plays a lecture in a
+ * Zenrich tab, that lecture is collected in the background, so its text is
+ * ready when the quiz after it is reached (owner, 2026-12-26). After each
+ * completion a second kind of pass re-reads the course from Study and
+ * collects every other finished lecture that Library does not have yet.
+ * Finished text is reused, so a pass only processes what is new.
  *
- * Requests are coalesced: one collection at a time, and progress during a
- * collection schedules exactly one more pass after it.
+ * One pass runs at a time. The lecture that is playing goes first: it stops a
+ * running course pass, which continues afterwards. Progress during a pass
+ * schedules exactly one more pass after it. A pass that fails never affects
+ * the run; the quiz collects the lecture itself then.
  */
 
 export type FollowState = {
@@ -22,6 +24,8 @@ export type FollowState = {
   error: string;
   /** Course ID (digits) of the latest pass. */
   course?: string;
+  /** The playing lecture's address, when the running pass is for it. */
+  movie?: string;
   /** When the latest pass finished without an error. */
   finishedAt?: number;
 };
@@ -35,13 +39,17 @@ export type FollowDeps = {
   /** Another desktop task holds the single collector slot. */
   busy: () => boolean;
   delay?: number;
+  /** Lets the player load before its lecture is read a second time. */
+  lead?: number;
   retry?: number;
 };
 
-type Pending = { course: string; run?: string };
+type Pending = { course: string; run?: string; movie?: undefined };
+type Lecture = { course: string; run: string; movie: string };
 
 export function createFollower(deps: FollowDeps) {
   const delay = deps.delay ?? 20_000;
+  const lead = deps.lead ?? 10_000;
   const retry = deps.retry ?? 60_000;
   let state: FollowState = { running: false, progress: "", error: "" };
   const listeners = new Set<() => void>();
@@ -52,6 +60,12 @@ export function createFollower(deps: FollowDeps) {
   /** Completed count already scheduled for, per run. */
   const seen = new Map<string, number>();
   let pending: Pending | undefined;
+  /** The lecture playing now, until its pass starts. */
+  let lecture: Lecture | undefined;
+  /** The latest lecture each run played, whether or not its pass started. */
+  const playing = new Map<string, string>();
+  /** What the running pass is for. */
+  let current: Pending | Lecture | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
 
@@ -64,20 +78,36 @@ export function createFollower(deps: FollowDeps) {
   };
 
   async function flush() {
-    if (!pending || controller) return;
+    const next = lecture ?? pending;
+    if (!next) return;
+    if (controller) {
+      // Its finished work is saved; the rest continues after this lecture.
+      if (lecture && current && current.movie === undefined) {
+        pending ??= current;
+        controller.abort();
+      }
+      return;
+    }
     if (deps.busy()) return arm(retry);
-    const next = pending;
-    pending = undefined;
+    if (next === lecture) lecture = undefined;
+    else pending = undefined;
+    current = next;
+    const movie = next.movie;
     controller = new AbortController();
     patch({
       running: true,
       course: next.course,
+      movie,
       error: "",
-      progress: "Checking Study for finished lectures…",
+      progress: movie
+        ? "Preparing the transcript of the lecture that is playing…"
+        : "Checking Study for finished lectures…",
     });
     try {
       await deps.task(
-        { kind: "follow", course: next.course, run: next.run },
+        next.movie
+          ? { kind: "lecture", movie: next.movie, run: next.run }
+          : { kind: "follow", course: next.course, run: next.run },
         controller.signal,
         (progress) => {
           if (progress) patch({ progress });
@@ -101,11 +131,16 @@ export function createFollower(deps: FollowDeps) {
             : "Transcripts could not be saved.",
       });
       // Another task took the collector slot first; try again later.
-      if (!aborted && deps.busy()) pending ??= next;
+      if (!aborted && deps.busy()) {
+        if (next.movie !== undefined) lecture ??= next;
+        else pending ??= next;
+      }
     } finally {
       controller = undefined;
+      current = undefined;
     }
-    if (pending) arm(delay);
+    if (lecture) arm(0);
+    else if (pending) arm(delay);
   }
 
   return {
@@ -116,15 +151,32 @@ export function createFollower(deps: FollowDeps) {
       };
     },
     state: () => state,
-    /** Watch a run's saved checkpoint; a new completion schedules a pass. */
+    /** Watch a run's checkpoint: a lecture that starts playing and a new
+     * completion each schedule a pass. */
     observe(record: RunRecord | undefined, enabled: boolean) {
       if (!record) return;
       const before = seen.get(record.id);
       const completed = record.checkpoint.completed;
       seen.set(record.id, Math.max(before ?? completed, completed));
-      if (!enabled || before === undefined || completed <= before) return;
       const course = record.plan.course.split("/").pop() ?? "";
-      if (!/^\d+$/.test(course)) return;
+      if (!enabled || !/^\d+$/.test(course)) return;
+      if (lecture?.run === record.id && record.status !== "running") {
+        // Paused before its pass started: the resumed video schedules it.
+        playing.delete(record.id);
+        lecture = undefined;
+      }
+      const movie = record.checkpoint.materialUrl;
+      if (
+        record.status === "running" &&
+        record.checkpoint.phase === "playing" &&
+        /\/movie\/\d+$/.test(movie) &&
+        playing.get(record.id) !== movie
+      ) {
+        playing.set(record.id, movie);
+        lecture = { course, run: record.id, movie };
+        arm(lead);
+      }
+      if (before === undefined || completed <= before) return;
       // The latest run owns the next pass; a second course replaces the first
       // only when the first has not started (its lectures are collected on its
       // next completion or from Archive).
@@ -134,17 +186,49 @@ export function createFollower(deps: FollowDeps) {
           ? record.id
           : undefined,
       };
-      arm(delay);
+      if (!lecture) arm(delay);
     },
     /** Collect now, for an explicit retry. */
     request(course: string, run?: string) {
       pending = { course, run };
       arm(0);
     },
+    /**
+     * A quiz needs the lecture this run just played. If its pass is running,
+     * wait for it to end, well or not; true when there was one to wait for.
+     */
+    async settle(
+      run: string,
+      signal: AbortSignal,
+      progress: (message: string) => void,
+    ) {
+      const mine = controller;
+      if (
+        !mine ||
+        !current ||
+        !current.movie ||
+        current.run !== run ||
+        current.movie !== playing.get(run)
+      )
+        return false;
+      // The quiz comes first; the next completion schedules the course again.
+      lecture = pending = undefined;
+      while (controller === mine) {
+        progress(state.progress);
+        await new Promise((r) => setTimeout(r, 200));
+        signal.throwIfAborted();
+      }
+      return true;
+    },
     /** Stop the running pass and drop scheduled ones for this course. */
     async stop(course?: string) {
       if (!course || pending?.course === course) pending = undefined;
-      if (!pending && timer) {
+      if (!course || lecture?.course === course) {
+        // Not started: turning transcripts on again may still collect it.
+        if (lecture) playing.delete(lecture.run);
+        lecture = undefined;
+      }
+      if (!pending && !lecture && timer) {
         clearTimeout(timer);
         timer = undefined;
       }
@@ -159,8 +243,9 @@ export function createFollower(deps: FollowDeps) {
     reset() {
       if (timer) clearTimeout(timer);
       timer = undefined;
-      pending = undefined;
+      pending = lecture = undefined;
       seen.clear();
+      playing.clear();
       state = { running: false, progress: "", error: "" };
     },
   };

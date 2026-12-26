@@ -211,7 +211,16 @@ export async function discoverCourse(
     keepVideo: false,
   };
 }
-export async function movieSources(item: ArchiveItem, signal: AbortSignal) {
+/**
+ * A video's files and materials. Study must have marked it as watched, except
+ * for the lecture that a Study run is playing at this moment (`playing`),
+ * which Study has already opened to the student.
+ */
+export async function movieSources(
+  item: ArchiveItem,
+  signal: AbortSignal,
+  playing = false,
+) {
   const raw = await json(
     api(item.courseId, `/chapters/${item.chapterId}/movies/${item.materialId}`),
     signal,
@@ -240,7 +249,12 @@ export async function movieSources(item: ArchiveItem, signal: AbortSignal) {
         .default([]),
     })
     .parse(raw);
-  if (!m.permissions.section_use.active || m.progress_status !== "passed")
+  if (playing && !m.permissions.section_use.active)
+    throw new Error("Study does not give access to this video.");
+  if (
+    !playing &&
+    (!m.permissions.section_use.active || m.progress_status !== "passed")
+  )
     throw new Error(
       "Study no longer marks this video as accessible and completed.",
     );
@@ -320,7 +334,17 @@ export async function precedingLecture(
     throw new Error(
       "The preceding lecture is not marked accessible and watched by Study. Finish it before resuming.",
     );
-  const item: ArchiveItem = {
+  return lectureItem(courseId, chapter, movie, index);
+}
+
+function lectureItem(
+  courseId: string,
+  chapter: z.infer<typeof detailsSchema>["chapter"],
+  movie: z.infer<typeof sectionSchema>,
+  index: number,
+): ArchiveItem {
+  const chapterId = chapter.id;
+  return {
     id: archiveItemId(courseId, chapterId, movie.id, "audio"),
     courseId,
     chapterId,
@@ -337,7 +361,24 @@ export async function precedingLecture(
     text: "",
     files: [],
   };
-  return item;
+}
+
+/** The lecture at this address, whether or not it was watched to its end. */
+export async function lectureAt(materialUrl: string, signal: AbortSignal) {
+  const match = materialUrl.match(
+    /^\/courses\/(\d+)\/chapters\/(\d+)\/movie\/(\d+)$/,
+  );
+  if (!match) throw new Error("Cannot identify the lecture that is playing.");
+  const [, courseId, chapterId, movieId] = match;
+  const { chapter } = detailsSchema.parse(
+    await json(api(courseId, `/chapters/${chapterId}`), signal),
+  );
+  const index = chapter.sections.findIndex(
+    (s) => s.id === movieId && s.resource_type === "movie",
+  );
+  if (chapter.id !== chapterId || index < 0)
+    throw new Error("Study does not list the lecture that is playing.");
+  return lectureItem(courseId, chapter, chapter.sections[index], index);
 }
 
 /** Re-resolve material URLs in the private runtime instead of saving signed addresses. */

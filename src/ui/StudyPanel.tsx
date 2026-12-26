@@ -425,8 +425,9 @@ export function RunTranscripts() {
         <span>
           Save transcripts as you go
           <span className="small muted">
-            Each finished lecture is transcribed on this computer and saved to
-            Library. The first one downloads about 1&nbsp;GB of speech models.
+            Each lecture is transcribed on this computer while it plays, so its
+            text is usually ready before the quiz, and saved to Library. The
+            first one downloads about 1&nbsp;GB of speech models.
           </span>
         </span>
       </label>

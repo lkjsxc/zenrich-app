@@ -302,6 +302,88 @@ describe("starting a lecture video", () => {
     expect(f.made[0].seeks).toEqual([]);
     done(f);
   });
+  it("says the video is playing once it plays, also in the saved run", async () => {
+    const f = lecture({ readyAfter: 5000, length: 60 });
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.runner.record!.checkpoint.message).toBe("Loading the video…");
+    await vi.advanceTimersByTimeAsync(10000);
+    // Shown live, and what every other view reads from the saved run.
+    expect(f.runner.record!.checkpoint.message).toMatch(
+      /^Playing the video at normal speed · 0:0\d$/,
+    );
+    expect(f.saved().checkpoint).toMatchObject({
+      phase: "playing",
+      message: "Playing the video at normal speed.",
+    });
+    await finish(f.runner, run);
+    done(f);
+  });
+  it("resumes a paused video in place without going back to the list", async () => {
+    const f = lecture({ length: 20 });
+    const first = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(8000);
+    f.runner.pause();
+    await first;
+    const at = f.made[0].video.currentTime;
+    expect(at).toBeGreaterThan(0);
+    const paused = structuredClone(f.runner.record!);
+    expect(paused.checkpoint.materialUrl).toBe("/courses/1/chapters/1/movie/1");
+    const again = f.runner.run(paused, true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.close).not.toHaveBeenCalled();
+    expect(f.made[0].video.paused).toBe(false);
+    expect(f.made[0].video.currentTime).toBeGreaterThan(at);
+    await finish(f.runner, again);
+    expect(f.open).toHaveBeenCalledOnce();
+    expect(f.navigate).not.toHaveBeenCalled();
+    expect(f.made[0].seeks).toEqual([]);
+    done(f);
+  });
+  it.each(["the video", "only the list"])(
+    "goes straight to the saved video from another chapter when Study shows %s",
+    async (shown) => {
+      const f = lecture({});
+      Object.assign(f.record.checkpoint, {
+        phase: "playing",
+        materialUrl: "/courses/1/chapters/1/movie/1",
+      });
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/3",
+      });
+      f.navigate.mockImplementation(() => {});
+      await finish(f.runner, f.runner.run(f.record, true));
+      expect(f.navigate).toHaveBeenCalledExactlyOnceWith(
+        "/courses/1/chapters/1/movie/1",
+      );
+      if (shown === "the video") {
+        f.open.getMockImplementation()!({} as never, 0);
+        f.open.mockClear();
+      } else
+        f.d.reconfigure({
+          url: "https://www.nnn.ed.nico/courses/1/chapters/1",
+        });
+      await finish(f.runner, f.runner.run(f.saved()));
+      expect(f.navigate).toHaveBeenCalledOnce();
+      expect(f.open).toHaveBeenCalledTimes(shown === "the video" ? 0 : 1);
+      done(f);
+    },
+  );
+  it("opens the chapter when the saved video's own page stays empty", async () => {
+    const f = lecture({});
+    Object.assign(f.record.checkpoint, {
+      phase: "playing",
+      materialUrl: "/courses/1/chapters/1/movie/1",
+    });
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/1",
+    });
+    await finish(f.runner, f.runner.run(f.record, true));
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
+    await finish(f.runner, f.runner.run(f.saved()));
+    expect(f.open).toHaveBeenCalledOnce();
+    done(f);
+  });
   it("asks again when the player refuses the first play", async () => {
     const f = lecture({ refusals: 2 });
     await finish(f.runner, f.runner.run(f.record));
@@ -327,7 +409,9 @@ describe("starting a lecture video", () => {
     await vi.advanceTimersByTimeAsync(700);
     f.made[0].video.currentTime = 0.1;
     await vi.advanceTimersByTimeAsync(3000);
-    expect(f.runner.record!.checkpoint.message).toContain("Waiting for the");
+    expect(f.runner.record!.checkpoint.message).toMatch(
+      /has not started moving|Starting the video/,
+    );
     await finish(f.runner, run);
     done(f);
   });
@@ -1565,9 +1649,6 @@ describe("course continuation and checkpoints", () => {
     });
     // Study finishes saving the choice meanwhile.
     await vi.advanceTimersByTimeAsync(20000);
-    // Resume closes and reopens the quiz, except while a submission is open.
-    if (phase === "prepared")
-      f.d.window.document.querySelector('[role="dialog"]')!.remove();
     options.savedChoice = 1;
     return {
       ...f,
