@@ -390,7 +390,7 @@ export class CourseRunner {
       );
     };
     const tried = () =>
-      `Tried ${c.wrong?.answers.length} different ${c.wrong?.answers.length === 1 ? "answer" : "answers"}.`;
+      `${c.wrong?.answers.length}通りの答えを試しましたが、合格しませんでした。`;
     /**
      * Study's result is not a pass. Remember the wrong answer, then open the
      * quiz again through Study's own control and let the main loop answer it
@@ -404,7 +404,10 @@ export class CourseRunner {
       if (quiz && answer) {
         // Only single-choice quizzes have a different answer to pick.
         if (!quiz.questions.every(guessable))
-          return passOver(url, "Written and checkbox answers are not retried.");
+          return passOver(
+            url,
+            "記述式や複数選択の問題は、自動では解き直しません。",
+          );
         c.wrong.answers.push(chosenOptions(quiz, answer));
         // Saved before anything else, so no resume can repeat this answer.
         c.answer = null;
@@ -453,7 +456,7 @@ export class CourseRunner {
         .join(" / ");
       await passOver(
         url,
-        `Study did not open the quiz again${offered ? ` (its buttons: ${offered.slice(0, 300)})` : ""}.`,
+        `ZEN Studyで問題をもう一度開けませんでした${offered ? `（表示されたボタン: ${offered.slice(0, 300)}）` : ""}。`,
       );
     };
     const navigate = async (

@@ -618,9 +618,13 @@ describe("retrying a wrong quiz answer", () => {
     vi.spyOn(f.dom, "apply").mockImplementation((_, s) => {
       picked = s.answers[0].text || shown[s.answers[0].choices[0] - 1];
     });
-    const again = {} as HTMLElement;
-    vi.spyOn(f.dom, "retryButton").mockImplementation(() =>
-      how.control === false ? null : again,
+    // Study's own button; the real retryButton() has to recognize it.
+    const again = f.d.window.document.createElement("button");
+    again.textContent = "再受講する";
+    again.getClientRects = () => [{}] as unknown as DOMRectList;
+    f.d.window.document.body.append(again);
+    vi.spyOn(f.dom, "resultControls").mockImplementation(() =>
+      how.control === false ? [] : [again],
     );
     f.submit.mockImplementation((button) => {
       if (button === again) return show();
@@ -660,7 +664,7 @@ describe("retrying a wrong quiz answer", () => {
     expect(f.sent).toEqual(["b", "a", "c", "d", "e", "f"]);
     expect(f.saved().status).toBe("done");
     expect(f.saved().checkpoint.notices).toMatchObject([
-      { failed: true, detail: expect.stringContaining("Tried 6 different") },
+      { failed: true, detail: expect.stringContaining("6通りの答え") },
     ]);
     f.d.window.close();
   });
@@ -670,7 +674,7 @@ describe("retrying a wrong quiz answer", () => {
     expect(f.sent).toEqual(["b"]);
     expect(f.saved().status).toBe("done");
     expect(f.saved().checkpoint.notices).toMatchObject([
-      { failed: true, detail: expect.stringContaining("did not open") },
+      { failed: true, detail: expect.stringContaining("もう一度開けません") },
     ]);
     f.d.window.close();
   });

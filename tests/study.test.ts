@@ -169,6 +169,53 @@ describe("Study DOM boundary", () => {
       result.window.close();
     },
   );
+  it("waits for the new result while the question still shows the old one", () => {
+    const d = page(),
+      frame = page(),
+      adapter = new StudyDOM(d.window.document);
+    const plan = createPlan(d.window.document, 0);
+    d.window.document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3></div>',
+    );
+    frame.reconfigure({
+      url: "https://www.nnn.ed.nico/contents/courses/1/chapters/2/exercises/1/result",
+    });
+    vi.spyOn(adapter, "documents").mockReturnValue([
+      d.window.document,
+      frame.window.document,
+    ]);
+    const body = frame.window.document.body;
+    const log = (name: string, result: string) =>
+      `<li class="test-log"><p>${name} ${result} 2026年12月26日(土)</p></li>`;
+    const old = log("初回", "不合格 (点数 0/1)");
+    // The address is already the result's, the page still the question's.
+    for (const button of [
+      '<button disabled><span class="loading-dots"><span class="loading-dot"></span></span></button>',
+      "<button>答え合わせ</button>",
+    ]) {
+      body.innerHTML = `<div class="test-logs"><ul>${old}</ul></div><section class="exercise">2 + 2?</section><footer class="footer"><div class="evaluate-button">${button}</div></footer>`;
+      expect(adapter.observe(plan)).toEqual({ kind: "loading" });
+    }
+    body.innerHTML = `<div class="test-logs"><ul>${old}${log("前回", "合格 (点数 1/1)")}</ul></div><div class="answered"><section class="exercise">2 + 2?</section></div><footer class="footer"><div class="evaluate-button"><button>再受講する</button></div></footer>`;
+    expect(adapter.observe(plan)).toEqual({ kind: "result", passed: true });
+    d.window.close();
+    frame.window.close();
+  });
+  it("stops with the reason at a question with audio choices", () => {
+    const d = page(),
+      adapter = new StudyDOM(d.window.document);
+    const plan = createPlan(d.window.document, 0);
+    d.window.document.body.insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">Listen.</div><ul><li class="exercise-item"><div class="question">Choose one</div><div class="choice-options choice-options--audio" role="radiogroup"><div role="radio" aria-checked="false">音声1</div></div></li></ul></section><button disabled>答え合わせ</button></div>',
+    );
+    expect(adapter.observe(plan)).toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("音声を聞いて選ぶ問題"),
+    });
+    d.window.close();
+  });
   it("finds Study's one retry control, and explains when there is none", () => {
     const d = page(),
       result = page(),
@@ -186,6 +233,7 @@ describe("Study DOM boundary", () => {
       return adapter.retryButton()?.textContent ?? null;
     };
     for (const label of [
+      "再受講する",
       "もう一度挑戦する",
       "再挑戦",
       "やり直す",
@@ -201,6 +249,12 @@ describe("Study DOM boundary", () => {
     expect(
       found("<button>再挑戦</button><button>やり直す</button>"),
     ).toBeNull();
+    // Known by its place in Study's result footer, whatever its wording.
+    const footer = (label: string) =>
+      `<footer class="footer"><div class="evaluate-button"><button class="u-button type-primary-light">${label}</button></div></footer>`;
+    expect(found(footer("再受講する"))).toBe("再受講する");
+    expect(found(footer("問題に戻る"))).toBe("問題に戻る");
+    expect(found(footer("解説を見る"))).toBeNull();
     expect(found("<button>次へ</button>")).toBeNull();
     expect(adapter.resultControls().map((e) => e.textContent)).toEqual([
       "次へ",

@@ -412,6 +412,19 @@ export class StudyDOM {
       if (doc !== this.doc && /\/result(?:\/|$)/.test(doc.location.pathname)) {
         const text = renderedText(doc.body);
         if (!text) return { kind: "loading" };
+        // Study changes the address before it draws the result. Until then the
+        // question is still shown, and above it the previous attempt's result,
+        // which must not be read as this one's. Its button shows dots while
+        // an answer is being sent.
+        if (
+          [...doc.querySelectorAll<HTMLElement>("button, .loading-dots")].some(
+            (el) =>
+              visible(el) &&
+              (el.matches(".loading-dots") ||
+                normalized(el.innerText) === "答え合わせ"),
+          )
+        )
+          return { kind: "loading" };
         // The result page shows both the first and latest attempt. An old
         // failure must not mask a later pass, and explanation prose must not
         // decide completion. Read only the labeled, rendered summary rows.
@@ -474,6 +487,13 @@ export class StudyDOM {
               kind: "blocked",
               reason:
                 "自動で答えられない記述式の問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
+            };
+          // Audio choices are drawn without inputs.
+          if (item.querySelector('[role="radio"]:not(input)'))
+            return {
+              kind: "blocked",
+              reason:
+                "音声を聞いて選ぶ問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
             };
           const fields = [
             ...item.querySelectorAll<HTMLInputElement>(
@@ -674,17 +694,19 @@ export class StudyDOM {
     return null;
   }
   /**
-   * Study's own control for taking a quiz again, on its result page. Its exact
-   * wording has not been observed, so it is recognized by meaning and only
-   * when exactly one enabled control matches.
+   * Study's own control for taking a quiz again, on its result page:
+   * 「再受講する」, the only button in the result's footer (observed 2026-12-26).
+   * That place or a similar wording is enough, should Study rename it, but
+   * only when exactly one enabled control matches.
    */
   retryButton(): HTMLElement | null {
     const found = this.resultControls().filter(
       (el) =>
         enabled(el) &&
-        /もう(?:一|1|１)度|もう(?:一|1|１)回|再挑戦|再チャレンジ|リトライ|再受験|再テスト|再解答|(?:やり|解き|とき|受け)(?:直|なお)/.test(
-          controlName(el),
-        ) &&
+        (!!el.closest(".evaluate-button") ||
+          /もう(?:一|1|１)度|もう(?:一|1|１)回|再受講|再挑戦|再チャレンジ|リトライ|再受験|再テスト|再解答|(?:やり|解き|とき|受け)(?:直|なお)/.test(
+            controlName(el),
+          )) &&
         !/動画|視聴|再生|レポート|試験|解説|教材|資料|講義|授業|学習|見る|読む|聞く/.test(
           controlName(el),
         ),

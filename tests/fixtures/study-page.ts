@@ -72,7 +72,8 @@ function open(index: number) {
       const quiz = quizzes[title];
       let first = "";
       const ask = () => {
-        doc.body.innerHTML = `<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+        // The question shows the earlier attempts above it, as Study does.
+        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
         const submit = doc.querySelector("button")!;
         const statement = doc.querySelector(".statement")!;
         doc.querySelector("section")!.addEventListener("change", () => {
@@ -111,7 +112,7 @@ function open(index: number) {
           const outcome = `${correct ? "合格" : "不合格"} (点数 ${correct ? 1 : 0}/1)`;
           const latest = first ? `<li>前回 ${outcome}</li>` : "";
           first ||= outcome;
-          doc.body.innerHTML = `<ul><li>初回 ${first}</li>${latest}</ul><p>Expected answer: ${Number(quiz.correct) + 2}</p>${correct ? "" : "<button>もう一度挑戦する</button>"}`;
+          doc.body.innerHTML = `<ul><li>初回 ${first}</li>${latest}</ul><p>Expected answer: ${Number(quiz.correct) + 2}</p>${correct ? "" : "<footer class='footer'><div class='evaluate-button'><button>再受講する</button></div></footer>"}`;
           const again = doc.querySelector("button");
           if (again)
             again.onclick = () => {
