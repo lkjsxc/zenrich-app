@@ -52,6 +52,7 @@ const SOLVED_BADGE =
   '.shoumon-badge[data-testid="shoumon-badge-solved"] > img.shoumon-badge__img[alt=""]';
 const FIGURE = "img, svg, canvas";
 const UNNAMED_FIGURE = "[図]";
+const RAISED = "sup, sub";
 // Study typesets formulas with MathJax 2 (CommonHTML), observed 2026-12-26: an
 // empty preview, the drawn formula in a frame, then a script holding its TeX.
 const FORMULA = 'script[type^="math/tex"]';
@@ -90,6 +91,9 @@ function sourceText(root: Element) {
       out += name ? ` [図: ${name}] ` : ` ${UNNAMED_FIGURE} `;
       return;
     }
+    // Without its mark 2<sup>5</sup> would read as 25.
+    const raised = el.matches(RAISED);
+    if (raised) out += el.tagName === "SUP" ? "^{" : "_{";
     const block =
       el.tagName === "BR" || !/^(inline|contents|$)/.test(style.display);
     if (block) out += "\n";
@@ -98,6 +102,7 @@ function sourceText(root: Element) {
         if (style.visibility !== "hidden") out += node.nodeValue;
       } else if (node.nodeType === 1) walk(node as Element);
     if (block) out += "\n";
+    if (raised) out += "}";
   };
   walk(root);
   return normalized(out);
@@ -106,10 +111,11 @@ const figures = (section: Element) =>
   [...section.querySelectorAll(FIGURE)].filter(
     (el) => !el.matches(SOLVED_BADGE) && !el.closest(DRAWN_FORMULA),
   );
-/** Text as shown in an exercise. One without formulas or figures reads as before. */
+/** Text as shown in an exercise. Plain text without any markup above reads as before. */
 function exerciseText(section: Element, el: Element | null) {
   if (!el) return "";
-  return section.querySelector(FORMULA) || figures(section).length
+  return section.querySelector(`${FORMULA}, ${RAISED}`) ||
+    figures(section).length
     ? sourceText(el)
     : normalized((el as HTMLElement).innerText ?? "");
 }

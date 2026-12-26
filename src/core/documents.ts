@@ -243,7 +243,26 @@ export async function extractDocument(
             throw new Error(
               "This document includes images. Enable OCR to read the complete material.",
             );
-          return recognize(image, label);
+          if (!/\.gif$/i.test(image.name)) return recognize(image, label);
+          // Like a GIF on its own: draw the first frame, and say so.
+          const frame = await createImageBitmap(image);
+          const canvas = document.createElement("canvas");
+          canvas.width = frame.width;
+          canvas.height = frame.height;
+          try {
+            const ctx = canvas.getContext("2d")!;
+            ctx.fillStyle = "white";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(frame, 0, 0);
+            const text = (await recognize(canvas, label)).trim();
+            return text &&
+              animatedGif(new Uint8Array(await image.arrayBuffer()))
+              ? `[Animated picture: only its first frame was read.]\n\n${text}`
+              : text;
+          } finally {
+            frame.close();
+            canvas.width = canvas.height = 0;
+          }
         },
       });
     } else if (format === "html") {

@@ -37,6 +37,8 @@ vi.mock("pdfjs-dist", () => ({
     }),
   }),
 }));
+import { JSDOM } from "jsdom";
+import { strToU8, zipSync } from "fflate";
 import { extractDocument, importDocument } from "../src/core/documents";
 import { db } from "../src/core/db";
 beforeEach(async () => {
@@ -110,6 +112,33 @@ describe("local document extraction", () => {
     expect(n.body).toContain("日本語の資料");
     const gif = await importDocument(new File(["GIF89a"], "figure.gif"));
     expect(gif.body).toContain("日本語の資料");
+  });
+  it("reads a GIF inside a Word handout like one on its own", async () => {
+    vi.stubGlobal("DOMParser", new JSDOM().window.DOMParser);
+    vi.stubGlobal("createImageBitmap", async () => ({
+      width: 100,
+      height: 100,
+      close() {},
+    }));
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        getContext: () => ({ fillRect() {}, drawImage() {} }),
+      }),
+    });
+    const file = zipSync({
+      "word/document.xml": strToU8(
+        '<w:document xmlns:w="word"><w:p><w:r><w:t>講義の本文</w:t></w:r></w:p></w:document>',
+      ),
+      "word/_rels/document.xml.rels": strToU8(
+        '<Relationships><Relationship Id="r1" Type="x/image" Target="media/image1.gif"/></Relationships>',
+      ),
+      "word/media/image1.gif": strToU8("GIF89a"),
+    });
+    const body = await extractDocument(
+      new File([new Uint8Array(file)], "handout.docx"),
+    );
+    expect(body).toContain("講義の本文");
+    expect(body).toContain("日本語の資料");
   });
   it("retains subtitle contents and rejects unsupported formats", async () => {
     const n = await importDocument(

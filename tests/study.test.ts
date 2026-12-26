@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import {
+  nextSolution,
   quizSchema,
   validateSolution,
   type Quiz,
@@ -486,6 +487,37 @@ describe("Study DOM boundary", () => {
       kind: "blocked",
       reason: expect.stringContaining("数式を文字として読み取れない"),
     });
+    d.window.close();
+  });
+  it("keeps powers and indices of HTML choices apart from plain numbers", () => {
+    const labels = ["2<sup>5</sup>", "25", "a<sub>1</sub>", "10"];
+    const { d, doc, adapter, plan } = exercise(
+      `<section class="exercise"><div class="statement">2<sup>3</sup> × 2<sup>2</sup> はどれか。</div><ul><li class="exercise-item"><div class="question">【選択肢】</div>${labels.map((l) => `<label>${l}</label>`).join("")}</li></ul></section>`,
+    );
+    for (const label of doc.querySelectorAll("label")) {
+      const radio = doc.createElement("input");
+      radio.type = "radio";
+      radio.name = "q";
+      label.prepend(radio);
+    }
+    const o = adapter.observe(plan);
+    if (o.kind !== "quiz") throw new Error(`Expected quiz: ${o.kind}`);
+    expect(o.quiz.statement).toBe("2^{3} × 2^{2} はどれか。");
+    expect(o.quiz.questions[0].options).toEqual(["2^{5}", "25", "a_{1}", "10"]);
+    // 25 was wrong; 2^5 is still another answer to try.
+    expect(nextSolution(o.quiz, [["25"]])?.answers[0].choices).toEqual([1]);
+    // Study folds the other choices away.
+    adapter.apply(o, {
+      ...solution,
+      answers: [{ id: "q1", choices: [1], text: "" }],
+    });
+    doc.querySelectorAll("label").forEach((el, i) => i && el.remove());
+    expect(
+      adapter.answered(o.quiz, {
+        ...solution,
+        answers: [{ id: "q1", choices: [1], text: "" }],
+      }),
+    ).not.toBeNull();
     d.window.close();
   });
   it("answers beside a figure only by picking among readable choices", () => {

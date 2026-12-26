@@ -1,4 +1,5 @@
 import { unzipSync } from "fflate";
+import { IMAGE_EXTENSION } from "./document-formats";
 
 type Options = {
   signal: AbortSignal;
@@ -149,7 +150,7 @@ export async function extractOffice(
     if (visited.has(path)) return;
     visited.add(path);
     if (!files[path]) throw new Error(`Missing embedded image: ${path}.`);
-    if (!/\.(png|jpe?g|webp|bmp)$/i.test(path))
+    if (!IMAGE_EXTENSION.test(path.split(".").pop()!.toLowerCase()))
       throw new Error(
         `Unsupported embedded image (${path}). Export a PDF copy so all content can be read.`,
       );
