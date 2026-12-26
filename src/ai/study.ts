@@ -431,6 +431,14 @@ export function fallbackSolution(
   );
 }
 
+/** Figures the quiz marks, wherever it shows them. */
+const figureMarks = (quiz: Quiz) =>
+  [quiz.statement, ...quiz.questions.flatMap((q) => [q.text, ...q.options])]
+    .join("\n")
+    .match(/\[図(?:: [^\]]*| [0-9a-f]{8})?\]/g)?.length ?? 0;
+const UNSEEN_FIGURE =
+  "図の中身を見ないと答えられない問題のため、止めました。ページで答えてから「Resume saved run」を押してください。このパソコンのAIに図を見せるには、「Settings → AI and transcription」の「Add picture reading」を使います。";
+
 /** Whether to ask once more without pictures: the model may not take any. */
 const refusesPictures = (error: unknown) =>
   !(error instanceof ProviderError) ||
@@ -450,6 +458,10 @@ export async function solveQuiz(
     throw new Error(
       "Question and notes exceed the source budget. Increase it in Settings or select fewer notes.",
     );
+  // A written or checkbox answer to a figure nobody saw would be made up, and
+  // the bundled model calls made-up answers certain.
+  if (!quiz.questions.every(guessable) && figureMarks(quiz) > pictures.length)
+    throw new QuizAnswerError(UNSEEN_FIGURE, [], "stopped");
   const ask = (schema?: object) =>
     generate(
       p,
@@ -479,11 +491,13 @@ export async function solveQuiz(
   // The bundled model is often certain of what it misreads in a picture
   // (measured 2026-12-27: 18 of 54 such answers were wrong).
   const checked = (solution: Solution): Solution =>
-    pictures.length &&
-    isLocalProvider(p) &&
-    solution.certain &&
-    quiz.questions.every(guessable)
-      ? { ...solution, certain: false, basis: "unsure" }
+    pictures.length && isLocalProvider(p) && solution.certain
+      ? {
+          ...solution,
+          // Only a single choice may be sent without being certain.
+          certain: !quiz.questions.every(guessable),
+          basis: "unsure",
+        }
       : solution;
   try {
     return checked(readSolution(parseReply(first), quiz));

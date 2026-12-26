@@ -522,7 +522,7 @@ describe("Study DOM boundary", () => {
     ).not.toBeNull();
     d.window.close();
   });
-  it("answers beside a figure only by picking among readable choices", () => {
+  it("reads a question beside a figure unless its choices cannot be told apart", () => {
     const see = (statement: string, fields: string) => {
       const { d, doc, adapter, plan } = exercise(
         `<section class="exercise"><div class="statement">${statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div>${fields}</li></ul></section>`,
@@ -551,15 +551,24 @@ describe("Study DOM boundary", () => {
     expect(
       see('どれか。<img alt="回路図" src="a.png">', radios("1", "2")).seen,
     ).toMatchObject({ quiz: { statement: "どれか。 [図: 回路図]" } });
-    for (const [statement, fields] of [
-      // Pictures without a lasting address cannot be told apart.
-      ["どれか。", radios("<canvas></canvas>", '<img src="blob:x">')],
-      [figure, '<input type="text"/>'],
-      [figure, '<label><input type="checkbox"/>1</label>'],
+    // Pictures without a lasting address cannot be told apart.
+    expect(
+      see("どれか。", radios("<canvas></canvas>", '<img src="blob:x">')).seen,
+    ).toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("図の中身を見ないと"),
+    });
+    // Whether these can be answered depends on the AI: solveQuiz decides.
+    for (const fields of [
+      '<input type="text"/>',
+      '<label><input type="checkbox"/>1</label>',
     ])
-      expect(see(statement, fields).seen).toMatchObject({
-        kind: "blocked",
-        reason: expect.stringContaining("図の中身を見ないと"),
+      expect(
+        see('<img src="https://cdn.example/a.png">', fields).seen,
+      ).toMatchObject({
+        kind: "quiz",
+        quiz: { statement: "[図]" },
+        pictures: [{ at: "statement", url: "https://cdn.example/a.png" }],
       });
   });
   it("tries choices that are only pictures one after another", () => {

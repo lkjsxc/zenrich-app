@@ -673,17 +673,13 @@ export class StudyDOM {
           });
           inputs.push(fields);
         }
-        // The AI is told where a figure is, but cannot see it. That is enough to
-        // pick one of several choices that can be told apart, also when they
-        // are pictures (a wrong pick is tried again; owner, 2026-12-21: 4択
-        // should not stop the run), and for nothing else.
-        // Study folds the other choices away after a pick, so one may be left.
+        // One of several choices that can be told apart is picked even by an
+        // AI that cannot see (a wrong pick is tried again; owner, 2026-12-21:
+        // 4択 should not stop the run). solveQuiz refuses any other question
+        // whose figures it cannot show to the AI.
         if (
-          figures(section).length &&
-          !questions.every(
-            (q) =>
-              q.kind === "single" &&
-              !q.options.some((option) => option.includes(UNNAMED_FIGURE)),
+          questions.some((q) =>
+            q.options.some((option) => option.includes(UNNAMED_FIGURE)),
           )
         )
           return {

@@ -162,8 +162,9 @@ const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promis
 /// video through the official player. At the short quiz the private
 /// collector prepares the lecture, local AI (a stand-in that answers only
 /// from the lecture text: quiz_helper.py) answers, and the runner checks the
-/// answer once on the synthetic page; the run then finishes. When local AI
-/// always fails, an extra quiz comes first and the fallback pick gets it wrong:
+/// answer once on the synthetic page. A written question about a figure follows,
+/// then the run finishes. When local AI always fails, another quiz with choices
+/// comes first instead and the fallback pick gets it wrong:
 /// the run tries each other choice once until the page accepts one. The page world
 /// tampers with play() and querySelectorAll and never sees the runner. The
 /// player is stuck twice: the run reloads the page, then pauses and plays. It is
@@ -197,7 +198,7 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         format!("study panel: {e} {shown:?}")
     })?;
     let failing = std::env::var("ZENRICH_FIXTURE_AI").as_deref() == Ok("fail");
-    let quizzes = if failing { 2 } else { 1 };
+    let quizzes = 2;
     if listed != quizzes + 1 {
         return Err(format!("study panel materials: {listed}"));
     }
@@ -227,12 +228,12 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     // The stand-in answers only the retry with an answer schema. When it
     // always fails, both questions get a fallback pick. The first is wrong and
     // its right choice is the last one: four submissions, then the other quiz.
-    let submissions = if failing { 5 } else { 1 };
+    let submissions = if failing { 5 } else { 2 };
     let notices = if failing {
         serde_json::json!(["guess", "guess"])
     } else {
-        // Local AI looked at a picture, so its answer is one to check.
-        serde_json::json!(["unsure"])
+        // Local AI looked at pictures, so its answers are ones to check.
+        serde_json::json!(["unsure", "unsure"])
     };
     if runs.as_array().map(Vec::len) != Some(1)
         || run["status"] != "done"

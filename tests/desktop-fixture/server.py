@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 LECTURE = os.environ.get('ZENRICH_FIXTURE_LECTURE')
 # With no AI, the fallback pick gets this extra quiz wrong: the run must try
 # the other choices, then go on to the ordinary quiz after it.
-MISLEADING = os.environ.get('ZENRICH_FIXTURE_AI') == 'fail'
+PRACTICES = (["Misleading practice", "Four-choice practice"] if os.environ.get('ZENRICH_FIXTURE_AI') == 'fail'
+             else ["Four-choice practice", "Written practice"])
 
 
 class LoopbackServer(ThreadingHTTPServer):
@@ -89,10 +90,9 @@ def chapter():
     page = '<script src="/companion/study-page.js"></script>'
     html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON + STUCK)
     assert page in html, "synthetic Study page changed"
-    if MISLEADING:
-        row = '<li><button>Four-choice practice</button></li>'
-        assert row in html, "synthetic Study page changed"
-        html = html.replace(row, '<li><button>Misleading practice</button></li>' + row)
+    row = '<li><button>Four-choice practice</button></li>'
+    assert row in html, "synthetic Study page changed"
+    html = html.replace(row, ''.join(f'<li><button>{title}</button></li>' for title in PRACTICES))
     return html.encode()
 class Server(BaseHTTPRequestHandler):
     lecture_files = {"mp4": {
@@ -127,7 +127,7 @@ class Server(BaseHTTPRequestHandler):
                 data={"course":{"title":"Synthetic course","chapters":[{"id":7,"title":"Chapter one"}]}}
             elif path=="/v2/material/courses/1/chapters/2":
                 # The synthetic chapter page: a watched lecture, then its quiz.
-                data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},*[{"id":i,"title":title,"resource_type":"exercise"} for i, title in enumerate(["Misleading practice"] * MISLEADING + ["Four-choice practice"], 2)]]}}
+                data={"chapter":{"id":2,"title":"Synthetic chapter","outline":"","sections":[{"id":1,"title":"Short video","resource_type":"movie","passed":True,"content_available":True},*[{"id":i,"title":title,"resource_type":"exercise"} for i, title in enumerate(PRACTICES, 2)]]}}
             elif path=="/v2/material/courses/1/chapters/2/movies/1":
                 # The lecture's materials page lives on www and embeds an
                 # attachment on the CDN, as real Study references do.

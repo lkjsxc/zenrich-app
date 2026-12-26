@@ -2,11 +2,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Provider } from "../src/core/schema";
 import type { Picture } from "../src/ai/pictures";
 import { solveQuiz, type Quiz } from "../src/ai/study";
+import { generateLocal } from "../src/ai/local";
+import { localProvider } from "../src/ai/local-provider";
 import { providerRequest } from "../src/ai/providers";
 import { quizPictures } from "../src/study/quiz-pictures";
 import { readMaterial } from "../src/archive/source";
 
 vi.mock("../src/archive/source", () => ({ readMaterial: vi.fn() }));
+vi.mock("../src/ai/local", () => ({ generateLocal: vi.fn() }));
 afterEach(() => vi.unstubAllGlobals());
 
 const quiz: Quiz = {
@@ -113,6 +116,69 @@ it("keeps a refused key or a busy service as it is", async () => {
     ).rejects.toMatchObject({ status });
     expect(sent).toHaveLength(1);
   }
+});
+
+const written: Quiz = {
+  title: "Practice",
+  statement: "What does it show? [図]",
+  questions: [{ id: "q1", text: "", kind: "word", options: [] }],
+};
+const figure: Picture = { ...picture, at: "statement" };
+const said = (solution: object) => ({
+  choices: [{ message: { content: JSON.stringify(solution) } }],
+});
+const word = {
+  certain: true,
+  explanation: "x",
+  answers: [{ id: "q1", choices: [], text: "34" }],
+};
+
+it("answers a written question with a figure only when the AI saw it", async () => {
+  const p = provider("openai");
+  const unseen = {
+    reason: "stopped",
+    message: expect.stringContaining("図の中身を見ないと"),
+  };
+  let sent = answers();
+  await expect(solveQuiz(p, written, "", signal, "key")).rejects.toMatchObject(
+    unseen,
+  );
+  // One of two pictures could not be read.
+  const two = { ...written, statement: "Compare. [図: left] [図 0a1b2c3d]" };
+  await expect(
+    solveQuiz(p, two, "", signal, "key", [figure]),
+  ).rejects.toMatchObject(unseen);
+  expect(sent).toHaveLength(0);
+  sent = answers([200, said(word)]);
+  const solved = await solveQuiz(p, written, "", signal, "key", [figure]);
+  expect(solved).toMatchObject({ certain: true, answers: word.answers });
+  expect(solved.basis).toBeUndefined();
+  expect(sent).toHaveLength(1);
+  // A model that takes no pictures is not asked to answer without them.
+  sent = answers([404, {}]);
+  await expect(
+    solveQuiz(p, written, "", signal, "key", [figure]),
+  ).rejects.toMatchObject(unseen);
+  expect(sent).toHaveLength(1);
+});
+
+it("lists the bundled model's answers from pictures as answers to check", async () => {
+  vi.mocked(generateLocal).mockResolvedValueOnce(JSON.stringify(word));
+  expect(
+    await solveQuiz(localProvider, written, "", signal, undefined, [figure]),
+  ).toMatchObject({ certain: true, basis: "unsure", answers: word.answers });
+  const choice = { ...word, answers: [{ id: "q1", choices: [2], text: "" }] };
+  vi.mocked(generateLocal).mockResolvedValueOnce(JSON.stringify(choice));
+  expect(
+    await solveQuiz(localProvider, quiz, "", signal, undefined, [picture]),
+  ).toMatchObject({ certain: false, basis: "unsure", answers: choice.answers });
+  // One it does not stand behind is not submitted.
+  vi.mocked(generateLocal).mockResolvedValueOnce(
+    JSON.stringify({ ...word, certain: false }),
+  );
+  await expect(
+    solveQuiz(localProvider, written, "", signal, undefined, [figure]),
+  ).rejects.toMatchObject({ reason: "stopped" });
 });
 
 const sizes: number[][] = [];
