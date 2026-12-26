@@ -1,6 +1,6 @@
-# Zenrich 0.6.30
+# Zenrich 0.6.31
 
-Zenrich 0.6.30 is a desktop learning workspace for ZEN Study and ZEN Portal, independent of ZEN University. [This release](https://github.com/lkjsxc/zenrich-app/releases/latest) distributes desktop installers only.
+Zenrich 0.6.31 is a desktop learning workspace for ZEN Study and ZEN Portal, independent of ZEN University. [This release](https://github.com/lkjsxc/zenrich-app/releases/latest) distributes desktop installers only.
 
 ## Collect completed lectures and prepare a report prompt
 
