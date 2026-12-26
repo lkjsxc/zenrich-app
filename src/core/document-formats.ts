@@ -25,6 +25,7 @@ export const DOCUMENT_EXTENSIONS = [
   "webp",
   "bmp",
   "gif",
+  "svg",
   "txt",
   "md",
   "markdown",
@@ -46,10 +47,35 @@ export const DOCUMENT_LINK = new RegExp(
   "i",
 );
 /** A picture format this app reads, by extension. */
-export const IMAGE_EXTENSION = /^(png|jpe?g|webp|bmp|gif)$/;
+export const IMAGE_EXTENSION = /^(png|jpe?g|webp|bmp|gif|svg)$/;
 /** A picture embedded in a page as data. */
 export const INLINE_IMAGE =
-  /^data:image\/(png|jpeg|webp|bmp|gif);base64,[a-z0-9+/=\s]+$/i;
+  /^data:image\/(?:(?:png|jpeg|webp|bmp|gif);base64,[a-z0-9+/=\s]+|svg\+xml[^,]*,.+)$/is;
+/** Its bytes. The app's content policy does not let it fetch a data address. */
+export function inlineImage(url: string) {
+  const [, type, settings, data] = url.match(/^data:([^;,]+)([^,]*),(.*)$/s)!;
+  // Like a browser, keep a stray "%" (width="100%") as it is.
+  const plain = data.replace(/(?:%[0-9a-f]{2})+/gi, (part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  return new Blob(
+    [
+      /;base64$/i.test(settings.trim())
+        ? Uint8Array.from(atob(plain.replace(/\s/g, "")), (c) =>
+            c.charCodeAt(0),
+          )
+        : plain,
+    ],
+    { type: type.toLowerCase() },
+  );
+}
+/** An SVG file starts with its root, after an optional prolog. */
+const SVG_START =
+  /^\uFEFF?\s*(?:<\?xml[^>]*>\s*|<!--.*?-->\s*|<!DOCTYPE\s+svg[^[>]*(?:\[.*?\]\s*)?>\s*)*<svg[\s>]/is;
 export type DocumentFormat = "pdf" | "image" | "office" | "html" | "text";
 const mimeExtensions: Record<string, string> = {
   "application/pdf": "pdf",
@@ -66,6 +92,7 @@ const mimeExtensions: Record<string, string> = {
   "image/webp": "webp",
   "image/bmp": "bmp",
   "image/gif": "gif",
+  "image/svg+xml": "svg",
   "text/html": "html",
   "application/xhtml+xml": "xhtml",
   "text/plain": "txt",
@@ -128,6 +155,7 @@ export async function identifyDocument(
       format: "office",
       extension: /^(docx|pptx|xlsx|odt|odp|ods)$/.test(ext) ? ext : "zip",
     };
+  else if (SVG_START.test(ascii)) ext = "svg";
   else if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(ascii)) ext = "html";
   else if (
     mimeExtensions[mime] &&
@@ -143,7 +171,7 @@ export async function identifyDocument(
   if (/^(txt|md|markdown|csv|tsv|vtt|srt|json|xml)$/.test(ext))
     return { format: "text", extension: ext };
   throw new Error(
-    `Unsupported document format (${ext || mime || "unknown"}). Choose a PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, PNG/JPEG/WebP/BMP/GIF image, HTML, or text file. Convert legacy Office, RTF, TIFF and other formats to PDF first.`,
+    `Unsupported document format (${ext || mime || "unknown"}). Choose a PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, PNG/JPEG/WebP/BMP/GIF/SVG image, HTML, or text file. Convert legacy Office, RTF, TIFF and other formats to PDF first.`,
   );
 }
 

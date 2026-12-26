@@ -89,6 +89,7 @@ def main():
                 requests = log.read()
                 assert "FIXTURE_REDIRECT_FOLLOWED" not in requests, "redirect was followed"
                 assert "FIXTURE_CDN_READ" in requests, "CDN attachment was not read"
+                assert "FIXTURE_CDN_SVG" in requests, "SVG picture was not read"
                 assert "FIXTURE_CDN_COOKIE" not in requests, "session cookie sent to the CDN"
                 if lecture:
                     assert requests.count("FIXTURE_LECTURE_DOWNLOAD") == 1, "expected one media read"

@@ -7,7 +7,7 @@ import {
   decodeDocumentText,
   documentFilename,
 } from "../src/core/document-formats";
-import { extractHtml } from "../src/archive/source";
+import { extractHtml, readMaterial } from "../src/archive/source";
 import { assistantContext } from "../src/ai/assistant-context";
 beforeEach(() => vi.stubGlobal("DOMParser", new JSDOM().window.DOMParser));
 afterEach(() => vi.unstubAllGlobals());
@@ -83,6 +83,45 @@ it("recognizes GIF pictures, also embedded ones, and tells an animation", async 
     extractHtml(`<p>Text</p><img src="${inline}">`, "https://www.nnn.ed.nico/m")
       .assets,
   ).toEqual([inline]);
+});
+it("recognizes SVG pictures by name, type, content and as page data", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100%"><text>図 #1</text></svg>`;
+  const illustrator = `<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator -->\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n<!ENTITY ns "x">\n]>\n${svg}`;
+  for (const [body, name, type] of [
+    [svg, "figure.svg", "text/plain"],
+    [svg, "download", ""],
+    [svg, "download", "image/svg+xml"],
+    [illustrator, "figure.xml", "application/xml"],
+  ])
+    expect(await identifyDocument(new File([body], name, { type }))).toEqual({
+      format: "image",
+      extension: "svg",
+    });
+  expect(
+    await identifyDocument(new File(["<list><svg/></list>"], "data.xml")),
+  ).toEqual({ format: "text", extension: "xml" });
+  const bytes = new TextEncoder().encode(svg);
+  for (const inline of [
+    `data:image/svg+xml;base64,${btoa(String.fromCharCode(...bytes))}`,
+    `data:image/svg+xml,${encodeURIComponent(svg)}`,
+    `data:image/svg+xml;charset=utf-8,${svg.replace("#", "%23")}`,
+  ]) {
+    const { assets } = extractHtml(
+      `<p>Text</p><img src='${inline}'>`,
+      "https://www.nnn.ed.nico/m",
+    );
+    expect(assets).toHaveLength(1);
+    const read = await readMaterial(assets[0], new AbortController().signal);
+    expect(read.headers.get("content-type")).toBe("image/svg+xml");
+    expect(await read.text()).toBe(svg);
+  }
+  // Quotes inside a quoted CSS address belong to the picture.
+  expect(
+    extractHtml(
+      `<style>p{background:url("data:image/svg+xml,%3Csvg xmlns='x'/%3E")}</style><p>Text</p>`,
+      "https://www.nnn.ed.nico/m",
+    ).assets,
+  ).toEqual(["data:image/svg+xml,%3Csvg xmlns='x'/%3E"]);
 });
 it("decodes Japanese legacy text and UTF-16 through the final line", () => {
   expect(

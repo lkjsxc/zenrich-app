@@ -145,7 +145,8 @@ class Server(BaseHTTPRequestHandler):
                 kind = "text/html; charset=utf-8"
                 body = ('<!doctype html><meta charset=utf-8><title>Lecture materials</title>'
                         '<p>Synthetic reference page.</p>'
-                        '<iframe src="https://cdn-private.nnn.ed.nico/attachment.txt?Signature=FIXTURE_SIGNED_MARKER"></iframe>').encode()
+                        '<iframe src="https://cdn-private.nnn.ed.nico/attachment.txt?Signature=FIXTURE_SIGNED_MARKER"></iframe>'
+                        '<img alt="" src="https://cdn-private.nnn.ed.nico/figure.svg?Signature=FIXTURE_SIGNED_MARKER">').encode()
             elif path=="/handout-download":
                 body=b"Synthetic downloaded handout."
                 self.send_response(200)
@@ -173,6 +174,9 @@ class Cdn(BaseHTTPRequestHandler):
         elif url.path == "/attachment.txt":
             print("FIXTURE_CDN_READ", flush=True)
             body, status, kind = b"Synthetic CDN attachment text.", 200, "text/plain"
+        elif url.path == "/figure.svg":
+            print("FIXTURE_CDN_SVG", flush=True)
+            body, status, kind = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 100"><text x="10" y="60" font-size="30">Synthetic SVG label</text></svg>', 200, "image/svg+xml"
         elif LECTURE and url.path == "/lecture.mp4":
             print("FIXTURE_LECTURE_DOWNLOAD", flush=True)
             body, status, kind = Path(LECTURE).read_bytes(), 200, "video/mp4"

@@ -245,7 +245,8 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
             != serde_json::json!({"status": "ready", "sources": [
                 "Short video",
                 "Short video · Lecture materials",
-                "Short video · Lecture materials · Document"
+                "Short video · Lecture materials · Document 1 of 2",
+                "Short video · Lecture materials · Image 2 of 2"
             ], "sent": true})
         || !run["session"]
             .as_str()

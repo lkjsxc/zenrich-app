@@ -5,9 +5,11 @@ import {
   INLINE_IMAGE,
   animatedGif,
   identifyDocument,
+  inlineImage,
   decodeDocumentText,
 } from "./document-formats";
 import { readDocumentHtml } from "./document-html";
+import { joinSvgText, openSvg } from "./svg-picture";
 export { DOCUMENT_ACCEPT } from "./document-formats";
 export type DocumentOptions = {
   course?: string;
@@ -144,7 +146,14 @@ export async function extractDocument(
         await loading.destroy();
       }
     } else if (format === "image") {
-      const image = await createImageBitmap(file);
+      const svg =
+        extension === "svg"
+          ? await openSvg(
+              decodeDocumentText(await file.arrayBuffer(), file.type),
+              signal,
+            )
+          : undefined;
+      const image = svg?.canvas ?? (await createImageBitmap(file));
       try {
         // Tile long screenshots at their original resolution. Shrinking the
         // entire image to four megapixels made the lower pages unreadable.
@@ -190,7 +199,7 @@ export async function extractDocument(
               const label = `Image region ${row * columns + column + 1}/${rows * columns} · x=${x}, y=${y}`;
               progress(`${label} · Reading text…`);
               const text = (await recognize(canvas, label)).trim();
-              if (!text) {
+              if (!text && !svg?.text) {
                 // Empty margins are fine; a later region with visible marks
                 // and no recognized text must not turn into a successful import.
                 const pixels = ctx.getImageData(
@@ -224,6 +233,7 @@ export async function extractDocument(
             }
           }
         body = readable ? sections.join("\n\n") : "";
+        if (svg) body = joinSvgText(svg.text, body);
         if (
           body &&
           extension === "gif" &&
@@ -231,7 +241,8 @@ export async function extractDocument(
         )
           body = `[Animated picture: only its first frame was read.]\n\n${body}`;
       } finally {
-        image.close();
+        if ("close" in image) image.close();
+        else image.width = image.height = 0;
       }
     } else if (format === "office") {
       const { extractOffice } = await import("./office-document");
@@ -243,6 +254,20 @@ export async function extractDocument(
             throw new Error(
               "This document includes images. Enable OCR to read the complete material.",
             );
+          if (/\.svg$/i.test(image.name)) {
+            const svg = await openSvg(
+              decodeDocumentText(await image.arrayBuffer()),
+              signal,
+            );
+            try {
+              return joinSvgText(
+                svg.text,
+                (await recognize(svg.canvas, label)).trim(),
+              );
+            } finally {
+              svg.canvas.width = svg.canvas.height = 0;
+            }
+          }
           if (!/\.gif$/i.test(image.name)) return recognize(image, label);
           // Like a GIF on its own: draw the first frame, and say so.
           const frame = await createImageBitmap(image);
@@ -285,7 +310,7 @@ export async function extractDocument(
         signal.throwIfAborted();
         if (source.length > 70 * 1024 * 1024)
           throw new Error("The embedded image exceeds 50 MB.");
-        const blob = await (await fetch(source, { signal })).blob();
+        const blob = inlineImage(source);
         const text = await extractDocument(
           new File([blob], `image-${index + 1}`, { type: blob.type }),
           options,

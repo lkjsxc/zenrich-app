@@ -4,7 +4,7 @@ import {
   mediaRangeError,
   privateText,
 } from "./desktop-runtime";
-import { INLINE_IMAGE } from "../core/document-formats";
+import { INLINE_IMAGE, inlineImage } from "../core/document-formats";
 import { readDocumentHtml } from "../core/document-html";
 import { z } from "zod";
 import {
@@ -295,7 +295,8 @@ export async function readMaterial(url: string, signal: AbortSignal) {
     if (url.length > 70 * 1024 * 1024)
       throw new Error("The embedded image exceeds 50 MB.");
     signal.throwIfAborted();
-    return fetch(url, { signal });
+    const image = inlineImage(url);
+    return new Response(image, { headers: { "Content-Type": image.type } });
   }
   return readStudy(url, signal);
 }

@@ -72,9 +72,9 @@ export function readDocumentHtml(
       /(?:background(?:-image)?|content)\s*:\s*([^{};]*(?:;base64,[^{};]*)?)/gi,
     ))
       for (const match of declaration[1].matchAll(
-        /url\(\s*["']?([^"')]+)["']?\s*\)/gi,
+        /url\(\s*(?:"([^"]+)"|'([^']+)'|([^"')]+))\s*\)/gi,
       ))
-        add(match[1]);
+        add(match[1] ?? match[2] ?? match[3]);
   }
   doc.querySelectorAll("style").forEach((x) => x.remove());
   for (const el of root.querySelectorAll("img,iframe,embed,object,a[href]")) {

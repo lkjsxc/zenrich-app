@@ -12,7 +12,7 @@ export type TitleChange = { noteId: string; from: string; to: string };
 const REFERENCE = /^(.*)-ref(\d+)$/;
 const ATTACHMENT = /^(.*)-a(\d+)$/;
 const KINDS: [RegExp, string][] = [
-  [/^(png|jpe?g|webp|bmp|gif|image)$/, "Image"],
+  [/^(png|jpe?g|webp|bmp|gif|svg|image)$/, "Image"],
   [/^pdf$/, "PDF"],
   [/^(pptx?|odp|key|slides)$/, "Slides"],
   [/^(xlsx?|ods|csv|tsv|spreadsheet)$/, "Spreadsheet"],

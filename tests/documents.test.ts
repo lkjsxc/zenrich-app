@@ -40,6 +40,7 @@ vi.mock("pdfjs-dist", () => ({
 import { JSDOM } from "jsdom";
 import { strToU8, zipSync } from "fflate";
 import { extractDocument, importDocument } from "../src/core/documents";
+import { svgSize } from "../src/core/svg-picture";
 import { db } from "../src/core/db";
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -139,6 +140,96 @@ describe("local document extraction", () => {
     );
     expect(body).toContain("講義の本文");
     expect(body).toContain("日本語の資料");
+  });
+  describe("SVG pictures", () => {
+    const drawn: string[] = [];
+    const svg = (body: string, attributes = 'viewBox="0 0 200 100"') =>
+      `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${body}</svg>`;
+    beforeEach(() => {
+      drawn.length = 0;
+      const { window } = new JSDOM();
+      vi.stubGlobal("DOMParser", window.DOMParser);
+      vi.stubGlobal("XMLSerializer", window.XMLSerializer);
+      vi.stubGlobal(
+        "Image",
+        class {
+          onload = () => {};
+          set src(value: string) {
+            drawn.push(decodeURIComponent(value.split(",")[1]));
+            queueMicrotask(() => this.onload());
+          }
+        },
+      );
+      vi.stubGlobal("document", {
+        createElement: () => ({
+          getContext: () => ({
+            fillRect() {},
+            drawImage() {},
+            getImageData: () => ({ data: new Uint8ClampedArray(80) }),
+          }),
+        }),
+      });
+    });
+    it("reads written text and outlined lettering", async () => {
+      const body = await extractDocument(
+        new File(
+          [
+            svg(
+              "<text>光合成の<tspan>しくみ</tspan></text><foreignObject><p>葉緑体</p></foreignObject>",
+            ),
+          ],
+          "figure.svg",
+        ),
+      );
+      expect(body).toContain("光合成のしくみ\n葉緑体");
+      expect(body).toContain("日本語の資料");
+      // Drawn large enough to read, without the part WebKit cannot return.
+      expect(drawn[0]).toContain('width="800" height="400"');
+      expect(drawn[0]).not.toContain("foreignObject");
+    });
+    it("keeps written text when OCR sees none, and reports a wordless drawing", async () => {
+      mocks.recognize.mockResolvedValue("");
+      expect(
+        await extractDocument(
+          new File([svg("<text>x = 3</text>")], "figure.svg"),
+        ),
+      ).toContain("x = 3");
+      await expect(
+        extractDocument(new File([svg("<path/>")], "drawing.svg")),
+      ).rejects.toThrow(/^No readable text/);
+      await expect(
+        extractDocument(new File(["<svg><text>"], "broken.svg")),
+      ).rejects.toThrow("damaged");
+    });
+    it("reads one inside a Word handout", async () => {
+      const file = zipSync({
+        "word/document.xml": strToU8(
+          '<w:document xmlns:w="word"><w:p><w:r><w:t>講義の本文</w:t></w:r></w:p></w:document>',
+        ),
+        "word/_rels/document.xml.rels": strToU8(
+          '<Relationships><Relationship Id="r1" Type="x/image" Target="media/image1.svg"/></Relationships>',
+        ),
+        "word/media/image1.svg": strToU8(svg("<text>図の説明</text>")),
+      });
+      const body = await extractDocument(
+        new File([new Uint8Array(file)], "handout.docx"),
+      );
+      expect(body).toContain("講義の本文");
+      expect(body).toContain("図の説明");
+    });
+    it("chooses a size that suits OCR and a canvas", () => {
+      const size = (attributes: string) => {
+        const { drawnWidth, drawnHeight } = svgSize(
+          new DOMParser().parseFromString(svg("", attributes), "image/svg+xml")
+            .documentElement,
+        );
+        return [drawnWidth, drawnHeight];
+      };
+      expect(size('width="10cm" viewBox="0 0 100 50"')).toEqual([1512, 756]);
+      expect(size('width="2000" height="1000"')).toEqual([2000, 1000]);
+      expect(size('width="100%"')).toEqual([1200, 600]);
+      expect(size('viewBox="0 0 100000 100000"')).toEqual([4000, 4000]);
+    });
   });
   it("retains subtitle contents and rejects unsupported formats", async () => {
     const n = await importDocument(
