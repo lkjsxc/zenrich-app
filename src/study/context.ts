@@ -212,7 +212,9 @@ export async function collectPlayingLecture(
         progress,
         true,
       );
-      const failed = items.find((i) => i.status !== "done");
+      const failed = items.find(
+        (i) => i.status !== "done" && !wordlessPicture(i),
+      );
       if (failed) throw new Error(failed.error || "No text was saved.");
     },
   );

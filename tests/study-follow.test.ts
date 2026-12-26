@@ -166,6 +166,27 @@ describe("transcripts as you go", () => {
     expect(f.state().error).toContain("temporarily unavailable");
   });
 
+  it("retries the lecture whose pass failed, not only the watched ones", async () => {
+    const f = createFollower({
+      busy: () => false,
+      task: async (task) => {
+        if (tasks.push(task) === 1)
+          throw new Error("Study is temporarily unavailable.");
+      },
+    });
+    f.observe(watching(), true);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(f.state().error).toContain("temporarily unavailable");
+    // The panel's Retry button.
+    f.request("42", "run-1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tasks[1]).toEqual({ kind: "lecture", movie: MOVIE, run: "run-1" });
+    // Nothing failed now: the course is read again, as before.
+    f.request("42", "run-1");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(tasks[2]).toEqual({ kind: "follow", course: "42", run: "run-1" });
+  });
+
   it("runs one more pass for completions during a pass", async () => {
     const f = make();
     f.observe(run(0), true);

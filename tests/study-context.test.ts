@@ -318,6 +318,42 @@ it("keeps the lecture when one of its pictures shows no text", async () => {
   collected("pdf", wordless);
   await expect(prepare()).rejects.toThrow("No readable text");
 });
+it("does not report a playing lecture as failed over a picture without text", async () => {
+  const collected = (error: string) =>
+    vi.mocked(runCollection).mockImplementationOnce(async (id) => {
+      const a = (await db.courseArchives.get(id))!;
+      for (const item of a.items) {
+        item.status = "done";
+        item.text = "Lecture evidence";
+        if (item.kind !== "audio")
+          item.extractionVersion = DOCUMENT_EXTRACTION_VERSION;
+      }
+      const page = a.items[1];
+      a.items = a.items.filter((i) => i.id !== `${page.id}-a0`);
+      a.items.push({
+        ...page,
+        id: `${page.id}-a0`,
+        format: "png",
+        status: "error",
+        text: "",
+        error,
+      });
+      await db.courseArchives.put(a);
+    });
+  const play = () =>
+    collectPlayingLecture(
+      makeRun(),
+      "/courses/1/chapters/2/movie/2",
+      new AbortController().signal,
+      async () => {},
+    );
+  watched = "watching";
+  collected("No readable text was found. Try a clearer scan.");
+  await expect(play()).resolves.toBeUndefined();
+  // One that could not be fetched is still a gap.
+  collected("Study returned 404.");
+  await expect(play()).rejects.toThrow("Study returned 404.");
+});
 it("excludes obsolete and unrelated source texts from the prompt", async () => {
   await prepare();
   const a = (await db.courseArchives.toArray())[0];

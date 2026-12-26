@@ -190,7 +190,18 @@ export function createFollower(deps: FollowDeps) {
     },
     /** Collect now, for an explicit retry. */
     request(course: string, run?: string) {
-      pending = { course, run };
+      const { error, movie } = state;
+      // A course pass skips the lecture that is still playing, so a failed
+      // pass for it is repeated as it was.
+      if (
+        error &&
+        movie &&
+        run &&
+        state.course === course &&
+        playing.get(run) === movie
+      )
+        lecture = { course, run, movie };
+      else pending = { course, run };
       arm(0);
     },
     /**
