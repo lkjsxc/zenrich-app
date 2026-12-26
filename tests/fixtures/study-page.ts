@@ -2,7 +2,7 @@
 // practice in a modal, as the real page renders them. No runner here; the
 // web demo (study.ts) and the desktop fixture each drive it. When its AI always
 // fails, the fixture server lists a second practice before the first one, whose
-// answer the lecture's words do not give: the run has to try other choices.
+// choices are only pictures: the run has to try them in turn.
 export {};
 const path = "/courses/1/chapters/2";
 history.replaceState(null, "", path);
@@ -36,9 +36,16 @@ const media = URL.createObjectURL(new Blob([data], { type: "audio/wav" }));
 const buttons = [...chapter.querySelectorAll("button")].filter((b) =>
   b.closest("li"),
 );
-const quizzes: Record<string, { statement: string; correct: string }> = {
+const quizzes: Record<
+  string,
+  { statement: string; correct: string; pictures?: boolean }
+> = {
   "Four-choice practice": { statement: "What is 2 + 2?", correct: "2" },
-  "Misleading practice": { statement: "What is 3 + 3?", correct: "4" },
+  "Misleading practice": {
+    statement: "What is 10 - 4?",
+    correct: "4",
+    pictures: true,
+  },
 };
 function open(index: number) {
   const title = buttons[index].textContent!;
@@ -70,10 +77,14 @@ function open(index: number) {
       };
     } else {
       const quiz = quizzes[title];
+      const choice = (n: number) =>
+        quiz.pictures
+          ? `<img alt="" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text y="30">${n}</text></svg>`)}">`
+          : n;
       let first = "";
       const ask = () => {
         // The question shows the earlier attempts above it, as Study does.
-        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/><span>${choice(n)}</span></label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
         const submit = doc.querySelector("button")!;
         const statement = doc.querySelector(".statement")!;
         doc.querySelector("section")!.addEventListener("change", () => {
@@ -82,7 +93,7 @@ function open(index: number) {
           // countdown before it returns with the solved badge, showing only
           // the chosen option.
           const chosen = doc.querySelector<HTMLInputElement>("input:checked")!;
-          const label = chosen.parentElement!.textContent!;
+          const label = chosen.nextElementSibling!.innerHTML;
           statement.textContent = "";
           setTimeout(() => {
             statement.textContent = quiz.statement;

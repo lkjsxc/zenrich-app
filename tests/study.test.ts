@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import {
+  chosenOptions,
+  fallbackSolution,
   nextSolution,
   quizSchema,
   validateSolution,
@@ -550,7 +552,8 @@ describe("Study DOM boundary", () => {
       see('どれか。<img alt="回路図" src="a.png">', radios("1", "2")).seen,
     ).toMatchObject({ quiz: { statement: "どれか。 [図: 回路図]" } });
     for (const [statement, fields] of [
-      ["どれか。", radios(figure, figure)],
+      // Pictures without a lasting address cannot be told apart.
+      ["どれか。", radios("<canvas></canvas>", '<img src="blob:x">')],
       [figure, '<input type="text"/>'],
       [figure, '<label><input type="checkbox"/>1</label>'],
     ])
@@ -558,5 +561,49 @@ describe("Study DOM boundary", () => {
         kind: "blocked",
         reason: expect.stringContaining("図の中身を見ないと"),
       });
+  });
+  it("tries choices that are only pictures one after another", () => {
+    // Study's markup of 2026-12-27 with made-up pictures: no alt text, and an
+    // address that is signed again on every visit.
+    const files = ["a1/11.svg", "b2/22.svg", "c3/33.svg", "d4/44.svg"];
+    const visit = (order: string[], signature: string) => {
+      const img = (file: string) =>
+        `<img src="https://cdn.example/${file}?Signature=${signature}" alt="">`;
+      const page = exercise(
+        `<section class="exercise"><div class="statement section-item">表示はどれか。<br>${img("e5/55.png")}</div><ul class="section-item question-list"><li class="exercise-item" data-type="normal"><div class="question">【選択肢】</div><div class="choice-options choice-options--html">${order.map((file, i) => `<div class="choice-options__option"><input type="radio" name="q" id="q-${i}" aria-labelledby="q-${i}-label"><label for="q-${i}" aria-hidden="true"><span class="choice-options__value" id="q-${i}-label">${img(file)}</span></label></div>`).join("")}</div></li></ul></section>`,
+      );
+      const seen = page.adapter.observe(page.plan);
+      if (seen.kind !== "quiz")
+        throw new Error(`Expected quiz: ${JSON.stringify(seen)}`);
+      return { ...page, seen };
+    };
+    const wrong: string[][] = [];
+    const sent: string[] = [];
+    let order = files;
+    for (let n = 0; n < files.length; n++) {
+      const { d, doc, adapter, plan, seen } = visit(order, `s${n}`);
+      expect(seen.quiz.statement).toBe("表示はどれか。 [図]");
+      expect(new Set(seen.quiz.questions[0].options).size).toBe(4);
+      const next = n
+        ? nextSolution(seen.quiz, wrong)
+        : fallbackSolution(seen.quiz, "no answer");
+      if (!next) throw new Error(`Nothing left to try after ${n}`);
+      expect(next.explanation).toMatch(/icked choice \d \(\[図\]\)/);
+      const at = next.answers[0].choices[0] - 1;
+      sent.push(order[at]);
+      wrong.push(chosenOptions(seen.quiz, next));
+      // Folded after the pick, as Study does before it is submitted.
+      adapter.apply(seen, next);
+      const after = adapter.observe(plan);
+      expect(after.kind === "quiz" && after.quiz).toEqual(seen.quiz);
+      doc
+        .querySelectorAll<HTMLElement>(".choice-options__option")
+        .forEach((el, i) => i !== at && (el.style.display = "none"));
+      expect(adapter.answered(seen.quiz, next)).not.toBeNull();
+      d.window.close();
+      order = [...order.slice(1), order[0]];
+    }
+    expect([...sent].sort()).toEqual(files);
+    expect(nextSolution(visit(order, "z").seen.quiz, wrong)).toBeUndefined();
   });
 });

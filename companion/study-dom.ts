@@ -52,6 +52,21 @@ const SOLVED_BADGE =
   '.shoumon-badge[data-testid="shoumon-badge-solved"] > img.shoumon-badge__img[alt=""]';
 const FIGURE = "img, svg, canvas";
 const UNNAMED_FIGURE = "[図]";
+/**
+ * A choice that is only a picture is told from the others by its file, which
+ * Study keeps when it reorders, folds or signs again the same choices
+ * (observed 2026-12-27: `<img alt="">` with a signed query). Undefined for a
+ * picture without a lasting address.
+ */
+function pictureCode(el: Element) {
+  const src = el.matches("img") ? el.getAttribute("src") : null;
+  if (!src || src.startsWith("blob:")) return undefined;
+  const file = src.startsWith("data:") ? src : src.replace(/[?#].*$/s, "");
+  let h = 0x811c9dc5;
+  for (let i = 0; i < file.length; i++)
+    h = Math.imul(h ^ file.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
 const RAISED = "sup, sub";
 // Study typesets formulas with MathJax 2 (CommonHTML), observed 2026-12-26: an
 // empty preview, the drawn formula in a frame, then a script holding its TeX.
@@ -88,7 +103,16 @@ function sourceText(root: Element) {
           el.querySelector("title")?.textContent ||
           "",
       );
-      out += name ? ` [図: ${name}] ` : ` ${UNNAMED_FIGURE} `;
+      const code =
+        !name &&
+        el.closest(".exercise-item") &&
+        !el.closest(".question") &&
+        pictureCode(el);
+      out += name
+        ? ` [図: ${name}] `
+        : code
+          ? ` [図 ${code}] `
+          : ` ${UNNAMED_FIGURE} `;
       return;
     }
     // Without its mark 2<sup>5</sup> would read as 25.
@@ -620,8 +644,9 @@ export class StudyDOM {
           inputs.push(fields);
         }
         // The AI is told where a figure is, but cannot see it. That is enough to
-        // pick one of several readable choices (a wrong pick is tried again;
-        // owner, 2026-12-21: 4択 should not stop the run), and for nothing else.
+        // pick one of several choices that can be told apart, also when they
+        // are pictures (a wrong pick is tried again; owner, 2026-12-21: 4択
+        // should not stop the run), and for nothing else.
         // Study folds the other choices away after a pick, so one may be left.
         if (
           figures(section).length &&
