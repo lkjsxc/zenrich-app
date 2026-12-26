@@ -108,6 +108,8 @@ describe("local document extraction", () => {
       /^Machine-extracted text \(OCR\)\./,
     );
     expect(n.body).toContain("日本語の資料");
+    const gif = await importDocument(new File(["GIF89a"], "figure.gif"));
+    expect(gif.body).toContain("日本語の資料");
   });
   it("retains subtitle contents and rejects unsupported formats", async () => {
     const n = await importDocument(

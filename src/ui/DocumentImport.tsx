@@ -146,7 +146,7 @@ export function DocumentImport({
                 </Field>
               </div>
               <p className="footnote">
-                PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, HTML, PNG, JPEG, WebP,
+                PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, HTML, PNG, JPEG, GIF, WebP,
                 BMP, text and subtitles. Self-contained HTML can include inline
                 images; external attachments need Study collection or separate
                 imports. Old DOC/PPT/XLS, RTF and TIFF files need conversion to

@@ -24,6 +24,7 @@ export const DOCUMENT_EXTENSIONS = [
   "jpeg",
   "webp",
   "bmp",
+  "gif",
   "txt",
   "md",
   "markdown",
@@ -44,6 +45,11 @@ export const DOCUMENT_LINK = new RegExp(
   `\\.(${DOCUMENT_EXTENSIONS.join("|")}|doc|ppt|xls|rtf|epub|tiff?)(?:[?#]|$)`,
   "i",
 );
+/** A picture format this app reads, by extension. */
+export const IMAGE_EXTENSION = /^(png|jpe?g|webp|bmp|gif)$/;
+/** A picture embedded in a page as data. */
+export const INLINE_IMAGE =
+  /^data:image\/(png|jpeg|webp|bmp|gif);base64,[a-z0-9+/=\s]+$/i;
 export type DocumentFormat = "pdf" | "image" | "office" | "html" | "text";
 const mimeExtensions: Record<string, string> = {
   "application/pdf": "pdf",
@@ -59,6 +65,7 @@ const mimeExtensions: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/bmp": "bmp",
+  "image/gif": "gif",
   "text/html": "html",
   "application/xhtml+xml": "xhtml",
   "text/plain": "txt",
@@ -102,6 +109,7 @@ export async function identifyDocument(
   else if (starts(0xff, 0xd8, 0xff)) ext = "jpg";
   else if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP")
     ext = "webp";
+  else if (/^GIF8[79]a/.test(ascii)) ext = "gif";
   // "BM" alone also starts ordinary text ("BM25…", "BMI,…"). Every BMP info
   // header is shorter than 256 bytes, so its size field ends in three zeros.
   else if (
@@ -128,16 +136,33 @@ export async function identifyDocument(
   )
     ext = mimeExtensions[mime];
   if (ext === "pdf") return { format: "pdf", extension: ext };
-  if (/^(png|jpe?g|webp|bmp)$/.test(ext))
-    return { format: "image", extension: ext };
+  if (IMAGE_EXTENSION.test(ext)) return { format: "image", extension: ext };
   if (/^(docx|pptx|xlsx|odt|odp|ods)$/.test(ext))
     return { format: "office", extension: ext };
   if (/^(html?|xhtml)$/.test(ext)) return { format: "html", extension: ext };
   if (/^(txt|md|markdown|csv|tsv|vtt|srt|json|xml)$/.test(ext))
     return { format: "text", extension: ext };
   throw new Error(
-    `Unsupported document format (${ext || mime || "unknown"}). Choose a PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, PNG/JPEG/WebP/BMP image, HTML, or text file. Convert legacy Office, RTF, TIFF and other formats to PDF first.`,
+    `Unsupported document format (${ext || mime || "unknown"}). Choose a PDF, DOCX, PPTX, XLSX, ODT, ODP, ODS, PNG/JPEG/WebP/BMP/GIF image, HTML, or text file. Convert legacy Office, RTF, TIFF and other formats to PDF first.`,
   );
+}
+
+/** Whether a GIF holds more than one picture. Only the first one is read. */
+export function animatedGif(data: Uint8Array) {
+  const table = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  const blocks = (at: number) => {
+    while (data[at]) at += data[at] + 1;
+    return at + 1;
+  };
+  let at = 13 + table(data[10]),
+    pictures = 0;
+  while (at < data.length)
+    if (data[at] === 0x21) at = blocks(at + 2);
+    else if (data[at] === 0x2c) {
+      if (++pictures > 1) return true;
+      at = blocks(at + 11 + table(data[at + 9]));
+    } else break;
+  return false;
 }
 
 export function decodeDocumentText(bytes: ArrayBuffer, mime = "") {

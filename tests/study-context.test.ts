@@ -285,6 +285,39 @@ it("pauses when an attached document cannot be collected", async () => {
   });
   await expect(prepare()).rejects.toThrow("Locked attachment");
 });
+it("keeps the lecture when one of its pictures shows no text", async () => {
+  const collected = (format: string, error: string) =>
+    vi.mocked(runCollection).mockImplementationOnce(async (id) => {
+      const a = (await db.courseArchives.get(id))!;
+      for (const item of a.items) {
+        item.status = "done";
+        item.text = "Lecture evidence";
+      }
+      const page = a.items[1];
+      page.extractionVersion = DOCUMENT_EXTRACTION_VERSION;
+      a.items = a.items.filter((i) => i.id !== `${page.id}-a0`);
+      a.items.push({
+        ...page,
+        id: `${page.id}-a0`,
+        format,
+        status: "error",
+        text: "",
+        error,
+      });
+      await db.courseArchives.put(a);
+    });
+  const wordless =
+    "No readable text was found. Try a clearer scan or select OCR every page.";
+  collected("gif", wordless);
+  const { notes } = await prepare();
+  expect(notes).toContain("Lecture evidence");
+  expect(notes).toContain("A picture without readable text");
+  // One that was never fetched, or a document, is still a gap.
+  collected("gif", "Study returned 404.");
+  await expect(prepare()).rejects.toThrow("Study returned 404.");
+  collected("pdf", wordless);
+  await expect(prepare()).rejects.toThrow("No readable text");
+});
 it("excludes obsolete and unrelated source texts from the prompt", async () => {
   await prepare();
   const a = (await db.courseArchives.toArray())[0];

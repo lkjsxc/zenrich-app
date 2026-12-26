@@ -43,7 +43,7 @@ function open(index) {
       video.onended = () =>
         (document.querySelector(`#watched${index}`).textContent = "視聴済み");
     } else {
-      doc.body.innerHTML = `<section class="exercise"><div class="statement">What number did the lecturer call the answer?</div><ul><li class="exercise-item"><div class="question">Choose one.</div><div class="choice-options"><label><input type="radio" name="q" value="1">3</label><label><input type="radio" name="q" value="2">4</label></div></li></ul></section><button disabled>答え合わせ</button>`;
+      doc.body.innerHTML = `<section class="exercise"><div class="statement">What number did the lecturer call the answer?</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options"><label><input type="radio" name="q" value="1">3</label><label><input type="radio" name="q" value="2">4</label></div></li></ul></section><button disabled>答え合わせ</button>`;
       const submit = doc.querySelector("button");
       doc.addEventListener("change", () => (submit.disabled = false));
       submit.onclick = () => {

@@ -11,6 +11,7 @@ import { retitleMaterials, syncNoteTitles } from "../archive/titles";
 import type { Quiz } from "../ai/study";
 import type { RunRecord, StudyContext } from "./model";
 import { fitQuizNotes } from "./excerpts";
+import { IMAGE_EXTENSION } from "../core/document-formats";
 
 export async function contextFingerprint(text: string) {
   const digest = await crypto.subtle.digest(
@@ -217,6 +218,17 @@ export async function collectPlayingLecture(
   );
 }
 
+/**
+ * A picture of the lecture page that was fetched and looked at, but shows no
+ * text (a photo or a drawing). The AI is told about it instead of losing the
+ * whole lecture over it. A picture that could not be fetched is not one.
+ */
+const wordlessPicture = (item: ArchiveItem) =>
+  /-a\d+$/.test(item.id) &&
+  (item.format === "image" || IMAGE_EXTENSION.test(item.format ?? "")) &&
+  item.status === "error" &&
+  /^No readable text/.test(item.error ?? "");
+
 /** The collection lock covers discovery, merging and extraction, not just downloads. */
 export async function prepareQuizContext(
   record: RunRecord,
@@ -242,7 +254,7 @@ export async function prepareQuizContext(
       );
       const items = await collectLecture(record, lecture, signal, progress);
       const missing = items.filter(
-        (i) => i.status !== "done" || !i.text.trim(),
+        (i) => !wordlessPicture(i) && (i.status !== "done" || !i.text.trim()),
       );
       if (missing.length)
         throw new Error(
@@ -254,7 +266,11 @@ export async function prepareQuizContext(
         const edited = item.noteId
           ? await db.notes.get(item.noteId)
           : undefined;
-        const text = edited ? edited.body : item.text;
+        const text = edited
+          ? edited.body
+          : wordlessPicture(item)
+            ? "[A picture without readable text. Its content is not described here.]"
+            : item.text;
         if (!text.trim())
           throw new Error(
             `The saved text for ${item.title} is empty. Review it before resuming.`,

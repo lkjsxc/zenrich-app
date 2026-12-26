@@ -73,7 +73,7 @@ function open(index: number) {
       let first = "";
       const ask = () => {
         // The question shows the earlier attempts above it, as Study does.
-        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">Choose one answer.</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/>${n}</label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
         const submit = doc.querySelector("button")!;
         const statement = doc.querySelector(".statement")!;
         doc.querySelector("section")!.addEventListener("change", () => {
@@ -87,7 +87,7 @@ function open(index: number) {
           setTimeout(() => {
             statement.textContent = quiz.statement;
             doc.querySelector(".choice-options")!.innerHTML =
-              `<p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
+              `<div class="choice-selected"><span><input type="radio" name="answer" value="${chosen.value}" checked/></span><span aria-hidden="true">${label}</span></div>`;
             doc
               .querySelector(".exercise-item")!
               .insertAdjacentHTML(

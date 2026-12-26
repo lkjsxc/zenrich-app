@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { JSDOM } from "jsdom";
+import { readFileSync } from "node:fs";
 import {
   quizSchema,
   validateSolution,
@@ -23,7 +24,7 @@ const quiz: Quiz = {
   questions: [
     {
       id: "q1",
-      text: "Choose one",
+      text: "【選択肢】",
       kind: "single",
       options: ["3", "4", "5", "6"],
     },
@@ -208,7 +209,7 @@ describe("Study DOM boundary", () => {
     const plan = createPlan(d.window.document, 0);
     d.window.document.body.insertAdjacentHTML(
       "beforeend",
-      '<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">Listen.</div><ul><li class="exercise-item"><div class="question">Choose one</div><div class="choice-options choice-options--audio" role="radiogroup"><div role="radio" aria-checked="false">音声1</div></div></li></ul></section><button disabled>答え合わせ</button></div>',
+      '<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">Listen.</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options choice-options--audio" role="radiogroup"><div role="radio" aria-checked="false">音声1</div></div></li></ul></section><button disabled>答え合わせ</button></div>',
     );
     expect(adapter.observe(plan)).toMatchObject({
       kind: "blocked",
@@ -305,7 +306,7 @@ describe("Study DOM boundary", () => {
       doc.querySelector('[role="dialog"]')?.remove();
       doc.body.insertAdjacentHTML(
         "beforeend",
-        `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">${statement}</div><ul><li class="exercise-item"><div class="question">Choose one</div><p>【選択肢】</p>${choices}</li></ul></section><button${enabled ? "" : " disabled"}>答え合わせ</button></div>`,
+        `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">${statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div>${choices}</li></ul></section><button${enabled ? "" : " disabled"}>答え合わせ</button></div>`,
       );
     };
     const selected = (label: string) =>
@@ -401,7 +402,7 @@ describe("Study DOM boundary", () => {
       plan = createPlan(doc, 0);
     doc.body.insertAdjacentHTML(
       "beforeend",
-      `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">2 + 2?</div><ul><li class="exercise-item"><div class="question">Choose one</div><input type="radio" name="q" aria-labelledby="a"/><label id="a" aria-hidden="true">3</label><input type="radio" name="q" aria-labelledby="b"/><label id="b" aria-hidden="true">4</label></li></ul><script type="application/json">{"correct":"NEVER READ THIS"}</script></section><button disabled>答え合わせ</button></div>`,
+      `<div role="dialog" aria-label="教材モーダル"><h3>Practice</h3><section class="exercise"><div class="statement">2 + 2?</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><input type="radio" name="q" aria-labelledby="a"/><label id="a" aria-hidden="true">3</label><input type="radio" name="q" aria-labelledby="b"/><label id="b" aria-hidden="true">4</label></li></ul><script type="application/json">{"correct":"NEVER READ THIS"}</script></section><button disabled>答え合わせ</button></div>`,
     );
     const o = adapter.observe(plan);
     expect(o.kind).toBe("quiz");
@@ -439,8 +440,91 @@ describe("Study DOM boundary", () => {
     expect(adapter.matches(o, solution)).toBe(false);
     doc
       .querySelector(".statement")!
-      .insertAdjacentHTML("beforeend", "<img src='diagram.png'/>");
+      .insertAdjacentHTML("beforeend", "<audio src='question.mp3'></audio>");
     expect(adapter.observe(plan)).toMatchObject({ kind: "blocked" });
     d.window.close();
+  });
+  const exercise = (section: string) => {
+    const d = page(),
+      doc = d.window.document;
+    doc.body.insertAdjacentHTML(
+      "beforeend",
+      `<div role="dialog" aria-label="教材モーダル"><h3>確認</h3>${section}<button>答え合わせ</button></div>`,
+    );
+    return { d, doc, adapter: new StudyDOM(doc), plan: createPlan(doc, 0) };
+  };
+  it("reads formulas as their TeX, the same before and after a choice", () => {
+    // Made-up question, drawn by Study's own exercise script and MathJax.
+    const { d, doc, adapter, plan } = exercise(
+      readFileSync("tests/fixtures/study-formula.html", "utf8"),
+    );
+    const o = adapter.observe(plan);
+    if (o.kind !== "quiz") throw new Error(`Expected quiz: ${o.kind}`);
+    expect(o.quiz.statement).toBe(
+      "２進数 \\(01010011_{(2)}\\) を10進数にしたものはどれか。ただし \\(0 < x\\) とする。 \\[ \\sum_{i=1}^{n} i \\]",
+    );
+    expect(o.quiz.questions[0]).toMatchObject({
+      text: "【選択肢】",
+      options: ["\\(2^{8}\\)通り", "\\(\\frac{1}{2}\\)", "28", "83"],
+    });
+    const chosen = (n: number) => ({
+      ...solution,
+      answers: [{ id: "q1", choices: [n], text: "" }],
+    });
+    adapter.apply(o, chosen(2));
+    const after = adapter.observe(plan);
+    expect(after.kind === "quiz" && after.quiz).toEqual(o.quiz);
+    // Study folds the other choices away.
+    doc
+      .querySelectorAll<HTMLElement>(".choice-options__option")
+      .forEach((el, i) => i !== 1 && (el.style.display = "none"));
+    expect(adapter.answered(o.quiz, chosen(2))).not.toBeNull();
+    expect(adapter.answered(o.quiz, chosen(1))).toBeNull();
+    // Without its TeX a drawn formula is only shapes.
+    doc.querySelector('script[type^="math/tex"]')!.remove();
+    expect(adapter.observe(plan)).toMatchObject({
+      kind: "blocked",
+      reason: expect.stringContaining("数式を文字として読み取れない"),
+    });
+    d.window.close();
+  });
+  it("answers beside a figure only by picking among readable choices", () => {
+    const see = (statement: string, fields: string) => {
+      const { d, doc, adapter, plan } = exercise(
+        `<section class="exercise"><div class="statement">${statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div>${fields}</li></ul></section>`,
+      );
+      return { d, doc, adapter, plan, seen: adapter.observe(plan) };
+    };
+    const radios = (...labels: string[]) =>
+      labels
+        .map((l) => `<label><input type="radio" name="q"/>${l}</label>`)
+        .join("");
+    const figure = '<img src="figure.png">';
+    const { doc, adapter, plan, seen } = see(
+      `図の値はどれか。${figure}`,
+      radios("1", "2"),
+    );
+    if (seen.kind !== "quiz") throw new Error(`Expected quiz: ${seen.kind}`);
+    expect(seen.quiz.statement).toBe("図の値はどれか。 [図]");
+    // Folded after the pick: the run must not stop between pick and submit.
+    adapter.apply(seen, solution);
+    const other = doc.querySelector("label")!;
+    other.querySelector("input")!.getClientRects = () =>
+      [] as unknown as DOMRectList;
+    other.style.display = "none";
+    expect(adapter.observe(plan).kind).toBe("quiz");
+    expect(adapter.answered(seen.quiz, solution)).not.toBeNull();
+    expect(
+      see('どれか。<img alt="回路図" src="a.png">', radios("1", "2")).seen,
+    ).toMatchObject({ quiz: { statement: "どれか。 [図: 回路図]" } });
+    for (const [statement, fields] of [
+      ["どれか。", radios(figure, figure)],
+      [figure, '<input type="text"/>'],
+      [figure, '<label><input type="checkbox"/>1</label>'],
+    ])
+      expect(see(statement, fields).seen).toMatchObject({
+        kind: "blocked",
+        reason: expect.stringContaining("図の中身を見ないと"),
+      });
   });
 });

@@ -15,7 +15,7 @@ const quiz: Quiz = {
   title: "Practice",
   statement: "2 + 2?",
   questions: [
-    { id: "q1", text: "Choose", kind: "single", options: ["3", "4"] },
+    { id: "q1", text: "【選択肢】", kind: "single", options: ["3", "4"] },
   ],
 };
 const answer: Solution = {
@@ -83,7 +83,7 @@ function fixture(
       const badge = `<div class="shoumon-badge" data-testid="shoumon-badge-solved"><img class="shoumon-badge__img" alt="" src="check.png"></div>`;
       const item = (checked: number) =>
         options.collapse && checked >= 0
-          ? `${badge}<div class="question">${quiz.questions[0].text}</div><p>【選択肢】</p><div class="choice-selected"><span><input type="radio" name="q" checked/></span><span aria-hidden="true">${quiz.questions[0].options[checked]}</span></div>`
+          ? `${badge}<div class="question">${quiz.questions[0].text}</div><div class="choice-selected"><span><input type="radio" name="q" checked/></span><span aria-hidden="true">${quiz.questions[0].options[checked]}</span></div>`
           : `${checked >= 0 ? badge : ""}<div class="question">${quiz.questions[0].text}</div>${quiz.questions[0].options.map((o, i) => `<label><input type="radio" name="q"${i === checked ? " checked" : ""}/>${o}</label>`).join("")}`;
       const saved = options.savedChoice ?? -1;
       doc.body.insertAdjacentHTML(

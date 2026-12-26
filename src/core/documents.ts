@@ -1,7 +1,12 @@
 import { db, newNote } from "./db";
 import { withWorkspaceImport } from "./workspace-import";
 import { createOcr, type OcrLanguage } from "./ocr";
-import { identifyDocument, decodeDocumentText } from "./document-formats";
+import {
+  INLINE_IMAGE,
+  animatedGif,
+  identifyDocument,
+  decodeDocumentText,
+} from "./document-formats";
 import { readDocumentHtml } from "./document-html";
 export { DOCUMENT_ACCEPT } from "./document-formats";
 export type DocumentOptions = {
@@ -41,7 +46,7 @@ export async function extractDocument(
     return ocr.recognize(image);
   };
   try {
-    const { format } = await identifyDocument(file);
+    const { format, extension } = await identifyDocument(file);
     if (format === "pdf") {
       const pdf = await import("pdfjs-dist");
       pdf.GlobalWorkerOptions.workerSrc = new URL(
@@ -219,6 +224,12 @@ export async function extractDocument(
             }
           }
         body = readable ? sections.join("\n\n") : "";
+        if (
+          body &&
+          extension === "gif" &&
+          animatedGif(new Uint8Array(await file.arrayBuffer()))
+        )
+          body = `[Animated picture: only its first frame was read.]\n\n${body}`;
       } finally {
         image.close();
       }
@@ -242,14 +253,7 @@ export async function extractDocument(
         options.sourceUrl || "https://import.invalid/",
         (url) => url,
       );
-      if (
-        extracted.assets.some(
-          (url) =>
-            !/^data:image\/(png|jpeg|webp|bmp);base64,[a-z0-9+/=\s]+$/i.test(
-              url,
-            ),
-        )
-      )
+      if (extracted.assets.some((url) => !INLINE_IMAGE.test(url)))
         throw new Error(
           "This HTML file contains linked or embedded materials. Collect it through Study, or import the complete PDF/Office file and its attachments.",
         );
@@ -307,10 +311,7 @@ export async function importDocument(
 ) {
   return withWorkspaceImport(() => saveDocument(file, options));
 }
-async function saveDocument(
-  file: File,
-  options: DocumentOptions = {},
-) {
+async function saveDocument(file: File, options: DocumentOptions = {}) {
   const body = await extractDocument(file, options);
   options.signal?.throwIfAborted();
   const note = newNote({

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { vi } from "vitest";
 import { JSDOM } from "jsdom";
 import {
+  animatedGif,
   identifyDocument,
   decodeDocumentText,
   documentFilename,
@@ -61,6 +62,27 @@ it("keeps text that starts with BM as text while recognizing real BMP headers", 
     format: "image",
     extension: "bmp",
   });
+});
+it("recognizes GIF pictures, also embedded ones, and tells an animation", async () => {
+  // One white pixel, with a comment block; then the same picture twice.
+  const head = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x80, 0, 0];
+  const colors = [255, 255, 255, 0, 0, 0];
+  const comment = [0x21, 0xfe, 2, 0x2c, 0x2c, 0];
+  const picture = [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0];
+  const still = [...head, ...colors, ...comment, ...picture, 0x3b];
+  const moving = [...head, ...colors, ...picture, ...comment, ...picture, 0x3b];
+  for (const name of ["download", "figure.gif", "wrong.png"])
+    expect(
+      await identifyDocument(new File([new Uint8Array(still)], name)),
+    ).toEqual({ format: "image", extension: "gif" });
+  expect(animatedGif(new Uint8Array(still))).toBe(false);
+  expect(animatedGif(new Uint8Array(moving))).toBe(true);
+  expect(animatedGif(new Uint8Array(moving.slice(0, 30)))).toBe(false);
+  const inline = `data:image/gif;base64,${btoa(String.fromCharCode(...still))}`;
+  expect(
+    extractHtml(`<p>Text</p><img src="${inline}">`, "https://www.nnn.ed.nico/m")
+      .assets,
+  ).toEqual([inline]);
 });
 it("decodes Japanese legacy text and UTF-16 through the final line", () => {
   expect(

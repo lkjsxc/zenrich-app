@@ -48,6 +48,71 @@ function renderedText(el: Element | null) {
     ? normalized((el as HTMLElement).innerText ?? "")
     : "";
 }
+const SOLVED_BADGE =
+  '.shoumon-badge[data-testid="shoumon-badge-solved"] > img.shoumon-badge__img[alt=""]';
+const FIGURE = "img, svg, canvas";
+const UNNAMED_FIGURE = "[図]";
+// Study typesets formulas with MathJax 2 (CommonHTML), observed 2026-12-26: an
+// empty preview, the drawn formula in a frame, then a script holding its TeX.
+const FORMULA = 'script[type^="math/tex"]';
+const DRAWN_FORMULA =
+  ".MathJax_Preview, .MathJax_CHTML, .mjx-chtml, .MathJax_Display, .MathJax_SVG, .MathJax";
+/**
+ * A question's text with each formula as its TeX and each figure as a mark.
+ * innerText gives a drawn formula twice, one symbol per line, without telling
+ * a power from a factor. The result is the same before and after typesetting.
+ */
+function sourceText(root: Element) {
+  const view = root.ownerDocument.defaultView!;
+  let out = "";
+  const walk = (el: Element) => {
+    if (el.matches(FORMULA)) {
+      const display = /mode=display/.test(el.getAttribute("type")!);
+      out += `${display ? "\\[" : "\\("}${el.textContent}${display ? "\\]" : "\\)"}`;
+      return;
+    }
+    if (
+      el.matches(
+        `${DRAWN_FORMULA}, ${SOLVED_BADGE}, script, style, template, noscript`,
+      )
+    )
+      return;
+    const style = view.getComputedStyle(el);
+    if (style.display === "none") return;
+    if (el.matches(FIGURE)) {
+      if (style.visibility === "hidden") return;
+      const name = normalized(
+        el.getAttribute("alt") ||
+          el.getAttribute("aria-label") ||
+          el.querySelector("title")?.textContent ||
+          "",
+      );
+      out += name ? ` [図: ${name}] ` : ` ${UNNAMED_FIGURE} `;
+      return;
+    }
+    const block =
+      el.tagName === "BR" || !/^(inline|contents|$)/.test(style.display);
+    if (block) out += "\n";
+    for (const node of el.childNodes)
+      if (node.nodeType === 3) {
+        if (style.visibility !== "hidden") out += node.nodeValue;
+      } else if (node.nodeType === 1) walk(node as Element);
+    if (block) out += "\n";
+  };
+  walk(root);
+  return normalized(out);
+}
+const figures = (section: Element) =>
+  [...section.querySelectorAll(FIGURE)].filter(
+    (el) => !el.matches(SOLVED_BADGE) && !el.closest(DRAWN_FORMULA),
+  );
+/** Text as shown in an exercise. One without formulas or figures reads as before. */
+function exerciseText(section: Element, el: Element | null) {
+  if (!el) return "";
+  return section.querySelector(FORMULA) || figures(section).length
+    ? sourceText(el)
+    : normalized((el as HTMLElement).innerText ?? "");
+}
 function enabled(el: HTMLElement) {
   return visible(el) && !el.matches(':disabled, [aria-disabled="true"]');
 }
@@ -462,24 +527,31 @@ export class StudyDOM {
         ].filter(visible);
         const inputs: HTMLInputElement[][] = [];
         const questions: Quiz["questions"] = [];
-        // Study inserts an empty-alt completion badge after selecting an answer.
-        // It is UI decoration; question/option media must still stop the run.
+        const read = (el: Element | null) =>
+          el && visible(el) ? exerciseText(section, el) : "";
+        if (section.querySelector("video, audio"))
+          return {
+            kind: "blocked",
+            reason:
+              "動画や音声を使う問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
+          };
+        // A drawn formula is read from the TeX that MathJax keeps beside it.
         if (
+          [...section.querySelectorAll("math, mjx-container")].some(
+            (el) => !el.closest(DRAWN_FORMULA),
+          ) ||
           [
             ...section.querySelectorAll(
-              "img, canvas, svg, video, audio, math, .MathJax, mjx-container",
+              '[id^="MathJax-Element-"][id$="-Frame"]',
             ),
           ].some(
-            (media) =>
-              !media.matches(
-                '.shoumon-badge[data-testid="shoumon-badge-solved"] > img.shoumon-badge__img[alt=""]',
-              ),
+            (el) => !doc.getElementById(el.id.slice(0, -6))?.matches(FORMULA),
           )
         )
           return {
             kind: "blocked",
             reason:
-              "図や数式のある問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
+              "数式を文字として読み取れない問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
           };
         for (const [i, item] of items.entries()) {
           if (item.querySelector("textarea, select, [contenteditable=true]"))
@@ -526,26 +598,41 @@ export class StudyDOM {
                     .map((id) => doc.getElementById(id));
                   // Labels can be aria-hidden because the radio already exposes their name.
                   return normalized(
-                    labelled
-                      .map((el) => (el as HTMLElement | null)?.innerText ?? "")
-                      .join(" ") ||
+                    labelled.map((el) => exerciseText(section, el)).join(" ") ||
                       [...(f.labels ?? [])]
-                        .map((el) => el.innerText)
+                        .map((el) => exerciseText(section, el))
                         .join(" ") ||
-                      renderedText(f.parentElement),
+                      read(f.parentElement),
                   );
                 });
           questions.push({
             id: `q${i + 1}`,
-            text: renderedText(item.querySelector(".question")),
+            text: read(item.querySelector(".question")),
             kind,
             options,
           });
           inputs.push(fields);
         }
+        // The AI is told where a figure is, but cannot see it. That is enough to
+        // pick one of several readable choices (a wrong pick is tried again;
+        // owner, 2026-12-21: 4択 should not stop the run), and for nothing else.
+        // Study folds the other choices away after a pick, so one may be left.
+        if (
+          figures(section).length &&
+          !questions.every(
+            (q) =>
+              q.kind === "single" &&
+              !q.options.some((option) => option.includes(UNNAMED_FIGURE)),
+          )
+        )
+          return {
+            kind: "blocked",
+            reason:
+              "図の中身を見ないと答えられない問題のため、止めました。ページで答えてから「Resume saved run」を押してください。",
+          };
         const parsed = quizSchema.safeParse({
           title,
-          statement: renderedText(section.querySelector(".statement")),
+          statement: read(section.querySelector(".statement")),
           questions,
         });
         // Study re-renders the exercise while it saves a selected choice, and
@@ -642,7 +729,7 @@ export class StudyDOM {
       ].find(visible);
       if (!section) continue;
       const submit = namedButton(doc, ["答え合わせ"]);
-      let text = renderedText(section);
+      let text = exerciseText(section, section);
       if (!submit || !text.includes(quiz.statement)) return null;
       if (
         inputs.length === quiz.questions.length &&

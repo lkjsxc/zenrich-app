@@ -4,6 +4,7 @@ import {
   mediaRangeError,
   privateText,
 } from "./desktop-runtime";
+import { INLINE_IMAGE } from "../core/document-formats";
 import { readDocumentHtml } from "../core/document-html";
 import { z } from "zod";
 import {
@@ -278,9 +279,7 @@ export async function movieSources(
 }
 export function extractHtml(html: string, url: string) {
   return readDocumentHtml(html, url, (target) => {
-    if (
-      /^data:image\/(png|jpeg|webp|bmp);base64,[a-z0-9+/=\s]+$/i.test(target)
-    ) {
+    if (INLINE_IMAGE.test(target)) {
       if (target.length > 70 * 1024 * 1024)
         throw new Error(
           "The embedded image exceeds 50 MB. Import a smaller copy.",
@@ -292,7 +291,7 @@ export function extractHtml(html: string, url: string) {
 }
 
 export async function readMaterial(url: string, signal: AbortSignal) {
-  if (/^data:image\/(png|jpeg|webp|bmp);base64,[a-z0-9+/=\s]+$/i.test(url)) {
+  if (INLINE_IMAGE.test(url)) {
     if (url.length > 70 * 1024 * 1024)
       throw new Error("The embedded image exceeds 50 MB.");
     signal.throwIfAborted();
