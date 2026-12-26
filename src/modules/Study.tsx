@@ -12,6 +12,7 @@ import { stopSavedRun } from "../study/desktop";
 import { RunQuizzes, RunTranscripts } from "../ui/StudyPanel";
 import { openStudyChapter, openUniversity } from "../ui/browser-state";
 import { STUDY_HOME, STUDY_ORIGIN } from "../core/browser-tabs";
+import { pictureUrl } from "../ai/pictures";
 import type { ProviderProfile, RunRecord } from "../study/model";
 import {
   chooseRun,
@@ -37,6 +38,7 @@ export function Study() {
   );
   const saved = chooseRun(runs ?? [], settings.studyRunId),
     current = session.armed && session.record ? session.record : saved;
+  const shownPictures = current?.checkpoint.context?.pictures ?? [];
   const hasCurrentContextError =
     !!current?.checkpoint.context?.error &&
     current.checkpoint.message === current.checkpoint.context.error;
@@ -384,6 +386,9 @@ export function Study() {
                 {current?.checkpoint.context?.prompt
                   ? ` · ${current.checkpoint.context.prompt.length.toLocaleString()} characters`
                   : ""}
+                {shownPictures.length
+                  ? ` · ${shownPictures.length} ${shownPictures.length === 1 ? "picture" : "pictures"}`
+                  : ""}
                 . No source text is silently shortened. If sources are missing
                 or exceed a connection’s source budget, Study pauses for review.
               </p>
@@ -396,6 +401,12 @@ export function Study() {
                 {current?.checkpoint.context?.prompt ||
                   "No request prepared yet."}
               </pre>
+              {shownPictures.map((picture, i) => (
+                <figure key={i} className="request-picture">
+                  <img src={pictureUrl(picture)} alt="" />
+                  <figcaption>{picture.at}</figcaption>
+                </figure>
+              ))}
             </details>
           </section>
         </aside>

@@ -89,7 +89,7 @@ it("opens AI settings on where each feature runs and what it sends", async () =>
     {
       name: "Study quiz answers",
       where: "example.org · study-model",
-      sent: "Sent online: Each quiz and the lecture before it",
+      sent: "Sent online: Each quiz with its pictures, and the lecture before it",
     },
     {
       name: "Making cards",

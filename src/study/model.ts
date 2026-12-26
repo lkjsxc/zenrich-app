@@ -1,6 +1,7 @@
 import { isLocalProvider } from "../ai/local-provider";
 import { z } from "zod";
 import type { Provider } from "../core/schema";
+import { MAX_PICTURES, pictureSchema } from "../ai/pictures";
 import { quizSchema, solutionSchema } from "../ai/study";
 import { version } from "../../package.json";
 
@@ -69,6 +70,8 @@ export const studyContextSchema = z.object({
   fingerprint: z.string().max(100),
   // Exact serialized request, retained for the most recent prepared question.
   prompt: z.string().max(4_000_000),
+  /** The pictures of that question, sent with it to an AI that can see. */
+  pictures: z.array(pictureSchema).max(MAX_PICTURES).optional(),
   error: z.string().max(5000).optional(),
 });
 export type StudyContext = z.infer<typeof studyContextSchema>;

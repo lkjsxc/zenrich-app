@@ -8,6 +8,7 @@ import {
   type Quiz,
   type Solution,
 } from "../src/ai/study";
+import type { PictureSource } from "../src/ai/pictures";
 import {
   MAX_MATERIALS,
   MAX_QUIZ_RETRIES,
@@ -85,6 +86,7 @@ export class CourseRunner {
       quiz: Quiz,
       record: RunRecord,
       signal: AbortSignal,
+      pictures: PictureSource[],
     ) => Promise<Solution>,
     readonly save: Save,
     readonly update: (record: RunRecord, running: boolean) => void,
@@ -1155,7 +1157,10 @@ export class CourseRunner {
           // the AI again would take minutes and mostly repeat its answer.
           answer =
             nextSolution(o.quiz, wrong) ??
-            validateSolution(await this.solve(o.quiz, r, signal), o.quiz);
+            validateSolution(
+              await this.solve(o.quiz, r, signal, o.pictures),
+              o.quiz,
+            );
         } catch (error) {
           // Pause and Stop end the run; any other failure on a single-choice
           // quiz gets a fallback pick so the run continues (owner, 2026-12-21).

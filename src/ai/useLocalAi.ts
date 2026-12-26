@@ -47,15 +47,16 @@ export async function checkLocalAi() {
   }
 }
 
-/** Downloads and verifies the runtime and model. Only on an explicit click. */
-export async function setupLocalAi() {
+/** Downloads and verifies the runtime and model, and with `vision` the part
+ * that looks at pictures. Only on an explicit click. */
+export async function setupLocalAi(vision = false) {
   if (view.preparing) return;
   const c = new AbortController();
   control = c;
   set({ preparing: true, error: "" });
   try {
     set({
-      status: await prepareLocal(c.signal, (status) => set({ status })),
+      status: await prepareLocal(c.signal, (status) => set({ status }), vision),
     });
   } catch (e) {
     set({

@@ -1,4 +1,5 @@
 import { quizSchema, type Quiz, type Solution } from "../src/ai/study";
+import type { PictureSource } from "../src/ai/pictures";
 import { coursePath } from "../src/study/model";
 
 export type Lesson = { label: string; index: number; complete: boolean };
@@ -66,6 +67,19 @@ function pictureCode(el: Element) {
   for (let i = 0; i < file.length; i++)
     h = Math.imul(h ^ file.charCodeAt(i), 0x01000193);
   return (h >>> 0).toString(16).padStart(8, "0");
+}
+/** Where to read a picture. Undefined for one that only this page can draw. */
+function pictureSource(el: Element) {
+  if (el.matches("img")) {
+    const src =
+      (el as HTMLImageElement).currentSrc || (el as HTMLImageElement).src;
+    return /^(https:|data:image\/)/i.test(src) ? src : undefined;
+  }
+  if (!el.matches("svg")) return undefined;
+  const view = el.ownerDocument.defaultView as unknown as {
+    XMLSerializer: typeof XMLSerializer;
+  };
+  return `data:image/svg+xml,${encodeURIComponent(new view.XMLSerializer().serializeToString(el))}`;
 }
 const RAISED = "sup, sub";
 // Study typesets formulas with MathJax 2 (CommonHTML), observed 2026-12-26: an
@@ -257,6 +271,8 @@ export type Observation =
   | {
       kind: "quiz";
       quiz: Quiz;
+      /** Kept out of the quiz: signed addresses change on every visit. */
+      pictures: PictureSource[];
       inputs: HTMLInputElement[][];
       submit: HTMLElement;
     }
@@ -559,6 +575,14 @@ export class StudyDOM {
         const questions: Quiz["questions"] = [];
         const read = (el: Element | null) =>
           el && visible(el) ? exerciseText(section, el) : "";
+        const pictures: PictureSource[] = [];
+        const look = (at: string, el: Element | null) => {
+          for (const figure of el ? figures(el) : []) {
+            const url = pictureSource(figure);
+            if (url) pictures.push({ at, url });
+          }
+        };
+        look("statement", section.querySelector(".statement"));
         if (section.querySelector("video, audio"))
           return {
             kind: "blocked",
@@ -622,19 +646,25 @@ export class StudyDOM {
           const options =
             kind === "word"
               ? []
-              : fields.map((f) => {
+              : fields.map((f, j) => {
                   const labelled = (f.getAttribute("aria-labelledby") ?? "")
                     .split(/\s+/)
                     .map((id) => doc.getElementById(id));
                   // Labels can be aria-hidden because the radio already exposes their name.
-                  return normalized(
-                    labelled.map((el) => exerciseText(section, el)).join(" ") ||
-                      [...(f.labels ?? [])]
-                        .map((el) => exerciseText(section, el))
-                        .join(" ") ||
-                      read(f.parentElement),
-                  );
+                  for (const shown of [labelled, [...(f.labels ?? [])]]) {
+                    const text = normalized(
+                      shown.map((el) => exerciseText(section, el)).join(" "),
+                    );
+                    if (!text) continue;
+                    shown.forEach((el) =>
+                      look(`q${i + 1} choice ${j + 1}`, el),
+                    );
+                    return text;
+                  }
+                  look(`q${i + 1} choice ${j + 1}`, f.parentElement);
+                  return normalized(read(f.parentElement));
                 });
+          look(`q${i + 1}`, item.querySelector(".question"));
           questions.push({
             id: `q${i + 1}`,
             text: read(item.querySelector(".question")),
@@ -682,7 +712,13 @@ export class StudyDOM {
           [...doc.querySelectorAll<HTMLElement>("button")].find(
             (b) => visible(b) && normalized(b.innerText) === "答え合わせ",
           )!;
-        return { kind: "quiz", quiz: parsed.data, inputs, submit: button };
+        return {
+          kind: "quiz",
+          quiz: parsed.data,
+          pictures,
+          inputs,
+          submit: button,
+        };
       }
       const video = [...doc.querySelectorAll<HTMLVideoElement>("video")].find(
         visible,

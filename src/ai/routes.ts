@@ -144,7 +144,7 @@ export function featureRoutes(input: RouteInput): FeatureRoute[] {
       id: "study",
       name: "Study quiz answers",
       route: studyRoute,
-      sends: "Each quiz and the lecture before it",
+      sends: "Each quiz with its pictures, and the lecture before it",
       issue: studyOff
         ? ""
         : studyRoute.kind !== "none" && notFree

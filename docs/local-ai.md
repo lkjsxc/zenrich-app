@@ -15,6 +15,14 @@ New desktop profiles select a keyless local connection. Existing settings and we
 
 The model is 5,060,482,240 bytes. Files live in `~/.zenrich/local-ai` (Windows `%USERPROFILE%\.zenrich\local-ai`). Remove that directory while Zenrich and Edge are closed to reclaim space. See [third-party notices](../THIRD_PARTY_NOTICES.md).
 
+## Pictures in quizzes
+
+`mmproj-Q8_0.gguf` (559,875,776 bytes, from the same pinned Hugging Face revision) lets the same model look at pictures. It is optional: `prepareLocal(signal, onProgress, true)` downloads it, `localStatus().vision` says whether it is there, and the engine is `ready` without it. The helper loads it only once a request has pictures, by starting the server again with `--mmproj`; later text requests share that server until it goes idle.
+
+The model card lists text only, so its reading was measured before this was offered. On 2026-12-27 it answered 88 made-up four-choice questions in the format Zenrich sends, on hosted Linux runners without a GPU: 47 were right, where guessing gives 22. Simple shapes were always right (16 of 16) and the tallest bar of a chart mostly (12 of 16). Venn diagrams were right half the time (8 of 16), and seven-segment digits were no better than guessing (11 of 40). It called 54 answers certain, 18 of them wrong. A question took about 22 seconds. Putting the pictures first, or each beside its choice, was no better.
+
+`src/study/quiz-pictures.ts` runs in the private collector: it reads the pictures the quiz page shows, draws them on white and saves them with the run's prepared request. A picture that cannot be read is left out. `solveQuiz` sends them after the quiz text, each after a line such as `Picture: q1 choice 2`, and asks once more without them if the model refuses.
+
 ## Assistant chat
 
 The chat gives the bundled model the same read-only tools as an online one (`src/ai/agent`), with limits of its own (`LIMITS.local`): five lookup rounds, 16,000 characters of conversation and results, and answers up to 1,536 tokens. The saved connection's smaller budget applies to quizzes, summaries and cards only.

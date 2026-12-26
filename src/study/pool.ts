@@ -1,4 +1,5 @@
 import { isLocalProvider } from "../ai/local-provider";
+import type { Picture } from "../ai/pictures";
 import { solveQuiz, type Quiz, type Solution } from "../ai/study";
 import {
   nextQuotaReset,
@@ -69,13 +70,14 @@ export type PoolDependencies = {
     quiz: Quiz,
     context: string,
     signal: AbortSignal,
+    pictures?: Picture[],
   ) => Promise<Solution>;
   quota: (profile: ProviderProfile, signal: AbortSignal) => Promise<boolean>;
 };
 const defaults: PoolDependencies = {
   now: Date.now,
   wait: sleepUntil,
-  solve: (p, q, context, signal) =>
+  solve: (p, q, context, signal, pictures) =>
     solveQuiz(
       p.provider,
       q,
@@ -84,6 +86,7 @@ const defaults: PoolDependencies = {
       isLocalProvider(p.provider)
         ? undefined
         : profileKey(p.id, p.provider.baseUrl),
+      pictures,
     ),
   quota: async (p, signal) => {
     if (
@@ -119,6 +122,7 @@ export async function solveWithPool(
   overrides: Partial<PoolDependencies> & {
     /** Fail instead of waiting when every connection is cooling down. */
     noWait?: boolean;
+    pictures?: Picture[];
   } = {},
 ) {
   if (!profiles.length || profiles.some((p) => !isAutomaticFreeProfile(p)))
@@ -137,6 +141,7 @@ export async function solveWithPool(
       quiz,
       context,
       signal,
+      overrides.pictures,
     );
     signal.throwIfAborted();
     return result;
@@ -195,7 +200,13 @@ export async function solveWithPool(
           attempt: true,
           message: `Solving with ${p.label} · ${p.provider.model}`,
         });
-        const result = await deps.solve(p, quiz, context, attemptSignal);
+        const result = await deps.solve(
+          p,
+          quiz,
+          context,
+          attemptSignal,
+          overrides.pictures,
+        );
         if (signal.aborted) throw new Error("Stopped.");
         await save({
           retries,

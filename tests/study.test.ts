@@ -584,6 +584,18 @@ describe("Study DOM boundary", () => {
       const { d, doc, adapter, plan, seen } = visit(order, `s${n}`);
       expect(seen.quiz.statement).toBe("表示はどれか。 [図]");
       expect(new Set(seen.quiz.questions[0].options).size).toBe(4);
+      // Whole addresses for reading them now, beside the quiz and not in it.
+      expect(seen.pictures).toEqual([
+        {
+          at: "statement",
+          url: `https://cdn.example/e5/55.png?Signature=s${n}`,
+        },
+        ...order.map((file, i) => ({
+          at: `q1 choice ${i + 1}`,
+          url: `https://cdn.example/${file}?Signature=s${n}`,
+        })),
+      ]);
+      expect(JSON.stringify(seen.quiz)).not.toContain("Signature");
       const next = n
         ? nextSolution(seen.quiz, wrong)
         : fallbackSolution(seen.quiz, "no answer");

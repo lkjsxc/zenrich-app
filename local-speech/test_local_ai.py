@@ -65,6 +65,35 @@ class LocalAITests(unittest.TestCase):
             self.ai.run(self.state)
         self.assertEqual([p.name for p in self.ai.root.iterdir()], [self.ai.runtime.name])
 
+    @patch('local_ai.urllib.request.urlopen')
+    def test_the_picture_part_is_optional_and_never_downloaded_unasked(self, download):
+        vision = fixture('mmproj.gguf', b'eyes')
+        pictures = [dict(at='q1 choice 1', type='image/png', data='QUJD')]
+        with patch('local_ai.VISION', vision):
+            download.side_effect = [io.BytesIO(b'runtime'), io.BytesIO(b'model')]
+            status = self.ai.run(self.state)
+            self.assertEqual((status['state'], status['vision']), ('ready', False))
+            with self.assertRaisesRegex(ValueError, 'extra download'):
+                self.ai.run(self.state, dict(self.params, pictures=pictures))
+            self.assertEqual(download.call_count, 2)
+            download.side_effect = [io.BytesIO(b'eyes')]
+            status = self.ai.run(self.state, None, True)
+            self.assertEqual((status['state'], status['vision']), ('ready', True))
+            self.assertEqual(self.state['progress']['asset'], 'vision')
+            with self.assertRaisesRegex(ValueError, 'Invalid'):
+                self.ai.run(self.state, dict(self.params, pictures=[dict(pictures[0], data='https://x')]))
+
+    @patch('local_ai.http.client.HTTPConnection')
+    def test_pictures_follow_the_question_with_their_places(self, connect):
+        conn = connect.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps({'choices': [dict(finish_reason='stop', message=dict(content='OK'))]}).encode()
+        complete(10000, 'ephemeral', dict(self.params, pictures=[dict(at='q1 choice 2', type='image/png', data='QUJD')]))
+        self.assertEqual(json.loads(conn.request.call_args.args[2])['messages'][1]['content'], [
+            {'type': 'text', 'text': 'lecture'}, {'type': 'text', 'text': 'Picture: q1 choice 2'},
+            {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,QUJD'}}])
+
     def test_invalid_inputs_fail_before_launch(self):
         for value in (-1, True, 5000, '40'):
             with self.assertRaisesRegex(ValueError, 'Invalid'):
@@ -152,6 +181,7 @@ import http.server, json, sys, time
 class Reply(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         text = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['messages'][1]['content']
+        if isinstance(text, list): text = text[0]['text']
         if text == 'slow': time.sleep(60)
         body = json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': text}}]}).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers()
@@ -263,10 +293,11 @@ class WarmServerTests(unittest.TestCase):
             self.servers.append(process)
             return process
 
-        def launch(state):
+        def launch(state, sees):
             stage = Stage(self.ai.root)
             with patch('local_ai.subprocess.Popen', start):
-                server = Server(Path(stage.name) / 'llama-server', 'model', stage, state, self.host.cancelled)
+                server = Server(Path(stage.name) / 'llama-server', 'model', stage, state, self.host.cancelled,
+                                'vision' if sees else None)
             self.host.threads.append(server.watcher)
             server.listen()
             return server
@@ -300,6 +331,20 @@ class WarmServerTests(unittest.TestCase):
         self.assertEqual(self.wait('b')['result'], 'two')
         self.assertEqual(len(self.servers), 1)
         self.assertEqual(self.host.call('status', {'job': 'a'}), {'state': 'idle'})
+
+    def test_the_first_picture_loads_the_model_again_with_its_picture_part(self):
+        self.ask('one', 'a')
+        self.wait('a')
+        picture = dict(at='q1', type='image/png', data='QUJD')
+        with patch.object(self.ai, 'present', lambda asset: True):
+            for job in 'bc':
+                self.host.call('ai-generate', dict(job=job, system='rules', prompt='two', maxTokens=20, pictures=[picture]))
+                self.assertEqual(self.wait(job)['state'], 'done')
+        self.assertEqual(len(self.servers), 2)
+        self.assertIsNotNone(self.servers[0].poll())
+        self.ask('three', 'd')
+        self.assertEqual(self.wait('d')['result'], 'three')
+        self.assertEqual(len(self.servers), 2)
 
     def test_idle_server_ends_and_the_next_request_starts_again(self):
         with patch('local_ai.IDLE_SECONDS', 0):

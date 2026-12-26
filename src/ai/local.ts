@@ -1,3 +1,4 @@
+import type { Picture } from "./pictures";
 import { localProvider, localSupported } from "./local-provider";
 export {
   localProvider,
@@ -7,10 +8,12 @@ export {
 
 export type LocalStatus = {
   state: "missing" | "downloading" | "verifying" | "ready" | "unsupported";
-  asset: "runtime" | "model";
+  asset: "runtime" | "model" | "vision";
   bytes: number;
   total: number;
   model: string;
+  /** The optional download that lets the model look at pictures is here. */
+  vision?: boolean;
 };
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<any>;
@@ -83,10 +86,12 @@ function operation<T>(
 export async function prepareLocal(
   signal: AbortSignal,
   onProgress?: (s: LocalStatus) => void,
+  /** Also download the part that looks at pictures. */
+  vision = false,
 ) {
   const status = await operation<LocalStatus>(
     "ai-prepare",
-    {},
+    vision ? { vision } : {},
     signal,
     onProgress,
   );
@@ -100,10 +105,17 @@ export function generateLocal(
   maxTokens: number,
   signal: AbortSignal,
   schema?: object,
+  pictures: Picture[] = [],
 ) {
   return operation<string>(
     "ai-generate",
-    { system, prompt, maxTokens, ...(schema ? { schema } : {}) },
+    {
+      system,
+      prompt,
+      maxTokens,
+      ...(schema ? { schema } : {}),
+      ...(pictures.length ? { pictures } : {}),
+    },
     signal,
   );
 }

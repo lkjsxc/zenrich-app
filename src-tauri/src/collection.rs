@@ -43,6 +43,10 @@ pub enum Task {
     QuizContext {
         run: String,
         quiz: serde_json::Value,
+        /// Where the quiz shows pictures and their Study addresses. The
+        /// collector checks each one; `null` when there are none.
+        #[serde(default)]
+        pictures: serde_json::Value,
     },
 }
 
@@ -85,10 +89,17 @@ impl Task {
                 valid_course(course) && run.as_ref().is_none_or(|id| valid_id(id))
             }
             Self::Lecture { movie, run } => valid_movie(movie) && valid_id(run),
-            Self::QuizContext { run, quiz } => {
+            Self::QuizContext {
+                run,
+                quiz,
+                pictures,
+            } => {
                 valid_id(run)
                     && quiz.is_object()
-                    && serde_json::to_string(quiz).is_ok_and(|text| text.len() <= QUIZ_BYTES)
+                    && (pictures.is_null() || pictures.is_array())
+                    && [quiz, pictures].iter().all(|value| {
+                        serde_json::to_string(value).is_ok_and(|text| text.len() <= QUIZ_BYTES)
+                    })
             }
         }
     }
@@ -219,6 +230,7 @@ mod tests {
             r#"{"kind":"lecture","movie":"/courses/1/chapters/2/movie/3","run":"run-1"}"#,
             r#"{"kind":"transcribe","note":"n1","restart":true}"#,
             r#"{"kind":"quizContext","run":"run-1","quiz":{"title":"","statement":"x","questions":[]}}"#,
+            r#"{"kind":"quizContext","run":"r","quiz":{},"pictures":[{"at":"q1","url":"https://x"}]}"#,
         ] {
             assert!(task(json).is_some(), "{json}");
         }
@@ -238,6 +250,7 @@ mod tests {
             r#"{"kind":"unknown"}"#,
             r#"{"kind":"quizContext","run":"../x","quiz":{}}"#,
             r#"{"kind":"quizContext","run":"run-1","quiz":"code()"}"#,
+            r#"{"kind":"quizContext","run":"run-1","quiz":{},"pictures":"code()"}"#,
             r#"{"kind":"quizContext","run":"run-1"}"#,
         ] {
             assert!(task(json).is_none(), "{json}");

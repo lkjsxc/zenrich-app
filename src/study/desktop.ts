@@ -3,6 +3,7 @@ import { db, getSettings, updateSettings } from "../core/db";
 import { browserViews } from "../core/desktop-browser";
 import { desktopTask, desktopTaskBusy } from "../archive/desktop-client";
 import { credentials } from "../ai/credentials";
+import type { PictureSource } from "../ai/pictures";
 import { isLocalProvider } from "../ai/local-provider";
 import { quizSchema, type Solution } from "../ai/study";
 import { createFollower, useFollower } from "./follow";
@@ -61,7 +62,12 @@ export type PageInfo = {
 };
 type Event =
   | { type: "save"; id: string; record: unknown }
-  | { type: "solve"; id: string; quiz: unknown }
+  | {
+      type: "solve";
+      id: string;
+      quiz: unknown;
+      pictures?: PictureSource[];
+    }
   | { type: "progress"; record: unknown; running: boolean };
 type Take =
   | { closed: true }
@@ -442,7 +448,7 @@ async function loop(label: string, runId: string, mine: number) {
       }
       if (event.type === "solve") {
         // Answering takes minutes; keep polling the page meanwhile.
-        solve(event.id, event.quiz, runId);
+        solve(event.id, event.quiz, event.pictures, runId);
         continue;
       }
       let reply: Record<string, unknown>;
@@ -494,14 +500,21 @@ async function aiState(runId: string, update: AiState) {
 }
 
 /** Answer the runner's quiz request; a pause or stop ends it silently. */
-function solve(id: string, quiz: unknown, runId: string) {
+function solve(
+  id: string,
+  quiz: unknown,
+  pictures: PictureSource[] | undefined,
+  runId: string,
+) {
   solving?.abort();
   const control = new AbortController();
   solving = control;
   void (async () => {
     let reply: Record<string, unknown>;
     try {
-      reply = { data: await answerQuiz(quiz, runId, control.signal) };
+      reply = {
+        data: await answerQuiz(quiz, pictures ?? [], runId, control.signal),
+      };
     } catch (e) {
       // Pause and Stop already ended the runner's request.
       if (control.signal.aborted) return;
@@ -522,6 +535,7 @@ function solve(id: string, quiz: unknown, runId: string) {
 
 async function answerQuiz(
   raw: unknown,
+  pictures: PictureSource[],
   runId: string,
   signal: AbortSignal,
 ): Promise<Solution> {
@@ -537,7 +551,10 @@ async function answerQuiz(
     // Say so before the lecture is collected and transcribed for nothing.
     if (isLocalProvider(settings.provider)) {
       const { localStatus } = await import("../ai/local");
-      if ((await localStatus()).state !== "ready")
+      const local = await localStatus();
+      // Without the optional download the quiz is answered without seeing.
+      if (!local.vision) pictures = [];
+      if (local.state !== "ready")
         throw new Error(
           "このパソコンのAIがまだ準備できていません。「Settings → AI and transcription」でダウンロードするか、「Answer quizzes with AI」をオフにして「Resume saved run」を押してください。",
         );
@@ -554,7 +571,7 @@ async function answerQuiz(
       },
       message: "Preparing the preceding lecture…",
     });
-    await prepareLecture(record, quiz, signal);
+    await prepareLecture(record, quiz, pictures, signal);
     const ready = await db.studyRuns.get(runId);
     if (!ready) throw new Error("Run paused.");
     const fitted = await preparedQuizNotes(
@@ -576,7 +593,10 @@ async function answerQuiz(
       fitted.notes,
       signal,
       (s) => aiState(runId, s),
-      { noWait: !waitsForCooldown(quiz) },
+      {
+        noWait: !waitsForCooldown(quiz),
+        pictures: ready.checkpoint.context?.pictures,
+      },
     );
     return noteExcerpts(answer, fitted);
   });
@@ -594,6 +614,7 @@ async function answerQuiz(
 async function prepareLecture(
   record: RunRecord,
   quiz: unknown,
+  pictures: PictureSource[],
   signal: AbortSignal,
 ) {
   let last = "";
@@ -615,7 +636,12 @@ async function prepareLecture(
     signal.throwIfAborted();
   }
   await desktopTask(
-    { kind: "quizContext", run: record.id, quiz },
+    {
+      kind: "quizContext",
+      run: record.id,
+      quiz,
+      ...(pictures.length ? { pictures } : {}),
+    },
     signal,
     progress,
   );

@@ -273,7 +273,7 @@ class Host:
             request = p if method == 'ai-generate' else None
             # The helper outlives one answer: drop finished private text.
             for key in [k for k, v in self.operations.items() if v['state'] != 'running']: del self.operations[key]
-            return self.operation(job, lambda state: self.ai.run(state, request))
+            return self.operation(job, lambda state: self.ai.run(state, request, p.get('vision') is True))
         if method == 'prepare': return self.operation('prepare', self.prepare)
         if method == 'status':
             state = self.operations.get(job, {'state':'idle'})

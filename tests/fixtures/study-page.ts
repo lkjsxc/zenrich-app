@@ -38,9 +38,13 @@ const buttons = [...chapter.querySelectorAll("button")].filter((b) =>
 );
 const quizzes: Record<
   string,
-  { statement: string; correct: string; pictures?: boolean }
+  { statement: string; correct: string; pictures?: boolean; figure?: boolean }
 > = {
-  "Four-choice practice": { statement: "What is 2 + 2?", correct: "2" },
+  "Four-choice practice": {
+    statement: "What is 2 + 2?",
+    correct: "2",
+    figure: true,
+  },
   "Misleading practice": {
     statement: "What is 10 - 4?",
     correct: "4",
@@ -77,14 +81,13 @@ function open(index: number) {
       };
     } else {
       const quiz = quizzes[title];
-      const choice = (n: number) =>
-        quiz.pictures
-          ? `<img alt="" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text y="30">${n}</text></svg>`)}">`
-          : n;
+      const picture = (text: string) =>
+        `<img alt="" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><text y="30">${text}</text></svg>`)}">`;
+      const choice = (n: number) => (quiz.pictures ? picture(`${n}`) : n);
       let first = "";
       const ask = () => {
         // The question shows the earlier attempts above it, as Study does.
-        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/><span>${choice(n)}</span></label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
+        doc.body.innerHTML = `${first ? `<ul><li>初回 ${first}</li></ul>` : ""}<section class="exercise"><div class="statement">${quiz.statement}</div><ul><li class="exercise-item"><div class="question">【選択肢】${quiz.figure ? picture("?") : ""}</div><div class="choice-options">${[3, 4, 5, 6].map((n, i) => `<label><input type="radio" name="answer" value="${i + 1}"/><span>${choice(n)}</span></label>`).join("")}</div></li></ul></section><button disabled>答え合わせ</button>`;
         const submit = doc.querySelector("button")!;
         const statement = doc.querySelector(".statement")!;
         doc.querySelector("section")!.addEventListener("change", () => {

@@ -444,7 +444,8 @@ mod tests {
         }));
         assert!(needs_study(&Task::QuizContext {
             run: "run".into(),
-            quiz: serde_json::json!({})
+            quiz: serde_json::json!({}),
+            pictures: serde_json::Value::Null
         }));
     }
 

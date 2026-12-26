@@ -19,9 +19,11 @@ import {
   type RunRecord,
 } from "../src/study/model";
 import type { Solution } from "../src/ai/study";
+import { MAX_PICTURES, type PictureSource } from "../src/ai/pictures";
 
 type Request =
-  { type: "save"; record: RunRecord } | { type: "solve"; quiz: unknown };
+  | { type: "save"; record: RunRecord }
+  | { type: "solve"; quiz: unknown; pictures: PictureSource[] };
 export type Outgoing =
   | (Request & { id: string })
   | { type: "progress"; record: RunRecord; running: boolean };
@@ -78,8 +80,12 @@ export function createTabRunner(doc: Document = document) {
     });
   const runner = new CourseRunner(
     dom,
-    (quiz, _record, signal) =>
-      request<Solution>({ type: "solve", quiz }, signal, 0),
+    (quiz, _record, signal, pictures) =>
+      request<Solution>(
+        { type: "solve", quiz, pictures: pictures.slice(0, MAX_PICTURES) },
+        signal,
+        0,
+      ),
     (record) => request<RunRecord>({ type: "save", record }),
     (record, running) => {
       // Only the latest view of progress matters; requests keep their order.

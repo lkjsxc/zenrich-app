@@ -44,11 +44,15 @@ if (params.has("desktop")) {
     ].map((label, index) => ({ label, index, complete: index < 1 })),
     running: false,
   };
-  // A fake local AI helper: `&ai=ready` is set up; otherwise Download runs a
+  // A fake local AI helper: `&ai=ready` is set up, `&ai=sees` also has the
+  // picture download; otherwise Download runs a
   // short simulated runtime and model download.
   const model = "NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL";
   let ai = {
-    state: params.get("ai") === "ready" ? "ready" : "missing",
+    state: ["ready", "sees"].includes(params.get("ai") ?? "")
+      ? "ready"
+      : "missing",
+    vision: params.get("ai") === "sees",
     asset: "model",
     bytes: 0,
     total: 0,

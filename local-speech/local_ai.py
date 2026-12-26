@@ -1,4 +1,4 @@
-"""One pinned text model and a private llama.cpp process, kept warm briefly."""
+"""One pinned model, its optional picture part and a private llama.cpp process, kept warm briefly."""
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -35,6 +35,9 @@ MODEL = Asset(
     'https://huggingface.co/unsloth/NVIDIA-Nemotron-3.5-Bolt-E4B-GGUF/resolve/'
     'b738967d6da3441a7d1c71fcec15e49e32e16ecd/NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf',
     5060482240, '84ff34f5834b929043f5ae74799e8d562d4056998f6a5923ceb44831e8ad84d6')
+# Lets the same model look at pictures. Optional, and downloaded separately.
+VISION = Asset(MODEL.url.rsplit('/', 1)[0] + '/mmproj-Q8_0.gguf', 559875776,
+               '6e0602540b342560e0ec62b182e8ea3bf54cc8e352b5e912f20cbb7a847cf23d')
 BUILD = 'b13361'
 RELEASE = f'https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-'
 RUNTIMES = {
@@ -154,16 +157,19 @@ class LocalAI:
 
     def status(self, state, asset, count):
         return dict(state=state, model=MODEL.name[:-5], bytes=count, total=asset.size,
-                    asset='model' if asset == MODEL else 'runtime')
+                    asset={MODEL: 'model', VISION: 'vision'}.get(asset, 'runtime'))
+
+    def present(self, asset):
+        path = self.root / asset.name
+        return path.is_file() and path.stat().st_size == asset.size
 
     def info(self):
         if not self.runtime:
             return self.status('unsupported', MODEL, 0)
         for asset in (self.runtime, MODEL):
-            path = self.root / asset.name
-            if not path.is_file() or path.stat().st_size != asset.size:
+            if not self.present(asset):
                 return self.status('missing', asset, 0)
-        return self.status('ready', MODEL, MODEL.size)
+        return dict(self.status('ready', MODEL, MODEL.size), vision=self.present(VISION))
 
     def check(self, state):
         if state['cancel'].is_set() or self.closed.is_set():
@@ -216,7 +222,7 @@ class LocalAI:
             tmp.replace(path)
         return path
 
-    def run(self, state, request=None):
+    def run(self, state, request=None, vision=False):
         if not self.runtime:
             raise ValueError('Unsupported local AI platform.')
         if request is not None:
@@ -231,20 +237,30 @@ class LocalAI:
                     or any(not isinstance(request.get(k), str) or not request[k].strip()
                            for k in (('system',) if 'chat' in request else ('prompt', 'system')))
                     or not isinstance(request.get('schema', {}), dict)
-                    or len(json.dumps(request.get('schema', {}))) > 20000):
+                    or len(json.dumps(request.get('schema', {}))) > 20000
+                    or not valid_pictures(request.get('pictures', []))):
                 raise ValueError('Invalid local AI request.')
+            if request.get('pictures') and not self.present(VISION):
+                raise ValueError('Local AI cannot look at pictures without its extra download.')
         self.root.mkdir(mode=0o700, exist_ok=True)
         try:
             if request is None:
                 remove_stale(self.root)
                 self.ensure(state, self.runtime, True)
                 self.ensure(state, MODEL, True)
+                if vision:
+                    self.ensure(state, VISION, True)
                 return self.info()
             state['limit'] = CHAT_SECONDS if 'chat' in request else REQUEST_SECONDS
             with self.lock:
                 server = self.server
+                # The picture part takes memory, so it is loaded with the model
+                # only once a request has pictures.
+                sees = bool(request.get('pictures'))
+                if server and sees and not server.sees:
+                    server.stop()
                 if not server or not server.claim(state):
-                    server = self.server = self.launch(state)
+                    server = self.server = self.launch(state, sees)
                 try:
                     return complete(server.port, server.auth, request, state)
                 except (OSError, http.client.HTTPException):
@@ -258,9 +274,10 @@ class LocalAI:
             self.check(state)
             raise ValueError('Local AI download failed.' if request is None else 'Local inference failed.') from e
 
-    def launch(self, state):
+    def launch(self, state, sees):
         archive = self.ensure(state, self.runtime, False)
         model = self.ensure(state, MODEL, False)
+        vision = self.ensure(state, VISION, False) if sees else None
         self.check(state)
         remove_stale(self.root)
         # Extract only from the verified release, into a fresh private
@@ -276,7 +293,7 @@ class LocalAI:
                     tar.extractall(stage.name, filter='data')
                 binary = Path(stage.name) / f'llama-{BUILD}' / 'llama-server'
             self.check(state)
-            server = Server(binary, model, stage, state, self.closed)
+            server = Server(binary, model, stage, state, self.closed, vision)
         except BaseException:
             stage.cleanup()
             raise
@@ -294,7 +311,8 @@ class Server:
     """A loopback llama.cpp process. One thread owns its whole life: it ends on
     cancellation, on a request over its time limit, when idle, or with the app."""
 
-    def __init__(self, binary, model, stage, state, closed):
+    def __init__(self, binary, model, stage, state, closed, vision=None):
+        self.sees = vision is not None
         self.auth = secrets.token_hex(32)
         self.port = 0
         self.stage = stage
@@ -312,7 +330,8 @@ class Server:
                 '--offline', '--no-ui', '--no-context-shift', '--no-repack', '-np', '1',
                 '--cache-ram', '0', '-c', '16384', '-b', '256', '-ub', '128',
                 '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on',
-                '-t', str(min(8, os.cpu_count() or 1))]
+                '-t', str(min(8, os.cpu_count() or 1)),
+                *(['--mmproj', str(vision)] if vision else [])]
         self.process = subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                         pass_fds=() if os.name == 'nt' else (stage.lock.fileno(),),
@@ -363,6 +382,26 @@ class Server:
             if self.process.poll() is None:
                 self.process.kill()
         self.watcher.join()
+
+
+def valid_pictures(pictures):
+    return (isinstance(pictures, list) and len(pictures) <= 24
+            and all(isinstance(p, dict) and set(p) == {'at', 'type', 'data'}
+                    and isinstance(p['at'], str) and 0 < len(p['at']) <= 80
+                    and p['type'] in ('image/png', 'image/jpeg')
+                    and isinstance(p['data'], str) and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', p['data'])
+                    for p in pictures))
+
+
+def question(request):
+    """The request text, then each picture after a line that says where it belongs."""
+    if not request.get('pictures'):
+        return request['prompt']
+    parts = [dict(type='text', text=request['prompt'])]
+    for p in request['pictures']:
+        parts += [dict(type='text', text='Picture: ' + p['at']),
+                  dict(type='image_url', image_url=dict(url=f"data:{p['type']};base64,{p['data']}"))]
+    return parts
 
 
 def discard(stream):
@@ -418,7 +457,7 @@ def complete(port, auth, request, state=None):
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=600)
     try:
         chat = request.get('chat')
-        messages = chat['messages'] if chat else [dict(role='user', content=request['prompt'])]
+        messages = chat['messages'] if chat else [dict(role='user', content=question(request))]
         body = dict(messages=[dict(role='system', content=request['system']), *messages],
                     max_tokens=request['maxTokens'], temperature=0, stream=bool(chat))
         if chat and chat.get('tools'):

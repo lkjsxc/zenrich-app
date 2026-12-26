@@ -71,13 +71,15 @@ export function applyAiState(r: RunRecord, s: AiState) {
   return runRecordSchema.parse(r);
 }
 
-// Source bodies and the exact prompt are private workspace data, never page data.
+// Source bodies, pictures and the exact prompt are private workspace data, never page data.
 export const pageRecord = (r: RunRecord): RunRecord => ({
   ...r,
   checkpoint: {
     ...r.checkpoint,
     ...(r.checkpoint.context
-      ? { context: { ...r.checkpoint.context, prompt: "" } }
+      ? {
+          context: { ...r.checkpoint.context, prompt: "", pictures: undefined },
+        }
       : {}),
   },
 });

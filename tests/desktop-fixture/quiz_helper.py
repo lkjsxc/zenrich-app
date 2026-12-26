@@ -7,12 +7,14 @@ lecture states ("... is <option>") and reports uncertainty otherwise, so the
 fixture proves that the collected lecture reached the model. It also refuses
 to answer unless the lecture's SVG picture arrived, both its written text and
 what the app's own OCR read from the drawing (the optional OCR download is
-left out). Its first reply is unusable and only the retry that carries an
+left out), and unless the question's own picture came with it as a PNG. Its
+first reply is unusable and only the retry that carries an
 answer schema is answered, so the run also proves that the desktop bridge
 passes the schema on. With
 ZENRICH_FIXTURE_AI=fail it never answers and the run must continue with a
 fallback pick.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -25,9 +27,9 @@ import native_host  # noqa: E402
 
 class FixtureAI(local_ai.LocalAI):
     def info(self):
-        return self.status('ready', local_ai.MODEL, local_ai.MODEL.size)
+        return dict(self.status('ready', local_ai.MODEL, local_ai.MODEL.size), vision=True)
 
-    def run(self, state, request=None):
+    def run(self, state, request=None, vision=False):
         if request is None:
             return self.info()
         if os.environ.get('ZENRICH_FIXTURE_AI') == 'fail':
@@ -39,6 +41,10 @@ class FixtureAI(local_ai.LocalAI):
         if not all(part in notes for part in (
                 'Synthetic SVG label', 'Text recognized from the drawing')):
             raise ValueError('The SVG picture of the lecture is missing.')
+        pictures = request.get('pictures', [])
+        if (not local_ai.valid_pictures(pictures) or [p['at'] for p in pictures] != ['q1']
+                or not base64.b64decode(pictures[0]['data']).startswith(b'\x89PNG')):
+            raise ValueError('The picture of the question is missing.')
         for question in data['quiz']['questions']:
             stated = [i + 1 for i, option in enumerate(question['options'])
                       if f' is {option}.' in notes]

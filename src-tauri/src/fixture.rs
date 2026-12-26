@@ -231,7 +231,8 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     let notices = if failing {
         serde_json::json!(["guess", "guess"])
     } else {
-        serde_json::json!([])
+        // Local AI looked at a picture, so its answer is one to check.
+        serde_json::json!(["unsure"])
     };
     if runs.as_array().map(Vec::len) != Some(1)
         || run["status"] != "done"

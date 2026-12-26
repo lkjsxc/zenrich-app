@@ -136,12 +136,18 @@ impl Helper {
 fn check_ai(method: &str, params: &Value) -> Result<(), String> {
     let (required, optional): (&[&str], &[&str]) = match method {
         "ai-info" => (&[], &[]),
-        "ai-prepare" | "status" | "cancel" => (&["job"], &[]),
+        "status" | "cancel" => (&["job"], &[]),
+        // The part that looks at pictures is a separate, optional download.
+        "ai-prepare" => (&["job"], &["vision"]),
         "ai-generate" if params.get("chat").is_some() => {
             (&["job", "system", "chat", "maxTokens"], &[])
         }
-        // A quiz retry constrains the reply to the answer format.
-        "ai-generate" => (&["job", "system", "prompt", "maxTokens"], &["schema"]),
+        // A quiz may come with its pictures, and a quiz retry constrains the
+        // reply to the answer format.
+        "ai-generate" => (
+            &["job", "system", "prompt", "maxTokens"],
+            &["schema", "pictures"],
+        ),
         _ => return Err("Unsupported local AI method.".into()),
     };
     let object = params.as_object().ok_or("Invalid local AI request.")?;
@@ -180,6 +186,8 @@ mod tests {
         assert!(check_ai("ai-generate", &request).is_ok());
         request["schema"] = json!({"type": "object"});
         assert!(check_ai("ai-generate", &request).is_ok());
+        request["pictures"] = json!([]);
+        assert!(check_ai("ai-generate", &request).is_ok());
         request["path"] = json!("/etc");
         assert!(check_ai("ai-generate", &request).is_err());
     }
@@ -191,6 +199,8 @@ mod tests {
         assert!(check_ai("ai-generate", &json!({"job": "a", "system": "s"})).is_err());
         assert!(check_ai("status", &json!({"job": "a", "schema": {}})).is_err());
         assert!(check_ai("ai-info", &json!({})).is_ok());
+        assert!(check_ai("ai-prepare", &json!({"job": "a", "vision": true})).is_ok());
+        assert!(check_ai("ai-prepare", &json!({"job": "a", "url": "x"})).is_err());
         assert!(check_ai("transcribe", &json!({"job": "a"})).is_err());
     }
 }

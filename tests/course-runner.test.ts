@@ -74,7 +74,13 @@ function fixture(
       url: `https://www.nnn.ed.nico/courses/1/chapters/${chapter}/exercise/1`,
     });
     const ready = () => {
-      observation = { kind: "quiz", quiz, inputs, submit: {} as HTMLElement };
+      observation = {
+        kind: "quiz",
+        quiz,
+        pictures: [],
+        inputs,
+        submit: {} as HTMLElement,
+      };
     };
     if (options.slowSave) {
       live = true;
@@ -592,6 +598,7 @@ describe("retrying a wrong quiz answer", () => {
       if (how.reorder && sent.length) shown = [...shown.slice(1), shown[0]];
       f.setObservation({
         kind: "quiz",
+        pictures: [],
         quiz: {
           ...quiz,
           questions: [
@@ -1356,6 +1363,7 @@ describe("course continuation and checkpoints", () => {
           f.setObservation({
             kind: "quiz",
             quiz: { ...quiz, title: "Next practice" },
+            pictures: [],
             inputs: [
               [
                 { checked: false, value: "a" },

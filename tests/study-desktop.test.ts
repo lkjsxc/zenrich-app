@@ -2,6 +2,7 @@ import "fake-indexeddb/auto";
 import { JSDOM } from "jsdom";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createTabRunner } from "../companion/tab-runner";
+import { pageRecord } from "../src/study/checkpoint";
 import { newRun, type RunRecord } from "../src/study/model";
 import type { Quiz, Solution } from "../src/ai/study";
 
@@ -210,6 +211,8 @@ describe("desktop Study controller", () => {
     options: {
       quiz?: Quiz;
       reply?: (params: any) => string;
+      pictures?: { at: string; url: string }[];
+      vision?: boolean;
     } = {},
   ) {
     const asked = options.quiz ?? quiz;
@@ -235,6 +238,15 @@ describe("desktop Study controller", () => {
           sources: [{ id: "lecture", title: "Lecture", url: "" }],
           fingerprint: await contextFingerprint(prompt),
           prompt,
+          ...(args.task.pictures
+            ? {
+                pictures: args.task.pictures.map(({ at }: { at: string }) => ({
+                  at,
+                  type: "image/png",
+                  data: "QUJD",
+                })),
+              }
+            : {}),
         };
         await core.db.studyRuns.put(r);
         return null;
@@ -243,7 +255,10 @@ describe("desktop Study controller", () => {
         return { running: false, progress: "" };
       if (command === "desktop_local_ai") {
         if (args.method === "ai-info")
-          return { state: setup ? "ready" : "missing" };
+          return {
+            state: setup ? "ready" : "missing",
+            vision: !!options.vision,
+          };
         if (args.method === "ai-generate") {
           prompts.push(args.params.prompt);
           params.push(args.params);
@@ -259,7 +274,12 @@ describe("desktop Study controller", () => {
     });
     // The runner asks exactly as it does in front of an official quiz.
     const solved = tab
-      .world!.runner.solve(asked, record, new AbortController().signal)
+      .world!.runner.solve(
+        asked,
+        record,
+        new AbortController().signal,
+        options.pictures ?? [],
+      )
       .then(
         (value) => ({ value }),
         (error: Error) => ({ error: error.message }),
@@ -276,6 +296,40 @@ describe("desktop Study controller", () => {
     const saved = (await core.db.studyRuns.get(record.id))!;
     expect(saved.checkpoint.attempts).toBe(1);
     expect(saved.checkpoint.context?.status).toBe("ready");
+    await study.haltDesktopRun(false);
+  });
+
+  const pictures = [
+    { at: "q1 choice 1", url: "https://cdn.nnn.ed.nico/1.svg?Signature=s" },
+  ];
+  it("reads no pictures for local AI that cannot see", async () => {
+    const { tasks, params, solved } = await quizRun("Lecture", true, {
+      pictures,
+    });
+    expect(tasks[0].pictures).toBeUndefined();
+    expect(params[0].pictures).toBeUndefined();
+    expect(solved).toEqual({ value: answer });
+    await study.haltDesktopRun(false);
+  });
+
+  it("shows local AI a quiz's pictures and doubts what it saw", async () => {
+    const { record, tasks, params, solved } = await quizRun("Lecture", true, {
+      pictures,
+      vision: true,
+    });
+    expect(tasks[0].pictures).toEqual(pictures);
+    expect(params[0].pictures).toEqual([
+      { at: "q1 choice 1", type: "image/png", data: "QUJD" },
+    ]);
+    expect(params[0].system).toContain("Look at each of them");
+    expect(solved).toEqual({
+      value: { ...answer, certain: false, basis: "unsure" },
+    });
+    // The page never gets the pictures back, and no signed address is saved.
+    const saved = (await core.db.studyRuns.get(record.id))!;
+    expect(saved.checkpoint.context?.pictures).toHaveLength(1);
+    expect(JSON.stringify(saved)).not.toContain("Signature");
+    expect(pageRecord(saved).checkpoint.context?.pictures).toBeUndefined();
     await study.haltDesktopRun(false);
   });
 

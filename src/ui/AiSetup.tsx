@@ -25,6 +25,7 @@ import { useApp } from "./context";
 export const LOCAL_MODEL_NAME = "NVIDIA Nemotron 3.5 Bolt";
 // docs/local-ai.md: the model file plus an 18-29 MB runtime.
 const DOWNLOAD = "about 5.1 GB";
+const PICTURE_DOWNLOAD = "560 MB";
 
 export function formatBytes(n: number) {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
@@ -48,7 +49,12 @@ export function localAiBadge(ai: LocalAi) {
 
 function Progress({ ai }: { ai: LocalAi }) {
   const s = ai.status;
-  const part = s?.asset === "runtime" ? "the AI runtime" : "the AI model";
+  const part =
+    s?.asset === "runtime"
+      ? "the AI runtime"
+      : s?.asset === "vision"
+        ? "picture reading"
+        : "the AI model";
   const known = !!s?.total && s.state === "downloading";
   const percent = known ? Math.floor((s!.bytes / s!.total) * 100) : 0;
   return (
@@ -71,6 +77,38 @@ function Progress({ ai }: { ai: LocalAi }) {
             ? `Downloading ${part} · ${formatBytes(s!.bytes)} of ${formatBytes(s!.total)} · ${percent}%`
             : "Starting the download…"}
       </p>
+    </div>
+  );
+}
+
+/** The optional part that lets the local model look at quiz pictures. */
+function PictureReading({ ready }: { ready: boolean }) {
+  return ready ? (
+    <p className="local-ready">
+      <Check size={17} aria-hidden="true" />
+      <span>
+        <strong>Looks at pictures in Study quizzes.</strong> It misreads some,
+        so these answers are listed under Answers to check.
+      </span>
+    </p>
+  ) : (
+    <div className="local-pictures">
+      <p className="muted small">
+        Optional: let it look at the pictures in Study quizzes. It reads simple
+        shapes and most bar charts, but often misreads diagrams and
+        seven-segment digits. Without this, Zenrich tries picture choices one
+        after another.
+      </p>
+      <div className="button-row">
+        <button
+          type="button"
+          className="button secondary"
+          onClick={() => void setupLocalAi(true)}
+        >
+          <Download size={16} aria-hidden="true" />
+          Add picture reading ({PICTURE_DOWNLOAD})
+        </button>
+      </div>
     </div>
   );
 }
@@ -101,13 +139,16 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
   return (
     <div className="local-ai" data-compact={compact || undefined}>
       {ready && !ai.preparing ? (
-        <p className="local-ready">
-          <Check size={17} aria-hidden="true" />
-          <span>
-            <strong>Ready on this computer.</strong> {LOCAL_MODEL_NAME} answers
-            without an account or key, also offline.
-          </span>
-        </p>
+        <>
+          <p className="local-ready">
+            <Check size={17} aria-hidden="true" />
+            <span>
+              <strong>Ready on this computer.</strong> {LOCAL_MODEL_NAME}{" "}
+              answers without an account or key, also offline.
+            </span>
+          </p>
+          {!compact && <PictureReading ready={!!s?.vision} />}
+        </>
       ) : ai.preparing ? (
         <>
           <Progress ai={ai} />

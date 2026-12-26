@@ -5,8 +5,12 @@ import { prepareSpeech, transcribeLocally } from "./audio";
 import { refreshCourses, refreshDeadlines } from "../study/catalog";
 import { collectPlayingLecture, prepareQuizContext } from "../study/context";
 import { applyAiState } from "../study/checkpoint";
+import { quizPictures } from "../study/quiz-pictures";
 import { quizSchema } from "../ai/study";
-import { db } from "../core/db";
+import { MAX_PICTURES, pictureSourceSchema } from "../ai/pictures";
+import { isLocalProvider } from "../ai/local-provider";
+import { db, getSettings } from "../core/db";
+import { z } from "zod";
 
 async function collect(
   id: string,
@@ -78,13 +82,24 @@ async function follow(
 async function quizContext(
   run: string,
   raw: unknown,
+  shown: unknown,
   signal: AbortSignal,
   progress: (message: string) => void,
 ) {
   const quiz = quizSchema.parse(raw);
+  const sources =
+    z.array(pictureSourceSchema).max(MAX_PICTURES).safeParse(shown).data ?? [];
   const record = await db.studyRuns.get(run);
   if (!record || !["running", "waiting"].includes(record.status))
     throw new Error("Run paused.");
+  // First, because their signed addresses expire while a lecture is read.
+  const pictures = sources.length
+    ? await quizPictures(
+        sources,
+        isLocalProvider((await getSettings()).provider),
+        signal,
+      )
+    : [];
   // Connection budgets are checked by the workspace, which owns them.
   const { context } = await prepareQuizContext(
     record,
@@ -97,7 +112,10 @@ async function quizContext(
     const r = await db.studyRuns.get(run);
     if (!r) throw new Error("Run paused.");
     await db.studyRuns.put(
-      applyAiState(r, { context, message: "Lecture and materials ready." }),
+      applyAiState(r, {
+        context: { ...context, ...(pictures.length ? { pictures } : {}) },
+        message: "Lecture and materials ready.",
+      }),
     );
   });
 }
@@ -146,7 +164,7 @@ installDesktopRuntime(async (task, signal, progress) => {
       return undefined;
     }
     case "quizContext":
-      await quizContext(task.run, task.quiz, signal, progress);
+      await quizContext(task.run, task.quiz, task.pictures, signal, progress);
       return undefined;
   }
 });
