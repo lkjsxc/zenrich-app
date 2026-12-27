@@ -154,6 +154,12 @@ describe("reading model replies", () => {
       explanation: 'a\n次 "c"',
       answers: [{ text: String.raw`\(\frac{1}{2}\)` }],
     });
+    // Valid JSON as it stands, but its \f and \t begin TeX commands.
+    for (const tex of [String.raw`\frac{1}{2}`, String.raw`3\times 4`])
+      expect(read(said(String.raw`First\nNext`, tex))).toMatchObject({
+        explanation: "First\nNext",
+        answers: [{ text: tex }],
+      });
     // Escaped as it should be, nothing changes.
     expect(read(said(String.raw`\\(\\frac{1}{2}\\)\n次`, "1/2"))).toMatchObject(
       {

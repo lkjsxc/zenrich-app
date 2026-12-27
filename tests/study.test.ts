@@ -627,4 +627,31 @@ describe("Study DOM boundary", () => {
     expect([...sent].sort()).toEqual(files);
     expect(nextSolution(visit(order, "z").seen.quiz, wrong)).toBeUndefined();
   });
+  it("tries picture choices that share one alt text one after another", () => {
+    const { d, doc, adapter, plan } = exercise(
+      `<section class="exercise"><div class="statement">円はどれか。</div><ul><li class="exercise-item"><div class="question">【選択肢】</div>${"<label></label>".repeat(4)}</li></ul></section>`,
+    );
+    doc.querySelectorAll("label").forEach((label, i) => {
+      const radio = doc.createElement("input");
+      radio.type = "radio";
+      radio.name = "q";
+      const picture = doc.createElement("img");
+      picture.src = `https://cdn.example/${i}.png?Signature=s`;
+      picture.alt = "選択肢の画像";
+      label.append(radio, picture);
+    });
+    const seen = adapter.observe(plan);
+    if (seen.kind !== "quiz") throw new Error(`Expected quiz: ${seen.kind}`);
+    const wrong: string[][] = [];
+    const sent: number[] = [];
+    let next = fallbackSolution(seen.quiz, "no answer");
+    while (next) {
+      expect(next.explanation).toContain("([図: 選択肢の画像])");
+      sent.push(next.answers[0].choices[0]);
+      wrong.push(chosenOptions(seen.quiz, next));
+      next = nextSolution(seen.quiz, wrong);
+    }
+    expect(sent.sort()).toEqual([1, 2, 3, 4]);
+    d.window.close();
+  });
 });

@@ -125,7 +125,8 @@ const MARK =
 /** The choice label without its leading ① / 1. / (a) mark. */
 export const choiceLabel = (option: string) => option.replace(MARK, "");
 /** A picture's code only tells it from other pictures; it says nothing else. */
-const withoutCodes = (s: string) => s.replace(/\[図 [0-9a-f]{8}\]/g, "[図]");
+const withoutCodes = (s: string) =>
+  s.replace(/\[図(:.*?)? [0-9a-f]{8}\]/g, "[図$1]");
 const shownLabel = (option: string) =>
   withoutCodes(choiceLabel(option)).slice(0, 60);
 const squash = (s: string) =>
@@ -201,7 +202,14 @@ export function parseReply(response: string): unknown {
     response.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ""),
     response.slice(response.indexOf("{"), response.lastIndexOf("}") + 1),
   ];
-  for (const text of [...attempts, ...attempts.map(withTex)]) {
+  // A lone "\frac" is valid JSON but reads as a form feed and "rac".
+  // Only repair recognizable commands in valid JSON so "\nNext" stays a newline.
+  const commands = (s: string) =>
+    s.replace(
+      /\\\\|\\(?=(?:frac|times|text|theta|tan|to|begin|beta|binom|bar|boxed|neq?|nu|nabla|right|rho|rightarrow|rangle|sqrt)(?![a-zA-Z]))/g,
+      "\\\\",
+    );
+  for (const text of [...attempts.map(commands), ...attempts.map(withTex)]) {
     try {
       return JSON.parse(text);
     } catch {

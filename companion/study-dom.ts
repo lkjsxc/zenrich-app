@@ -117,13 +117,13 @@ function sourceText(root: Element) {
           el.querySelector("title")?.textContent ||
           "",
       );
+      // Choices can share one alt text, so a named picture gets its code too.
       const code =
-        !name &&
         el.closest(".exercise-item") &&
         !el.closest(".question") &&
         pictureCode(el);
       out += name
-        ? ` [図: ${name}] `
+        ? ` [図: ${name}${code ? ` ${code}` : ""}] `
         : code
           ? ` [図 ${code}] `
           : ` ${UNNAMED_FIGURE} `;
