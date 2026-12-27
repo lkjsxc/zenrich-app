@@ -182,6 +182,13 @@ it("keeps table columns separate and nested srcdoc text without executing it", (
   expect(result.text).toContain("Final inline page");
   expect(result.text).not.toContain("alert");
 });
+it("keeps powers and indices of a lecture page apart from the number before them", () => {
+  const { text } = extractHtml(
+    "<main><p>2<sup>5</sup> = 32, H<sub>2</sub>O<sup></sup></p></main>",
+    "https://www.nnn.ed.nico/material",
+  );
+  expect(text).toBe("2^{5} = 32, H_{2}O");
+});
 it("previews every source ending and blocks over-budget assistant requests without clipping", () => {
   const notes = [1, 2].map((n) => ({
     id: String(n),

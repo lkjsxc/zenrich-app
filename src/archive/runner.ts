@@ -271,13 +271,26 @@ export async function runCollection(
         }
         for (let n = 0; n < archive.items.length; n++) {
           const item = archive.items[n];
-          if (!selected(item) || item.status === "done") continue;
+          // Handouts are found by position. Before reading one that a finished
+          // lecture still waits for, compare them with Study's list of today.
+          const relist =
+            item.kind === "audio" &&
+            item.status === "done" &&
+            archive.items.some(
+              (i) =>
+                i.id.startsWith(`${item.id}-ref`) &&
+                i.status !== "done" &&
+                selected(i),
+            );
+          if (!relist && (!selected(item) || item.status === "done")) continue;
           signal.throwIfAborted();
           job.itemId = item.id;
           const folder = `${archive.id}-${item.id}`;
           try {
-            item.error = undefined;
-            item.status = "downloading";
+            if (!relist) {
+              item.error = undefined;
+              item.status = "downloading";
+            }
             await save();
             await progress(`${item.chapterTitle} · ${item.title}`);
             if (item.kind === "audio") {
@@ -319,6 +332,7 @@ export async function runCollection(
                   });
               }
               await save();
+              if (relist) continue;
               if (!sources.videos.length || sources.videos.some((v) => !v.url))
                 throw new Error(
                   "No accessible video file was supplied by Study.",
@@ -604,15 +618,19 @@ export async function runCollection(
             item.status = "done";
             await save();
           } catch (error) {
-            item.error = privateText(
+            const message = privateText(
               error instanceof Error ? error.message : "Collection failed.",
             );
-            item.status = "error";
+            // The finished transcript stays; its handouts report the problem.
+            if (!relist) {
+              item.error = message;
+              item.status = "error";
+            }
             await save();
             if (
               signal.aborted ||
               error instanceof CollectionPause ||
-              /Local |disk space/i.test(item.error)
+              /Local |disk space/i.test(message)
             )
               throw error;
           }

@@ -133,6 +133,12 @@ export function readDocumentHtml(
     }
     add(raw);
   }
+  // Without its mark 2<sup>5</sup> would read as 25, as in quiz text.
+  root.querySelectorAll("sup,sub").forEach((x) => {
+    if (!x.textContent?.trim()) return;
+    x.prepend(x.tagName === "SUP" ? "^{" : "_{");
+    x.append("}");
+  });
   root.querySelectorAll("br").forEach((x) => x.replaceWith("\n"));
   root.querySelectorAll("td,th").forEach((x) => x.append("\t"));
   root

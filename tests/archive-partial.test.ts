@@ -154,3 +154,55 @@ it("collects a handout that Study added before the others while a lecture waited
   for (const item of saved.items)
     expect((await db.notes.get(item.noteId!))?.body).toBe(item.text);
 });
+
+it("compares the handouts again when only they were left for a resume", async () => {
+  let handouts = ["a", "b"],
+    down = true;
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/movies/"))
+      return new Response(
+        JSON.stringify({
+          progress_status: "passed",
+          permissions: { section_use: { active: true } },
+          videos: [
+            { files: { mp4: { url: "https://cdn.nnn.ed.nico/video.mp4" } } },
+          ],
+          references: [
+            {
+              content_urls: handouts.map(
+                (h) => `https://www.nnn.ed.nico/${h}.html`,
+              ),
+            },
+          ],
+        }),
+      );
+    const handout = url.match(/\/([a-z])\.html$/)?.[1];
+    if (handout === "b" && down) return new Response("", { status: 503 });
+    return handout ? page(`Handout ${handout}`) : new Response("video");
+  });
+  await db.courseArchives.add(collection({}));
+  state.speech = "Transcript";
+  await runCollection("collection");
+  const saved = async () => (await db.courseArchives.get("collection"))!.items;
+  expect((await saved()).map((i) => i.status)).toEqual([
+    "done",
+    "done",
+    "error",
+  ]);
+  const lecture = (await saved())[0];
+  handouts = ["c", "a", "b"];
+  down = false;
+  await runCollection("collection");
+  expect((await db.archiveJobs.get("collection"))?.message).toContain(
+    "Collection complete",
+  );
+  const items = await saved();
+  expect(
+    items
+      .filter((i) => i.kind === "document")
+      .sort((a, b) => a.order - b.order)
+      .map((i) => i.text),
+  ).toEqual(["Handout c", "Handout a", "Handout b"]);
+  // The transcript is reused as it was.
+  expect(items.find((i) => i.kind === "audio")).toEqual(lecture);
+});
