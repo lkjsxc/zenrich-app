@@ -37,6 +37,7 @@ vi.mock("../src/archive/native", () => ({
   },
 }));
 import { db, newNote, resetWorkspaceData } from "../src/core/db";
+import { documentSourceIdentity } from "../src/archive/documents";
 import { newRun } from "../src/study/model";
 import { testLocks } from "./helpers/locks";
 import {
@@ -445,6 +446,54 @@ it("collects every HTML region, nested viewer and extensionless text attachment 
   expect(state.calls.some((c) => c.method === "ocr")).toBe(false);
   await runCollection(archive.id);
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it("keeps only the exact surviving attachment subtrees in archive order on refresh", async () => {
+  const archive = sample();
+  const root = {
+    ...archive.items[0],
+    id: "page",
+    kind: "document" as const,
+    sourceUrl: "https://www.nnn.ed.nico/page",
+    selected: false,
+    status: "done" as const,
+  };
+  const first = await documentSourceIdentity("https://www.nnn.ed.nico/one");
+  const second = await documentSourceIdentity("https://www.nnn.ed.nico/two");
+  archive.items = [
+    root,
+    { ...root, id: "page-a0", selected: true, status: "pending" },
+    { ...root, id: "page-a0-a1", sourceIdentity: second },
+    { ...root, id: "page-a0-a10-a0" },
+    { ...root, id: "page-a0-a01" },
+    { ...root, id: "page-a0-a1x" },
+    { ...root, id: "page-a0-a1-a-a" },
+    { ...root, id: "page-a1" },
+    { ...root, id: "page-a0-a0", sourceIdentity: first },
+    { ...root, id: "page-a0-a0-a2-a3" },
+  ];
+  await db.courseArchives.add(archive);
+  vi.stubGlobal(
+    "fetch",
+    async (url: string) =>
+      new Response(
+        url.endsWith("/page")
+          ? '<iframe src="/nested"></iframe>'
+          : '<iframe src="/one"></iframe><iframe src="/two"></iframe>',
+        { headers: { "Content-Type": "text/html" } },
+      ),
+  );
+  await runCollection(archive.id);
+  const saved = (await db.courseArchives.get(archive.id))!;
+  expect(saved.items[1].status).toBe("done");
+  expect(saved.items.map((item) => item.id)).toEqual([
+    "page",
+    "page-a0",
+    "page-a0-a1",
+    "page-a0-a1-a-a",
+    "page-a1",
+    "page-a0-a0",
+    "page-a0-a0-a2-a3",
+  ]);
 });
 it("stops nested HTML cycles instead of saving a misleading complete source", async () => {
   const archive = sample();

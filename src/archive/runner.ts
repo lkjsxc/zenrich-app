@@ -473,16 +473,15 @@ export async function runCollection(
                   throw new Error(
                     "This viewer links back to itself. Import its complete PDF or Office file manually.",
                   );
-                const currentIds = extracted.assets.map(
-                  (_, a) => `${item.id}-a${a}`,
+                const childPrefix = item.id + "-a";
+                const currentIds = new Set(
+                  extracted.assets.map((_, a) => childPrefix + a),
                 );
-                archive.items = archive.items.filter(
-                  (i) =>
-                    !i.id.startsWith(item.id + "-a") ||
-                    currentIds.some(
-                      (id) => i.id === id || i.id.startsWith(id + "-a"),
-                    ),
-                );
+                archive.items = archive.items.filter(({ id }) => {
+                  if (!id.startsWith(childPrefix)) return true;
+                  const next = id.indexOf("-a", childPrefix.length);
+                  return currentIds.has(next === -1 ? id : id.slice(0, next));
+                });
                 for (const [a, url] of extracted.assets.entries()) {
                   const childId = `${item.id}-a${a}`;
                   const sourceIdentity = await documentSourceIdentity(url);
