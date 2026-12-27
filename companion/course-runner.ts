@@ -1162,8 +1162,8 @@ export class CourseRunner {
               o.quiz,
             );
         } catch (error) {
-          // Pause and Stop end the run; any other failure on a single-choice
-          // quiz gets a fallback pick so the run continues (owner, 2026-12-21).
+          // Pause and Stop end the run; any other failure on a quiz with
+          // choices gets a fallback pick so the run continues (owner, 2026-12-21).
           if (signal.aborted) throw error;
           const fallback = fallbackSolution(
             o.quiz,

@@ -97,7 +97,8 @@ function PictureReading({ ready }: { ready: boolean }) {
         Optional: let it look at the pictures in Study quizzes. It reads simple
         shapes and most bar charts, but often misreads diagrams and
         seven-segment digits. Without this, Zenrich tries picture choices one
-        after another and stops at written and checkbox questions with a figure.
+        after another and answers written and checkbox questions without seeing
+        the figure.
       </p>
       <div className="button-row">
         <button

@@ -1,4 +1,4 @@
-import { guessable, type Quiz } from "../ai/study";
+import type { Quiz } from "../ai/study";
 
 export type FittedNotes = { notes: string; excerpted: boolean };
 
@@ -40,11 +40,9 @@ function passages(notes: string, size = 700) {
 
 /**
  * The lecture text for a quiz request. The complete text is sent when it fits
- * every connection. When it does not and every question is single-choice,
- * the passages most related to the question are sent instead, so the run
- * continues with an informed answer rather than a blind fallback pick
- * (owner, 2026-12-21: 4択 should not stop the run). Other question types
- * still pause: a written answer from partial text is not checked well enough.
+ * every connection. When it does not, the passages most related to the
+ * question are sent instead, so the run continues with an informed answer
+ * (owner, 2026-12-21 and 2026-12-27: progression must not stop).
  */
 export function fitQuizNotes(
   quiz: Quiz,
@@ -54,10 +52,6 @@ export function fitQuizNotes(
   const budget = Math.min(4_000_000, ...budgets);
   const size = JSON.stringify({ quiz, notes }).length;
   if (size <= budget) return { notes, excerpted: false };
-  if (!quiz.questions.every(guessable))
-    throw new Error(
-      `The complete question and lecture materials need ${size.toLocaleString()} source characters; a Study connection allows ${budget.toLocaleString()}. Choose an online connection with a larger source budget, or answer this quiz on the page and resume. No text was omitted or sent.`,
-    );
   const lead =
     "Excerpts of the lecture most related to this question (the complete lecture exceeds this connection's budget):\n\n";
   const room = budget - JSON.stringify({ quiz, notes: lead }).length - 200;

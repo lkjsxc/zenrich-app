@@ -293,7 +293,7 @@ export async function prepareQuizContext(
         );
       }
       const notes = parts.join("\n\n---\n\n");
-      // The budget is checked when answering: a single-choice quiz over budget
+      // The budget is checked when answering: a quiz over budget
       // is answered from the most related passages (fitQuizNotes).
       const prompt = JSON.stringify({ quiz, notes });
       return {

@@ -675,8 +675,8 @@ export class StudyDOM {
         }
         // One of several choices that can be told apart is picked even by an
         // AI that cannot see (a wrong pick is tried again; owner, 2026-12-21:
-        // 4択 should not stop the run). solveQuiz refuses any other question
-        // whose figures it cannot show to the AI.
+        // 4択 should not stop the run). Choices that all read alike cannot be
+        // told apart, so none of them is picked.
         if (
           questions.some((q) =>
             q.options.some((option) => option.includes(UNNAMED_FIGURE)),

@@ -1,6 +1,6 @@
 import {
   fallbackSolution,
-  guessable,
+  pickable,
   QuizAnswerError,
   type Quiz,
   type Solution,
@@ -9,8 +9,8 @@ import type { FittedNotes } from "./excerpts";
 
 /**
  * Answer through AI; when that fails for any reason other than Pause/Stop
- * and every unanswered question is single-choice, return a fallback pick so
- * the run continues (owner, 2026-12-21). `seen.notes` is the lecture text
+ * and every unanswered question has choices, return a fallback pick so the
+ * run continues (owner, 2026-12-21 and 2026-12-27). `seen.notes` is the lecture text
  * the AI path reached, used to inform the pick.
  */
 export async function answerOrFallback(
@@ -27,10 +27,7 @@ export async function answerOrFallback(
       quiz,
       error instanceof Error ? error.message : String(error),
       seen.notes,
-      // Answers the AI declined to stand behind are not kept.
-      error instanceof QuizAnswerError && error.reason !== "stopped"
-        ? error.partial
-        : [],
+      error instanceof QuizAnswerError ? error.partial : [],
     );
     if (!fallback) throw error;
     return fallback;
@@ -38,8 +35,7 @@ export async function answerOrFallback(
 }
 
 /** Waiting hours for a provider cooldown would stop the run too; a pick is allowed instead. */
-export const waitsForCooldown = (quiz: Quiz) =>
-  !quiz.questions.every(guessable);
+export const waitsForCooldown = (quiz: Quiz) => !quiz.questions.every(pickable);
 
 export function noteExcerpts(solution: Solution, fitted: FittedNotes) {
   if (!fitted.excerpted || solution.basis) return solution;

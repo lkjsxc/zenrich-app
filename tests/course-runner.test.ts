@@ -685,16 +685,25 @@ describe("retrying a wrong quiz answer", () => {
     ]);
     f.d.window.close();
   });
-  it("records a wrong written answer without repeating it, and goes on", async () => {
-    const f = site([], "right", { kind: "word" });
-    await finish(f.runner, f.runner.run(f.record));
-    expect(f.sent).toEqual(["wrong"]);
-    expect(f.saved().status).toBe("done");
-    expect(f.saved().checkpoint.notices).toMatchObject([
-      { failed: true, basis: "confident" },
-    ]);
-    f.d.window.close();
-  });
+  it.each([undefined, "unsure"] as const)(
+    "records a wrong written answer without repeating it, and goes on (%s)",
+    async (basis) => {
+      const f = site([], "right", { kind: "word" });
+      f.solve.mockResolvedValue({
+        ...answer,
+        certain: !basis,
+        answers: [{ id: "q1", choices: [], text: "wrong" }],
+        ...(basis ? { basis } : {}),
+      });
+      await finish(f.runner, f.runner.run(f.record));
+      expect(f.sent).toEqual(["wrong"]);
+      expect(f.saved().status).toBe("done");
+      expect(f.saved().checkpoint.notices).toMatchObject([
+        { failed: true, basis: basis ?? "confident" },
+      ]);
+      f.d.window.close();
+    },
+  );
   it.each([true, false])(
     "does not count an answer that was never sent as wrong (reconcile %s)",
     async (reconcile) => {

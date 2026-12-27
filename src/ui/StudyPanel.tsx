@@ -338,7 +338,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
       )}
       <p className="small muted helper-foot">
         {study.quizzes
-          ? "A wrong answer to a single-choice quiz is tried again with a different choice, up to 5 times. A quiz that is still not passed is listed for you and the run goes on if ZEN Study allows it. A diagram, or a written question the AI cannot answer, pauses the run. Reports are never submitted for you."
+          ? "A wrong answer to a single-choice quiz is tried again with a different choice, up to 5 times. Written and checkbox answers are submitted once, even when the AI is unsure. A quiz that is still not passed is listed for you and the run goes on if ZEN Study allows it. A written question the AI gives no answer to pauses the run. Reports are never submitted for you."
           : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (

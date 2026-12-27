@@ -470,12 +470,21 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
-  it("still stops when the AI is unsure of a quiz with a written answer", async () => {
+  it("goes on when the AI is unsure of a quiz with a written answer", async () => {
     const { solved } = await quizRun("[S1] Lecture\n\nThe answer is 4.", true, {
       quiz: mixed,
       reply: mixedReply(false),
     });
-    expect(solved).toEqual({ error: "AI stopped: x" });
+    expect(solved).toMatchObject({
+      value: {
+        certain: false,
+        basis: "guess",
+        answers: [
+          { id: "q1", choices: [2], text: "" },
+          { id: "q2", choices: [], text: "four" },
+        ],
+      },
+    });
     await study.haltDesktopRun(false);
   });
 
@@ -533,21 +542,21 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
-  it("sends nothing when a written-answer lecture exceeds the connection's budget", async () => {
+  it("answers a written question from related excerpts when the lecture exceeds the budget", async () => {
     const word: Quiz = {
       ...quiz,
       questions: [{ id: "q1", text: "Write it.", kind: "word", options: [] }],
     };
-    const { record, prompts, solved } = await quizRun("x".repeat(13000), true, {
+    const written = [{ id: "q1", choices: [], text: "4" }];
+    const { prompts, solved } = await quizRun("x".repeat(13000), true, {
       quiz: word,
+      reply: () => JSON.stringify({ ...answer, answers: written }),
     });
-    expect(solved).toEqual({
-      error: expect.stringMatching(/a Study connection allows 12,000/),
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0].length).toBeLessThanOrEqual(12000);
+    expect(solved).toMatchObject({
+      value: { basis: "excerpts", answers: written },
     });
-    expect(prompts).toEqual([]);
-    const saved = (await core.db.studyRuns.get(record.id))!;
-    expect(saved.checkpoint.attempts).toBe(0);
-    expect(saved.checkpoint.context?.status).toBe("error");
     await study.haltDesktopRun(false);
   });
 

@@ -50,6 +50,10 @@ const word: Quiz = {
   ...quiz,
   questions: [{ id: "q1", text: "Write", kind: "word", options: [] }],
 };
+const boxes: Quiz = {
+  ...quiz,
+  questions: [{ ...quiz.questions[0], kind: "multiple" }],
+};
 
 describe("the next answer after a wrong one", () => {
   it("changes one question at a time and never repeats an answer", () => {
@@ -133,6 +137,30 @@ describe("reading model replies", () => {
       ]);
     expect(() => parseReply("no json here")).toThrow(QuizAnswerError);
   });
+  it("reads formulas the model did not escape", () => {
+    // The first one is the bundled model's own reply on a Mac.
+    const said = (explanation: string, text: string) =>
+      `{"certain":true,"explanation":"${explanation}","answers":[{"id":"q1","choices":[],"text":"${text}"}]}`;
+    const read = (reply: string) => readSolution(parseReply(reply), word);
+    expect(
+      read(said(String.raw`図には \(x = 47\) と明記`, "47")),
+    ).toMatchObject({
+      explanation: String.raw`図には \(x = 47\) と明記`,
+      answers: [{ text: "47" }],
+    });
+    expect(
+      read(said(String.raw`a\n次 \"c\"`, String.raw`\(\frac{1}{2}\)`)),
+    ).toMatchObject({
+      explanation: 'a\n次 "c"',
+      answers: [{ text: String.raw`\(\frac{1}{2}\)` }],
+    });
+    // Escaped as it should be, nothing changes.
+    expect(read(said(String.raw`\\(\\frac{1}{2}\\)\n次`, "1/2"))).toMatchObject(
+      {
+        explanation: String.raw`\(\frac{1}{2}\)` + "\n次",
+      },
+    );
+  });
   it("keeps the usable answers when one cannot be used", () => {
     try {
       readSolution(
@@ -155,7 +183,7 @@ describe("reading model replies", () => {
       ]);
     }
   });
-  it("submits the AI's own best choice when it is unsure, only for single-choice", () => {
+  it("submits the AI's own best answer when it is unsure, whatever the question", () => {
     const unsure = {
       certain: false,
       explanation: "thin evidence",
@@ -165,16 +193,24 @@ describe("reading model replies", () => {
       basis: "unsure",
       answers: [{ choices: [3] }],
     });
+    const written = [{ id: "q1", choices: [], text: "論文" }];
+    expect(readSolution({ ...unsure, answers: written }, word)).toMatchObject({
+      certain: false,
+      basis: "unsure",
+      answers: written,
+    });
+    const several = [{ id: "q1", choices: [1, 3], text: "" }];
+    expect(readSolution({ ...unsure, answers: several }, boxes)).toMatchObject({
+      basis: "unsure",
+      answers: several,
+    });
+    // An empty text is no answer: there is nothing to submit.
     expect(() =>
       readSolution(
-        {
-          certain: false,
-          explanation: "no",
-          answers: [{ id: "q1", choices: [], text: "" }],
-        },
+        { ...unsure, answers: [{ id: "q1", choices: [], text: "" }] },
         word,
       ),
-    ).toThrow("AI stopped");
+    ).toThrow(QuizAnswerError);
     // A page runner still refuses an unmarked uncertain answer.
     expect(() => validateSolution({ ...unsure }, quiz)).toThrow("AI stopped");
   });
@@ -214,17 +250,15 @@ describe("fallback picks keep a 4-choice run moving", () => {
     expect(a.answers[0].choices[0]).toBeGreaterThanOrEqual(1);
     expect(a.answers[0].choices[0]).toBeLessThanOrEqual(4);
   });
-  it("keeps usable AI answers and never guesses written or checkbox answers", () => {
+  it("keeps usable AI answers, picks for a checkbox question and never makes up a written answer", () => {
     const kept = { id: "q2", choices: [2], text: "" };
     expect(fallbackSolution(two, "x", "", [null, kept])!.answers[1]).toEqual(
       kept,
     );
     expect(fallbackSolution(word, "x")).toBeUndefined();
-    const boxes: Quiz = {
-      ...quiz,
-      questions: [{ ...quiz.questions[0], kind: "multiple" }],
-    };
-    expect(fallbackSolution(boxes, "x")).toBeUndefined();
+    expect(
+      fallbackSolution(boxes, "x", "最後に論文を発表します。")!.answers,
+    ).toEqual([{ id: "q1", choices: [1], text: "" }]);
   });
   it("strips choice marks for labels", () => {
     expect(choiceLabel("① 論文")).toBe("論文");
@@ -260,22 +294,20 @@ describe("lecture text over the budget", () => {
       excerpted: false,
     });
   });
-  it("sends the most related passages for a single-choice quiz, within budget", () => {
-    const filler = "関係のない雑談です。\n".repeat(3000);
-    const notes = `[S1] 講義\nSource: x\n\n${filler}研究が一区切りつくのは論文を発表したときです。\n${filler}`;
-    const fitted = fitQuizNotes(quiz, notes, [12000]);
-    expect(fitted.excerpted).toBe(true);
-    expect(
-      JSON.stringify({ quiz, notes: fitted.notes }).length,
-    ).toBeLessThanOrEqual(12000);
-    expect(fitted.notes).toContain("論文を発表したとき");
-    expect(fitted.notes).toContain("[S1] 講義");
-  });
-  it("still refuses to shorten text for a written answer", () => {
-    expect(() => fitQuizNotes(word, "x".repeat(20000), [12000])).toThrow(
-      "No text was omitted or sent",
-    );
-  });
+  it.each([quiz, boxes, word])(
+    "sends the most related passages, within budget (%#)",
+    (quiz) => {
+      const filler = "関係のない雑談です。\n".repeat(3000);
+      const notes = `[S1] 講義\nSource: x\n\n${filler}研究が一区切りつくのは論文を発表したときです。\n${filler}`;
+      const fitted = fitQuizNotes(quiz, notes, [12000]);
+      expect(fitted.excerpted).toBe(true);
+      expect(
+        JSON.stringify({ quiz, notes: fitted.notes }).length,
+      ).toBeLessThanOrEqual(12000);
+      expect(fitted.notes).toContain("論文を発表したとき");
+      expect(fitted.notes).toContain("[S1] 講義");
+    },
+  );
 });
 
 describe("cooling-down connections", () => {

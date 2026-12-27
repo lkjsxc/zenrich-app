@@ -133,52 +133,60 @@ const word = {
   answers: [{ id: "q1", choices: [], text: "34" }],
 };
 
-it("answers a written question with a figure only when the AI saw it", async () => {
+it("answers a written question with a figure, listed to check when the AI did not see it", async () => {
   const p = provider("openai");
   const unseen = {
-    reason: "stopped",
-    message: expect.stringContaining("図の中身を見ないと"),
+    certain: false,
+    basis: "unsure",
+    explanation: expect.stringMatching(/^図を見ずに答えました。.*x$/),
+    answers: word.answers,
   };
-  let sent = answers();
-  await expect(solveQuiz(p, written, "", signal, "key")).rejects.toMatchObject(
-    unseen,
-  );
+  let sent = answers([200, said(word)], [200, said(word)]);
+  expect(await solveQuiz(p, written, "", signal, "key")).toMatchObject(unseen);
   // One of two pictures could not be read.
   const two = { ...written, statement: "Compare. [図: left] [図 0a1b2c3d]" };
-  await expect(
-    solveQuiz(p, two, "", signal, "key", [figure]),
-  ).rejects.toMatchObject(unseen);
-  expect(sent).toHaveLength(0);
+  expect(await solveQuiz(p, two, "", signal, "key", [figure])).toMatchObject(
+    unseen,
+  );
+  expect(sent).toHaveLength(2);
   sent = answers([200, said(word)]);
   const solved = await solveQuiz(p, written, "", signal, "key", [figure]);
   expect(solved).toMatchObject({ certain: true, answers: word.answers });
   expect(solved.basis).toBeUndefined();
   expect(sent).toHaveLength(1);
-  // A model that takes no pictures is not asked to answer without them.
-  sent = answers([404, {}]);
-  await expect(
-    solveQuiz(p, written, "", signal, "key", [figure]),
-  ).rejects.toMatchObject(unseen);
-  expect(sent).toHaveLength(1);
+  // A model that takes no pictures is asked again without them.
+  sent = answers([404, {}], [200, said(word)]);
+  expect(
+    await solveQuiz(p, written, "", signal, "key", [figure]),
+  ).toMatchObject(unseen);
+  expect(sent).toHaveLength(2);
 });
 
 it("lists the bundled model's answers from pictures as answers to check", async () => {
   vi.mocked(generateLocal).mockResolvedValueOnce(JSON.stringify(word));
   expect(
     await solveQuiz(localProvider, written, "", signal, undefined, [figure]),
-  ).toMatchObject({ certain: true, basis: "unsure", answers: word.answers });
+  ).toMatchObject({ certain: false, basis: "unsure", answers: word.answers });
   const choice = { ...word, answers: [{ id: "q1", choices: [2], text: "" }] };
   vi.mocked(generateLocal).mockResolvedValueOnce(JSON.stringify(choice));
   expect(
     await solveQuiz(localProvider, quiz, "", signal, undefined, [picture]),
   ).toMatchObject({ certain: false, basis: "unsure", answers: choice.answers });
-  // One it does not stand behind is not submitted.
-  vi.mocked(generateLocal).mockResolvedValueOnce(
-    JSON.stringify({ ...word, certain: false }),
+  // An empty written answer is asked for once more, with a schema that needs text.
+  const empty = {
+    ...word,
+    certain: false,
+    answers: [{ ...word.answers[0], text: "" }],
+  };
+  vi.mocked(generateLocal)
+    .mockResolvedValueOnce(JSON.stringify(empty))
+    .mockResolvedValueOnce(JSON.stringify({ ...word, certain: false }));
+  expect(
+    await solveQuiz(localProvider, written, "", signal, undefined, [figure]),
+  ).toMatchObject({ certain: false, basis: "unsure", answers: word.answers });
+  expect(JSON.stringify(vi.mocked(generateLocal).mock.lastCall)).toContain(
+    '"text":{"type":"string","minLength":1',
   );
-  await expect(
-    solveQuiz(localProvider, written, "", signal, undefined, [figure]),
-  ).rejects.toMatchObject({ reason: "stopped" });
 });
 
 const sizes: number[][] = [];
