@@ -201,7 +201,7 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
               {unchecked && (
                 <Message
                   role="alert"
-                  text={`The files kept on this computer could not be checked, so they cannot be included now. ${unchecked}`}
+                  text={`These cannot be included now. ${unchecked}`}
                 />
               )}
               {kinds.map(({ kind, name, none }) => {
