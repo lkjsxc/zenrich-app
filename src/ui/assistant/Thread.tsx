@@ -463,7 +463,7 @@ export const TurnView = memo(function TurnView({
               Stopped.{" "}
               {text
                 ? "The partial answer above is not kept in the conversation."
-                : "Nothing was kept."}
+                : "It is not kept in the conversation."}
             </p>
           )}
           {turn.answer && (
