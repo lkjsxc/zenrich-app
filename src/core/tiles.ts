@@ -1,4 +1,4 @@
-// The tiled workspace's layout tree. The tree itself comes from lava89-tiles
+// The tiled workspace's layout tree. The tree itself comes from lava89lib/tiles
 // (the same author's package, shared with lava89 so fixes travel between the
 // apps); this module adds what is Zenrich's own: its kinds of tab, presets,
 // the larger resize floor and a few safer edges. Pure: no DOM, no storage.
@@ -20,7 +20,7 @@ import {
   zoomPane,
   type LayoutNode,
   type ViewId,
-} from "lava89-tiles";
+} from "lava89lib/tiles";
 
 export {
   activate,
@@ -40,7 +40,7 @@ export {
   resize,
   split,
   views,
-} from "lava89-tiles";
+} from "lava89lib/tiles";
 export type {
   Dir,
   LayoutNode,
@@ -48,7 +48,7 @@ export type {
   SplitNode,
   ViewId,
   Zone,
-} from "lava89-tiles";
+} from "lava89lib/tiles";
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 export const PAGE = "page:";
@@ -110,7 +110,7 @@ export function fold(
 
 /**
  * Zenrich's pages need more room than lava89's: a tile keeps at least
- * 160 px. lava89-tiles keeps 120 px (and a quarter of a narrow pair), so
+ * 160 px. lava89lib keeps 120 px (and a quarter of a narrow pair), so
  * the stricter of the two floors applies.
  */
 const MIN_PX = 160;
@@ -134,7 +134,7 @@ export function resizePair(
 }
 
 /**
- * A saved arrangement from before lava89-tiles: a filled tile was marked
+ * A saved arrangement from before the shared layout tree: a filled tile was marked
  * `max: true`, now `zoom: "max"`. A folded tile (`zoom: "min"`) stays folded.
  * Zenrich does not stand tabs in a column, so that mark is dropped. Run
  * before parseLayout.

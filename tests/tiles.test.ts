@@ -119,7 +119,7 @@ it("resizes only the dragged pair, never below a minimum", () => {
   // 500px of pair: the right tile stops at 160px.
   const [, a, b] = resizePair([0.5, 0.25, 0.25], 1, 250, 250, 400);
   expect(a / (a + b)).toBeCloseTo(340 / 500);
-  // A 300px pair (a nested split on a narrow window): lava89-tiles' 120px
+  // A 300px pair (a nested split on a narrow window): lava89lib's 120px
   // floor is the stricter one there.
   const [c, d] = resizePair([0.5, 0.5], 0, 150, 150, -400);
   expect(c * 300).toBeCloseTo(120);
@@ -213,7 +213,7 @@ it("follows the desktop app: closed pages leave, new pages join behind a tool", 
   expect(shape(tileState().layout)).toBe("[today] page:2");
 });
 
-it("reads a save from before lava89-tiles: a maximized tile stays maximized", () => {
+it("reads a save from before the shared layout tree: a maximized tile stays maximized", () => {
   const old = {
     type: "split",
     id: "s",

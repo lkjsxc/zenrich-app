@@ -12,8 +12,8 @@ export default defineConfig({
         name: "Zenrich · Learning workspace",
         short_name: "Zenrich",
         description: "A private workspace for university life.",
-        theme_color: "#245ac4",
-        background_color: "#f7f8fa",
+        theme_color: "#f4f3ee",
+        background_color: "#fdfcf9",
         display: "standalone",
         icons: [
           {
