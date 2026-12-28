@@ -1,6 +1,6 @@
-# Zenrich 0.6.40
+# Zenrich 0.6.41
 
-Zenrich 0.6.40 is a desktop learning workspace for ZEN Study and ZEN Portal, independent of ZEN University. [This release](https://github.com/lkjsxc/zenrich-app/releases/latest) distributes desktop installers only.
+Zenrich 0.6.41 is a desktop learning workspace for ZEN Study and ZEN Portal, independent of ZEN University. [This release](https://github.com/lkjsxc/zenrich-app/releases/latest) distributes desktop installers only.
 
 ## Collect completed lectures and prepare a report prompt
 
@@ -21,7 +21,7 @@ While reading a Study or Portal page in a desktop tab, the **Save to Library** b
 
 - **Today:** your chosen saved course position, nearby deadlines, and recent materials. Production workspaces contain no seeded activity.
 - **Planner:** personal and university deadlines, completion, course labels, and calendar `.ics` export.
-- **Archive:** browse saved course materials, or find and restore archived notes, tasks, and review cards. Choose **Collect courses** under More tools to collect more. **Export courses** saves one zip per export with a folder for each chosen course: transcripts, material texts, confirmation tests with the answers sent and their results, Library pages, review cards and deadlines as Markdown, and the same as `data.json`. The original files are included; lecture audio and videos are off until you switch them on. The zip is written only where you choose and nothing is uploaded. Confirmation tests are kept from version 0.6.40 on.
+- **Archive:** browse saved course materials, or find and restore archived notes, tasks, and review cards. Choose **Collect courses** under More tools to collect more. **Export courses** saves one zip per export with a folder for each chosen course: transcripts, material texts, confirmation tests with the answers sent and their results, Library pages, review cards and deadlines as Markdown, and the same as `data.json`. The original files are included; lecture audio and videos are off until you switch them on. The zip is written only where you choose and nothing is uploaded. Confirmation tests are kept from version 0.6.41 on.
 - **Library:** automatically saved notes, source links, pins, Markdown export, text/PDF/subtitle imports, full-text keyword search. Scanned PDF pages and PNG/JPEG/WebP/BMP/GIF/SVG images have on-device Japanese/English OCR.
 - **Review:** question/answer cards in decks with FSRS spaced repetition. Each grade shows when the card returns; Space, 1–4 and Ctrl+Z work during a session. **Make cards from pages** suggests cited cards from Library pages where Settings says AI runs (this computer or your online service); you can pick the other one on Make cards. Nothing is added until you keep it. Import CSV or Anki text, export CSV, and set the remembering target in Settings.
 - **Transcripts & materials:** import audio, transcribe it through a saved speech connection, resume completed sections, and extract PDF/image text into the same Library.
