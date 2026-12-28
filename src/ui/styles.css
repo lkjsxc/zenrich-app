@@ -3825,6 +3825,9 @@ kbd {
   padding: 0;
   border-radius: 50%;
 }
+.chat-partly {
+  margin: 0;
+}
 .chat-hint {
   margin: 6px 0 0;
   text-align: center;
@@ -3842,8 +3845,12 @@ kbd {
   .chat-composer.busy .chat-bar {
     justify-content: flex-end;
   }
-  .chat-composer.busy .chat-bar > .icon-button {
+  .chat-composer.busy .chat-attach {
     margin-right: auto;
+  }
+  .chat-attach > span,
+  .chat-context .menu-anchor > .button > span {
+    display: none;
   }
 }
 /* Files are over the conversation: the whole of it takes them. */

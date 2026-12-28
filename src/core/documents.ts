@@ -17,6 +17,8 @@ export type DocumentOptions = {
   title?: string;
   ocr?: "auto" | "always" | "never";
   language?: OcrLanguage;
+  /** Mark a page or picture without readable text instead of refusing the file. */
+  gaps?: boolean;
   signal?: AbortSignal;
   progress?: (message: string) => void;
   recognize?: (image: HTMLCanvasElement | File) => Promise<string>;
@@ -120,6 +122,7 @@ export async function extractDocument(
               signal.throwIfAborted();
               if (
                 !recognized &&
+                !options.gaps &&
                 (hasImages || (!nativeText.trim() && operations.fnArray.length))
               )
                 throw new Error(
@@ -199,6 +202,7 @@ export async function extractDocument(
               const label = `Image region ${row * columns + column + 1}/${rows * columns} · x=${x}, y=${y}`;
               progress(`${label} · Reading text…`);
               const text = (await recognize(canvas, label)).trim();
+              let marked = false;
               if (!text && !svg?.text) {
                 // Empty margins are fine; a later region with visible marks
                 // and no recognized text must not turn into a successful import.
@@ -213,20 +217,20 @@ export async function extractDocument(
                   Math.ceil(pixels.length / 400_000) * 4,
                 );
                 let ink = 0;
-                for (let p = 0; p < pixels.length; p += stride)
-                  if (
-                    Math.min(pixels[p], pixels[p + 1], pixels[p + 2]) < 235 &&
-                    ++ink > 10
-                  )
-                    throw new Error(
-                      `No readable text in ${label}. Import a clearer copy; no partial document was saved.`,
-                    );
+                for (let p = 0; p < pixels.length && ink <= 10; p += stride)
+                  if (Math.min(pixels[p], pixels[p + 1], pixels[p + 2]) < 235)
+                    ink++;
+                marked = ink > 10;
+                if (marked && !options.gaps)
+                  throw new Error(
+                    `No readable text in ${label}. Import a clearer copy; no partial document was saved.`,
+                  );
               }
               readable ||= !!text;
               sections.push(
                 rows * columns === 1
                   ? text
-                  : `## ${label}\n\n${text || "[Blank image region.]"}`,
+                  : `## ${label}\n\n${text || (marked ? "[No readable text in this picture.]" : "[Blank image region.]")}`,
               );
             } finally {
               canvas.width = canvas.height = 0;
@@ -314,7 +318,15 @@ export async function extractDocument(
         const text = await extractDocument(
           new File([blob], `image-${index + 1}`, { type: blob.type }),
           options,
-        );
+        ).catch((error) => {
+          if (
+            options.gaps &&
+            error instanceof Error &&
+            error.message.startsWith("No readable text")
+          )
+            return "[No readable text in this picture.]";
+          throw error;
+        });
         body += `\n\n## Embedded image ${index + 1}/${extracted.assets.length}\n\n${text}`;
         if (body.length > 2_000_000)
           throw new Error(
@@ -336,7 +348,7 @@ export async function extractDocument(
     if (
       !body
         .replace(
-          /## Page \d+( · OCR)?|\[No readable text on this page\.\]/g,
+          /## Page \d+( · OCR)?|## Embedded image \d+\/\d+|\[No readable text (on this page|in this picture)\.\]/g,
           "",
         )
         .trim()

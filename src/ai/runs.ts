@@ -44,8 +44,12 @@ export function useHeld<T>(key: string, initial: T) {
   const value = useSyncExternalStore(subscribe, () =>
     held.has(key) ? (held.get(key) as T) : initial,
   );
-  const set = (next: T) => {
-    held.set(key, next);
+  const set = (next: T | ((now: T) => T)) => {
+    const now = held.has(key) ? (held.get(key) as T) : initial;
+    held.set(
+      key,
+      typeof next === "function" ? (next as (now: T) => T)(now) : next,
+    );
     changed();
   };
   return [value, set] as const;

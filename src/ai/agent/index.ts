@@ -123,6 +123,8 @@ const IN_JAPANESE =
 
 /** A reply that speaks of the lectures. */
 const SPEAKS = /講義|資料|\blectures?\b/iu;
+/** The same once a file was added, which is 「この資料」 too. */
+const SPEAKS_OF_LECTURES = /講義|\blectures?\b/iu;
 /** Behind the last lines read, where the bundled model minds it most. */
 const ANSWER_NOW = `(Now answer from these lines, or look up more. This is a lecture answer, not small talk: be complete. A summary or timeline goes through every section to the last line, as a list. An explanation or comparison takes 5 to 10 sentences with the lecturer's reasons, examples and numbers. A question for one fact, such as a date or how far the course has got, takes one to three. Put the lines after every sentence, like [S2 L14].)`;
 const ONE = "(?<![\\d０-９十])[一1１][問つ]";
@@ -318,12 +320,20 @@ export class StudyAgent {
       message.length -
       prior.reduce((n, t) => n + t.text.length, 0);
     const evidence: Evidence[] = [];
+    // Lines of files from earlier messages. They can be cited, but do not
+    // count as looking something up for this one.
+    const carried: Evidence[] = [];
     const seen = new Set<string>();
     const rounds = tools.materials.length ? limits.rounds : 0;
     let remaining = rounds;
     let callsLeft = limits.calls;
     let auto = 0;
-    const execute = async (call: Call, cap: number, automatic = false) => {
+    const execute = async (
+      call: Call,
+      cap: number,
+      automatic = false,
+      found = evidence,
+    ) => {
       signal.throwIfAborted();
       if (automatic) emit({ type: "tool_start", call, automatic });
       signal.throwIfAborted();
@@ -351,10 +361,15 @@ export class StudyAgent {
       signal.throwIfAborted();
       if (automatic) emit({ type: "tool_end", call, automatic, result });
       signal.throwIfAborted();
-      evidence.push(...result.ranges);
+      found.push(...result.ranges);
       return result;
     };
-    const initial = async (name: string, args: unknown, limit: number) => {
+    const initial = async (
+      name: string,
+      args: unknown,
+      limit: number,
+      found = evidence,
+    ) => {
       const prefix = "\n\nQuoted " + name + " result:\n";
       const cap = Math.min(limit, room - prefix.length);
       if (cap < 160) return;
@@ -362,6 +377,7 @@ export class StudyAgent {
         { id: `initial_${++auto}`, name, args },
         cap,
         true,
+        found,
       );
       if (!result.ranges.length || result.error) return;
       const last = history.at(-1)!;
@@ -372,6 +388,7 @@ export class StudyAgent {
         text: last.text + prefix + result.text,
       };
       room -= prefix.length + result.text.length;
+      return result;
     };
     const search = () =>
       initial(
@@ -401,28 +418,32 @@ export class StudyAgent {
     }
     // A file added to the message is what the message is about, so it is read
     // as far as a third of the room allows. The model reads on from there.
+    // The line where a read of a whole page stopped for lack of room.
+    let resume = 0;
     const pinned = tools.pinnedIds.slice(0, 4);
+    const earlier = tools.earlierIds.slice(0, 2);
     const attached = tools.attachedIds;
-    for (const id of attached)
-      await initial(
+    for (const id of attached) {
+      const result = await initial(
         "read_material",
         { noteId: id },
         Math.floor(budget / 3 / attached.length),
       );
+      const next = (result?.ranges[0].endLine ?? 0) + 1;
+      if (result?.truncated && next <= tools.find(id)!.lines.length)
+        resume ||= next;
+    }
     tools.attachmentsRead();
+    const glance = Math.min(1000, Math.floor(budget / 10));
+    for (const id of earlier)
+      await initial("read_material", { noteId: id }, glance, carried);
     for (const id of pinned)
-      await initial(
-        "read_material",
-        { noteId: id },
-        Math.min(1000, Math.floor(budget / 10)),
-      );
+      await initial("read_material", { noteId: id }, glance);
 
     let cap = 0;
     let reminder = "";
     let fresh = true;
     let initialRequest = true;
-    // The line where a read of a whole page stopped for lack of room.
-    let resume = 0;
     let step = 0;
     let asked: Message[] = [];
     /** `must`: the first reply has to be a lookup. */
@@ -534,7 +555,10 @@ export class StudyAgent {
         },
       });
     let draft = await converse(tools.asksAbout(message));
-    const known = () => [...this.read, ...evidence];
+    const known = () => [...this.read, ...carried, ...evidence];
+    // An answer from an added file needs no lecture looked up.
+    const fromFile = () =>
+      parseCitations(draft, tools.materials, carried).some((c) => c.verified);
     // Left to choose, the bundled model once wrote a whole summary, with line
     // citations, of a lecture it had never opened (measured). Such a reply is
     // started over, and has to look something up first. So is one that speaks
@@ -547,8 +571,15 @@ export class StudyAgent {
         (c) => !c.verified,
       ) ||
         (remaining === rounds &&
-          (namesRef(draft, tools.materials) ||
-            (SPEAKS.test(draft) && !/講義/.test(message)))))
+          !fromFile() &&
+          (namesRef(
+            draft,
+            tools.materials.filter(
+              (m) => !carried.some((e) => e.noteId === m.note.id),
+            ),
+          ) ||
+            ((carried.length ? SPEAKS_OF_LECTURES : SPEAKS).test(draft) &&
+              !/講義/.test(message)))))
     ) {
       remaining = rounds;
       callsLeft = limits.calls;
@@ -586,7 +617,7 @@ export class StudyAgent {
     const citations = parseCitations(text, tools.materials, known());
     emit({ type: "citations_update", citations });
     signal.throwIfAborted();
-    for (const range of evidence) {
+    for (const range of [...carried, ...evidence]) {
       const page = tools.find(range.noteId);
       if (page) this.read.push({ ...range, updatedAt: page.note.updatedAt });
     }

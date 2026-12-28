@@ -20,7 +20,13 @@ import {
 import type { Step, Target, ToolStep, Turn } from "../../ai/assistant-session";
 import type { ChatNote } from "../../ai/chat";
 import type { Citation } from "../../ai/citations";
-import { describe, lineLabel, summarize, type Range } from "./activity";
+import {
+  describe,
+  lineLabel,
+  partlyRead,
+  summarize,
+  type Range,
+} from "./activity";
 import { fileSize } from "./Composer";
 import { Rich, citeLabel, citeState } from "./Rich";
 
@@ -331,7 +337,11 @@ export const TurnView = memo(function TurnView({
                 <button
                   type="button"
                   disabled={!notes.has(f.id)}
-                  title="Show the text the assistant got"
+                  title={
+                    notes.has(f.id)
+                      ? "Show the text read from this file"
+                      : "This file was removed"
+                  }
                   onClick={() => onOpen(fileTarget(f, turn))}
                 >
                   <FileText size={14} aria-hidden="true" />
@@ -458,6 +468,11 @@ export const TurnView = memo(function TurnView({
           )}
           {turn.answer && (
             <>
+              {partlyRead(turn.files, tools, notes).map((line) => (
+                <p key={line} className="small muted chat-partly">
+                  {line}
+                </p>
+              ))}
               <Sources
                 turn={turn}
                 citations={turn.answer.citations}

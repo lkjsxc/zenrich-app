@@ -16,10 +16,15 @@ export type MenuItem = {
 
 export function MenuButton({
   label,
+  text,
+  icon = <Ellipsis size={18} />,
   items,
 }: {
   /** Names the button and the menu, e.g. "Deck actions". */
   label: string;
+  /** Shown beside the icon where another "…" is near. Part of the label. */
+  text?: string;
+  icon?: ReactNode;
   items: MenuItem[];
 }) {
   const [open, setOpen] = useState(false);
@@ -47,7 +52,7 @@ export function MenuButton({
       <button
         type="button"
         ref={button}
-        className="icon-button"
+        className={text ? "button quiet" : "icon-button"}
         aria-label={label}
         title={label}
         aria-haspopup="menu"
@@ -58,7 +63,8 @@ export function MenuButton({
             : setOpen(!open)
         }
       >
-        <Ellipsis size={18} />
+        {icon}
+        {text && <span>{text}</span>}
       </button>
       {open && (
         <div

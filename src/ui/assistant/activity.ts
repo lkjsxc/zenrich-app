@@ -1,6 +1,7 @@
 // One short line per lookup the assistant makes, in the student's terms.
-import type { ToolStep } from "../../ai/assistant-session";
+import type { ToolStep, Turn } from "../../ai/assistant-session";
 import type { ChatNote } from "../../ai/chat";
+import { linesOf } from "../../ai/citations";
 
 export type Range = { noteId: string; startLine: number; endLine: number };
 export type Line = {
@@ -141,6 +142,37 @@ export function summarize(
   if (!titles.length) return head;
   const shown = titles.slice(0, 3).join(", ");
   return `${head} · read ${shown}${titles.length > 3 ? ` and ${titles.length - 3} more` : ""}`;
+}
+
+/** Which added files the AI got only a part of, or nothing. */
+export function partlyRead(
+  files: Turn["files"],
+  steps: readonly ToolStep[],
+  notes: ReadonlyMap<string, ChatNote>,
+) {
+  return files.flatMap(({ id, name }) => {
+    const note = notes.get(id);
+    if (!note) return [];
+    const total = linesOf(note.body).length;
+    const results = steps.flatMap((s) =>
+      s.result?.ranges.some((r) => r.noteId === id) ? [s.result] : [],
+    );
+    if (!results.length)
+      return [`${name} was not read: there was no room left for it.`];
+    const read = merge(
+      results.flatMap((r) => r.ranges.filter((x) => x.noteId === id)),
+    ).reduce((n, r) => n + r.endLine - r.startLine + 1, 0);
+    if (read < total)
+      return [
+        `The assistant read ${read.toLocaleString()} of ${total.toLocaleString()} lines of ${name}.`,
+      ];
+    // One long line can be cut in the middle.
+    return results.some(
+      (r) => r.truncated && r.ranges.at(-1)?.endLine === total,
+    )
+      ? [`The assistant read only a part of ${name}.`]
+      : [];
+  });
 }
 
 export { lines as lineLabel };

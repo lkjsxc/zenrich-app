@@ -85,7 +85,7 @@ const click = async (el: Element | undefined | null) => {
   await act(async () => (el as HTMLElement).click());
 };
 const openSummaries = async () => {
-  await click(button("Assistant menu"));
+  await click(button("Assistant options"));
   await click(button("Summarize pages"));
 };
 const source = (title: string) =>

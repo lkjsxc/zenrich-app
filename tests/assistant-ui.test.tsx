@@ -415,7 +415,7 @@ describe("Assistant chat on the study agent", () => {
       all(".chat-message.user .chat-label").map((l) => l.textContent),
     ).toEqual(["Follow-up"]);
     expect(button("Send")).toBeTruthy();
-    await click(button("Assistant menu"));
+    await click(button("Assistant options"));
     expect(button("Compact the conversation")).toBeTruthy();
   });
 
@@ -526,6 +526,102 @@ describe("Assistant chat on the study agent", () => {
     expect(JSON.stringify(sent(0))).toContain("秘密のメモ");
     expect(JSON.stringify(sent(1))).not.toContain("秘密のメモ");
     expect(q(".chat-divider")?.textContent).toContain("messages and files");
+  });
+
+  it("says which files an AI has after changing to another one and back", async () => {
+    http.mockImplementation(async () => sse(text("はい。"), stop));
+    const another = {
+      ...settings,
+      provider: { ...provider, model: "another-model" },
+    };
+    const done = (n: number) =>
+      vi.waitFor(() =>
+        expect(all(".chat-message.assistant.done")).toHaveLength(n),
+      );
+    await render([other]);
+    await addFile(new File(["秘密のメモ"], "memo.txt"));
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("読んで");
+    await sendKey();
+    await done(1);
+    await click(q(".chat-destination"));
+    expect(q(".agent-preview")?.textContent).toContain("the file you added");
+    await render([other], another);
+    expect(q(".agent-preview")?.textContent).not.toContain("you added");
+    await typeIn("続けて");
+    await sendKey();
+    await done(2);
+    await render([other]);
+    await typeIn("戻ったよ");
+    await sendKey();
+    await done(3);
+    expect(JSON.stringify(sent(2))).toContain("秘密のメモ");
+    expect(all(".chat-divider").at(-1)?.textContent).toBe(
+      "Now using study-model. Earlier messages stay here but are not sent to it. It can still read the files you sent to it before.",
+    );
+  });
+
+  it("puts a message and its file back when it failed or was stopped", async () => {
+    const box = () => (q("textarea") as HTMLTextAreaElement).value;
+    // Longer than the thousand characters an earlier file gets.
+    const lines = Array.from({ length: 120 }, (_, i) => `${i + 1}番目の決まり`);
+    http.mockResolvedValueOnce(new Response("no", { status: 401 }));
+    await render([other]);
+    await addFile(new File([lines.join("\n")], "決まり.txt"));
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("まとめて");
+    await sendKey();
+    await vi.waitFor(() => expect(q(".chat-error[role=alert]")).toBeTruthy());
+    expect(box()).toBe("まとめて");
+    expect(q(".file-chip.ready")?.textContent).toContain("決まり.txt");
+
+    // Stopped: something typed meanwhile is not replaced.
+    const running = held();
+    http.mockResolvedValueOnce(running.response);
+    await sendKey();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(2));
+    expect(q(".file-chip")).toBeNull();
+    await typeIn("書きかけ");
+    await press("Escape");
+    await vi.waitFor(() => expect(q(".chat-error.stopped")).toBeTruthy());
+    expect(box()).toBe("書きかけ");
+    expect(q(".file-chip.ready")).toBeTruthy();
+
+    http.mockResolvedValueOnce(sse(text("まとめました。"), stop));
+    await sendKey();
+    await vi.waitFor(() =>
+      expect(q(".chat-message.assistant.done")).toBeTruthy(),
+    );
+    const last = JSON.stringify(sent(2));
+    expect(last).toContain("added a file to this message");
+    expect(last).toContain("120番目の決まり");
+    expect(q(".file-chip")).toBeNull();
+    expect(q(".chat-partly")).toBeNull();
+  });
+
+  it("says when only a part of an added file was read", async () => {
+    http.mockResolvedValueOnce(sse(text("要約です。"), stop));
+    await render([other]);
+    const lines = Array.from({ length: 900 }, (_, i) => `${i + 1}番目の決まり`);
+    await addFile(new File([lines.join("\n")], "決まり.txt"));
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("まとめて");
+    await sendKey();
+    await vi.waitFor(() => expect(q(".chat-partly")).toBeTruthy());
+    expect(q(".chat-partly")?.textContent).toMatch(
+      /^The assistant read \d+ of 900 lines of 決まり\.txt\.$/,
+    );
+  });
+
+  it("offers starters only while the box is empty", async () => {
+    await render([other]);
+    expect(all(".prompt-chips button")).toHaveLength(3);
+    await typeIn("書きかけ");
+    expect(q(".prompt-chips")).toBeNull();
+    await typeIn("");
+    expect(q(".prompt-chips")).toBeTruthy();
+    await addFile(new File(["メモ"], "memo.txt"));
+    expect(q(".prompt-chips")).toBeNull();
   });
 
   it("says why a file cannot go, and lets it be removed", async () => {

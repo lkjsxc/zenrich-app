@@ -672,6 +672,77 @@ describe("bundled helper", () => {
     await new StudyAgent(localProvider).run("20行目", long);
     expect(request(1).chat.tool_choice).toBe("auto");
   });
+  it("must read on in an added file that did not fit", async () => {
+    const body = Array.from(
+      { length: 400 },
+      (_, i) => `${i + 1}行目 ` + "あ".repeat(40),
+    ).join("\n");
+    const file = { ...note, id: "file", title: "長い.txt", course: "", body };
+    invoke
+      .mockImplementationOnce(async (_, { params }) => {
+        const shown = params.chat.messages.at(-1).content as string;
+        const [, next] = /startLine (\d+)/.exec(shown)!;
+        return fn("a", "read_material", { noteId: "S2", startLine: +next });
+      })
+      .mockResolvedValue(done("要約です。"));
+    await new StudyAgent(localProvider).run("要約して", {
+      notes: [note, file],
+      attached: ["file"],
+    });
+    expect(request(0).chat.tool_choice).toBe("required");
+    invoke.mockReset();
+    invoke.mockResolvedValue(done("要約です。"));
+    await new StudyAgent(localProvider).run("要約して", {
+      notes: [note, { ...file, body: "短い" }],
+      attached: ["file"],
+    });
+    expect(request(0).chat.tool_choice).toBe("auto");
+  });
+  it("still looks a lecture up while a file from an earlier message is there", async () => {
+    const file = {
+      ...note,
+      id: "file",
+      title: "課題.txt",
+      course: "",
+      body: "提出\n締切は金曜",
+    };
+    const both = { notes: [note, file], earlier: ["file"] };
+    invoke
+      .mockResolvedValueOnce(done("単位はメートル [S1 L2]。"))
+      .mockResolvedValueOnce(fn("a", "read_material", { noteId: "S1" }))
+      .mockResolvedValueOnce(done("質量の単位 [S1 L2]"));
+    const [a] = await new StudyAgent(localProvider).run("単位は？", both);
+    expect(request(1).chat.tool_choice).toBe("required");
+    expect(a.citations[0].verified).toBe(true);
+    // An answer from the file itself stands, with its citation checked.
+    invoke.mockReset();
+    invoke.mockResolvedValueOnce(done("この資料では締切は金曜です [S2 L2]。"));
+    const [b] = await new StudyAgent(localProvider).run("いつまで？", both);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(b.citations[0].verified).toBe(true);
+    invoke.mockResolvedValueOnce(done("この資料では締切は金曜です。"));
+    await new StudyAgent(localProvider).run("いつまで？", both);
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+  it("reads four pinned pages also when files were added before", async () => {
+    const page = (id: string) => ({ ...note, id, title: id });
+    const pinned = ["p1", "p2", "p3", "p4"];
+    invoke.mockResolvedValueOnce(done("はい。"));
+    await new StudyAgent(localProvider).run(
+      "こんにちは",
+      {
+        notes: ["f1", "f2", ...pinned].map(page),
+        earlier: ["f1", "f2"],
+        pinned,
+      },
+      { onEvent },
+    );
+    expect(
+      events
+        .filter((e) => e.type === "tool_start")
+        .map((e) => (e.call.args as { noteId: string }).noteId),
+    ).toEqual(["f1", "f2", ...pinned]);
+  });
   it("answers small talk itself and remembers it, with nothing looked up", async () => {
     const agent = new StudyAgent(localProvider);
     invoke

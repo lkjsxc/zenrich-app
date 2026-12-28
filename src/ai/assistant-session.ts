@@ -38,6 +38,8 @@ export type ChatFile = {
   status: "reading" | "ready" | "failed";
   progress?: string;
   error?: string;
+  /** Pages and pictures in it where no text was found. */
+  gaps?: number;
   /** Its text as a page the assistant can read and cite. */
   note?: ChatNote;
   /** The AI it went to with a message. Undefined while it waits in the box. */
@@ -195,6 +197,8 @@ async function read(file: File, entry: ChatFile, signal: AbortSignal) {
     const { extractDocument } = await import("../core/documents");
     const body = await extractDocument(file, {
       signal,
+      // A photo among the slides is no reason to refuse the rest.
+      gaps: true,
       progress: (progress) => {
         if (!signal.aborted) updateFile(entry.id, { progress });
       },
@@ -203,6 +207,8 @@ async function read(file: File, entry: ChatFile, signal: AbortSignal) {
     updateFile(entry.id, {
       status: "ready",
       progress: undefined,
+      gaps: body.match(/\[No (?:readable text|text recognized) (?:on|in) /g)
+        ?.length,
       note: {
         id: entry.id,
         title: entry.name,
@@ -214,19 +220,27 @@ async function read(file: File, entry: ChatFile, signal: AbortSignal) {
     });
   } catch (error) {
     if (signal.aborted) return;
-    const message = error instanceof Error ? error.message : "";
     updateFile(entry.id, {
       status: "failed",
       progress: undefined,
-      error: message.startsWith("No readable text")
-        ? "No text was found in it. The assistant reads text, not pictures."
-        : message.startsWith("Unsupported document format")
-          ? "This kind of file cannot be read. PDF, Word, PowerPoint, Excel, pictures with text, HTML and text files can."
-          : message || "This file could not be read.",
+      error: fileProblem(error instanceof Error ? error.message : ""),
     });
   } finally {
     readings.delete(entry.id);
   }
+}
+/** The importer speaks of saving to Library, which this is not. */
+function fileProblem(message: string) {
+  if (message.startsWith("No readable text"))
+    return "No text was found in it. The assistant reads text, not pictures.";
+  if (message.startsWith("Unsupported document format"))
+    return "This kind of file cannot be read. PDF, Word, PowerPoint, Excel, pictures with text, HTML and text files can.";
+  return (
+    message
+      .replace(/[;.] no partial \w+ was saved\./i, ".")
+      .replace("and import it.", "and add it.") ||
+    "This file could not be read."
+  );
 }
 /** Shown where a page has its course. */
 export const ADDED = "Added to this conversation";
@@ -239,6 +253,12 @@ export function removeFile(id: string) {
 
 /** A different protocol, endpoint or model is a different conversation. */
 const keyOf = (p: Provider) => JSON.stringify([p.protocol, p.baseUrl, p.model]);
+
+/** The files this AI has or gets with the next message. */
+export const filesFor = (provider: Provider) =>
+  state.files.filter(
+    (f) => f.note && (!f.sentTo || f.sentTo === keyOf(provider)),
+  );
 
 function sessionFor(provider: Provider, model: string) {
   const key = keyOf(provider);
@@ -253,7 +273,9 @@ function sessionFor(provider: Provider, model: string) {
         {
           kind: "divider",
           id: nextId++,
-          text: `Now using ${model}. Earlier messages and files stay here but are not sent to it.`,
+          text: state.files.some((f) => f.sentTo === key)
+            ? `Now using ${model}. Earlier messages stay here but are not sent to it. It can still read the files you sent to it before.`
+            : `Now using ${model}. Earlier messages and files stay here but are not sent to it.`,
         },
       ],
     });
@@ -306,6 +328,8 @@ export type AskOptions = {
   signal: AbortSignal;
   /** Called on every event, so the time limit counts from the last progress. */
   alive?: () => void;
+  /** Gets the message back when it failed or was stopped before an answer. */
+  unanswered?: (message: string) => void;
   limitMinutes: number;
 };
 
@@ -321,9 +345,6 @@ export async function ask(message: string, o: AskOptions) {
   // Files sent to another AI stay out of this one's reach.
   const earlier = state.files.filter((f) => f.sentTo === agentKey).reverse();
   const notes = [...adding, ...earlier].map((f) => f.note!).concat(o.notes);
-  const [recent, older] = [earlier.slice(0, 2), earlier.slice(2)].map((list) =>
-    list.map((f) => f.id),
-  );
   const snapshot: Snapshot = new Map(notes.map((n) => [n.id, n.updatedAt]));
   const first: Turn = {
     kind: "turn",
@@ -467,8 +488,9 @@ export async function ask(message: string, o: AskOptions) {
       text,
       {
         notes,
-        pinned: [...recent, ...o.pinned, ...older],
+        pinned: o.pinned,
         attached: adding.map((f) => f.id),
+        earlier: earlier.map((f) => f.id),
         focus: o.focus,
       },
       { signal: o.signal, onEvent },
@@ -489,6 +511,17 @@ export async function ask(message: string, o: AskOptions) {
           : e,
       ),
     });
+    // Not in the conversation, so the message and its files go back to the
+    // box. Resent as an earlier file, only the start would be read.
+    const lost = turn(first.id);
+    if (agent === session && lost && lost.status !== "done") {
+      set({
+        files: state.files.map((f) =>
+          adding.some((a) => a.id === f.id) ? { ...f, sentTo: undefined } : f,
+        ),
+      });
+      o.unanswered?.(text);
+    }
   } finally {
     // Erased meanwhile: this run no longer belongs to the chat on screen.
     if (agent === session)

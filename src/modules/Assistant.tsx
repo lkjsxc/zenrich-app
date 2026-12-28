@@ -15,6 +15,7 @@ import {
   Pin,
   ScrollText,
   Settings2,
+  SlidersHorizontal,
   SquarePen,
   X,
 } from "lucide-react";
@@ -31,6 +32,7 @@ import {
   addFiles,
   ask,
   compact,
+  filesFor,
   followUp,
   newSession,
   setPins,
@@ -250,6 +252,7 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
           focus,
           signal,
           alive,
+          unanswered: (message) => setDraft((now) => now || message),
           limitMinutes: ai.limit / 60000,
         }),
       "Ask a narrower question or start a new session.",
@@ -274,15 +277,13 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
   const open = (target: Target) => setViewing(target);
 
   const many = `${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`;
-  const reach =
-    (!usable.length
-      ? "Your Library has no lectures yet, so answers come from the model alone."
-      : focus?.noteIds.length
-        ? `Can open ${focus.label} and your other lectures when you ask about them.`
-        : focus
-          ? `${focus.label} is not in Library yet. Your ${many} can be opened when you ask about them.`
-          : `Can open your ${many} when you ask about them.`) +
-    (pinned.length ? ` ${pinned.length} pinned.` : "");
+  const reach = !usable.length
+    ? "Your Library has no lectures yet, so answers come from the model alone."
+    : focus?.noteIds.length
+      ? `Can open ${focus.label} and your other lectures when you ask about them.`
+      : focus
+        ? `${focus.label} is not in Library yet. Your ${many} can be opened when you ask about them.`
+        : `Can open your ${many} when you ask about them.`;
   // Setting up local AI comes before anything can be sent, so it is not hidden.
   const setup = ai.local && !ai.ready;
   return (
@@ -313,8 +314,22 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
             New session
           </button>
         )}
+        {pinned.length > 0 && (
+          <button
+            type="button"
+            className="button quiet"
+            aria-expanded={panel === "pins"}
+            title="Pages read first for every message"
+            onClick={() => setPanel(panel === "pins" ? null : "pins")}
+          >
+            <Pin size={15} aria-hidden="true" />
+            {pinned.length} pinned
+          </button>
+        )}
         <MenuButton
-          label="Assistant menu"
+          label="Assistant options"
+          text="Options"
+          icon={<SlidersHorizontal size={15} aria-hidden="true" />}
           items={[
             {
               label: "Pin pages",
@@ -370,20 +385,21 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
                 can also add a file and ask about it. The conversation is
                 remembered until you start a new session.
               </p>
-              <div className="prompt-chips">
-                {starters(!!focus?.noteIds.length).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    disabled={
-                      busy || !!ai.blocked || waiting.some((f) => !f.note)
-                    }
-                    onClick={() => send(q)}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
+              {/* A starter would replace the text and take the files along. */}
+              {!draft.trim() && !waiting.length && (
+                <div className="prompt-chips">
+                  {starters(!!focus?.noteIds.length).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      disabled={busy || !!ai.blocked}
+                      onClick={() => send(q)}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
             </li>
           )}
           {chat.entries.map((e) =>
@@ -417,7 +433,8 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
       {panel === "pins" && (
         <Panel title="Pin pages" onClose={() => setPanel(null)}>
           <p className="small muted">
-            Optional. Pinned pages are read first for every message.
+            Optional. The first four pinned pages are read first for every
+            message.
           </p>
           <div className="source-list">
             {usable.map((n) => (
@@ -465,7 +482,7 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
             pages={usable.length}
             focus={focus?.label}
             pinned={pinned}
-            files={files.length}
+            files={filesFor(p).length}
           />
         </Panel>
       )}

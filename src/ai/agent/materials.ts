@@ -7,6 +7,8 @@ export type Library = {
   pinned?: readonly string[];
   /** Files the student added to this message, among the notes. */
   attached?: readonly string[];
+  /** Files added earlier in this conversation, the newest first. */
+  earlier?: readonly string[];
   focus?: ChatFocus;
 };
 
@@ -203,6 +205,7 @@ export class StudyTools {
   readonly materials: Material[];
   private pinned: Set<string>;
   private attached: Set<string>;
+  private earlier: Set<string>;
   private open: Set<string>;
   private focus?: ChatFocus;
   constructor(
@@ -213,6 +216,7 @@ export class StudyTools {
   ) {
     this.pinned = new Set(library.pinned);
     this.attached = new Set(library.attached);
+    this.earlier = new Set(library.earlier);
     this.focus = library.focus && {
       ...library.focus,
       noteIds: [...library.focus.noteIds],
@@ -252,7 +256,7 @@ export class StudyTools {
         ? 0
         : this.open.has(note.id)
           ? 1
-          : this.pinned.has(note.id)
+          : this.earlier.has(note.id) || this.pinned.has(note.id)
             ? 2
             : 3;
     for (const material of [...this.materials].sort(
@@ -267,6 +271,7 @@ export class StudyTools {
         (this.open.has(note.id) ? " | open now" : "") +
         (this.pinned.has(note.id) ? " | pinned" : "") +
         (this.attached.has(note.id) ? " | added to this message" : "") +
+        (this.earlier.has(note.id) ? " | added earlier" : "") +
         "\n";
       if (text.length + line.length > limit - 80) break;
       text += line;
@@ -302,9 +307,12 @@ export class StudyTools {
   get attachedIds() {
     return [...this.attached];
   }
-  /** For a follow-up in the same run they are pages like any pinned one. */
+  get earlierIds() {
+    return [...this.earlier];
+  }
+  /** For a follow-up in the same run they came with an earlier message. */
   attachmentsRead() {
-    this.pinned = new Set([...this.attached, ...this.pinned]);
+    this.earlier = new Set([...this.attached, ...this.earlier]);
     this.attached.clear();
   }
   /** The page a model named by its ref (S2) or its id. */
@@ -376,6 +384,7 @@ export class StudyTools {
       lineCount: lines.length,
       ...(this.pinned.has(note.id) ? { pinned: true } : {}),
       ...(this.attached.has(note.id) ? { addedToThisMessage: true } : {}),
+      ...(this.earlier.has(note.id) ? { addedEarlier: true } : {}),
       ...(this.open.has(note.id) ? { open: true } : {}),
     });
   }
@@ -508,7 +517,7 @@ export class StudyTools {
       const rank = ({ note }: Material) =>
         this.open.has(note.id)
           ? 0
-          : this.pinned.has(note.id)
+          : this.earlier.has(note.id) || this.pinned.has(note.id)
             ? 1
             : courses.has(note.course)
               ? 2

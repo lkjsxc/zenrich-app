@@ -22,6 +22,7 @@ import {
 import { DOCUMENT_ACCEPT } from "../../core/document-formats";
 import { FOLLOW_KEY, SEND_KEY, isSendKey } from "../send-key";
 import {
+  MAX_FILES,
   addFiles,
   removeFile,
   stop,
@@ -94,7 +95,10 @@ function Chip({ file }: { file: ChatFile }) {
             ? file.error
             : file.status === "reading"
               ? file.progress || "Reading its text…"
-              : fileSize(file.size)}
+              : fileSize(file.size) +
+                (file.gaps
+                  ? ` · no text found on ${file.gaps} ${file.gaps === 1 ? "page or picture" : "pages or pictures"}`
+                  : "")}
         </small>
       </span>
       <button
@@ -156,7 +160,9 @@ export function Composer({
       ? "Reading the added file. You can send when it is done."
       : failed
         ? "Remove the file that could not be read to send."
-        : (blocked ?? "");
+        : files.length > MAX_FILES
+          ? `One message can carry ${MAX_FILES} files. Remove some to send.`
+          : (blocked ?? "");
   const ready = !!draft.trim() && !holdUp;
   const send = () => ready && onSend();
   const follow = () => ready && onFollowUp();
@@ -228,12 +234,13 @@ export function Composer({
           />
           <button
             type="button"
-            className="icon-button"
+            className="button quiet chat-attach"
             aria-label="Add files"
             title="Add files to your message (or drop or paste them)"
             onClick={() => picker.current?.click()}
           >
-            <Paperclip size={18} />
+            <Paperclip size={16} aria-hidden="true" />
+            <span>Add files</span>
           </button>
           {busy ? (
             <>

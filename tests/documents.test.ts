@@ -93,6 +93,21 @@ describe("local document extraction", () => {
       "No readable text",
     );
   });
+  it("marks a page without readable text when gaps are allowed, but not a whole file", async () => {
+    mocks.pages = ["A real text layer with enough content to avoid OCR.", ""];
+    mocks.imagePages = [2];
+    mocks.recognize.mockResolvedValue("");
+    const file = new File(["pdf"], "slides.pdf");
+    await expect(extractDocument(file)).rejects.toThrow("page 2/2");
+    const body = await extractDocument(file, { gaps: true });
+    expect(body).toContain("A real text layer");
+    expect(body).toContain("[No readable text on this page.]");
+    mocks.pages = [""];
+    mocks.imagePages = [1];
+    await expect(extractDocument(file, { gaps: true })).rejects.toThrow(
+      "No readable text was found",
+    );
+  });
   it("keeps an OCR review label on saved image text", async () => {
     vi.stubGlobal("createImageBitmap", async () => ({
       width: 100,
