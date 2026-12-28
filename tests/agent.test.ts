@@ -698,6 +698,74 @@ describe("bundled helper", () => {
     });
     expect(request(0).chat.tool_choice).toBe("auto");
   });
+  it("reads on through long paragraphs, and through each of two files", async () => {
+    const paragraphs = (n: number, size: number) =>
+      Array.from({ length: n }, (_, i) => `${i + 1} ` + "あ".repeat(size));
+    const page = (id: string, lines: string[]) => ({
+      ...note,
+      id,
+      title: id,
+      course: "",
+      body: lines.join("\n"),
+    });
+    /** Reads on wherever a result says so, as the prompt asks. */
+    const follow = async (files: (typeof note)[]) => {
+      invoke.mockReset();
+      invoke.mockImplementation(async (_, { params }) => {
+        if (params.chat.tool_choice !== "required") return done("要約です。");
+        const open = events.filter((e) => e.type === "tool_end");
+        const next = files
+          .map((f, i) => {
+            const last = open
+              .filter((e) => e.result.ranges[0]?.noteId === f.id)
+              .at(-1)!.result;
+            return { ref: `S${i + 1}`, from: last.ranges[0].endLine + 1, last };
+          })
+          .find(
+            ({ last, from }, i) =>
+              last.truncated && from <= files[i].body.split("\n").length,
+          )!;
+        return fn("c" + invoke.mock.calls.length, "read_material", {
+          noteId: next.ref,
+          startLine: next.from,
+        });
+      });
+      events.length = 0;
+      await new StudyAgent(localProvider).run(
+        "要約して",
+        { notes: files, attached: files.map((f) => f.id) },
+        { onEvent },
+      );
+      return files.map((f) =>
+        Math.max(
+          ...events.flatMap((e) =>
+            e.type === "tool_end"
+              ? e.result.ranges
+                  .filter((r) => r.noteId === f.id)
+                  .map((r) => r.endLine)
+              : [],
+          ),
+        ),
+      );
+    };
+    expect(await follow([page("a", paragraphs(16, 500))])).toEqual([16]);
+    expect(
+      await follow([
+        page("a", paragraphs(100, 40)),
+        page("b", paragraphs(100, 40)),
+      ]),
+    ).toEqual([100, 100]);
+  });
+  it("needs no lookup for a question about an earlier file it has whole", async () => {
+    invoke.mockResolvedValueOnce(done("金曜日までに出します。"));
+    await new StudyAgent(localProvider).run("締切について説明して", {
+      notes: [
+        { ...note, id: "file", body: "締切は金曜\n締切後は不可\n締切厳守" },
+      ],
+      earlier: ["file"],
+    });
+    expect(request(0).chat.tool_choice).toBe("auto");
+  });
   it("still looks a lecture up while a file from an earlier message is there", async () => {
     const file = {
       ...note,

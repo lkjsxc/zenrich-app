@@ -166,12 +166,19 @@ export function partlyRead(
       return [
         `The assistant read ${read.toLocaleString()} of ${total.toLocaleString()} lines of ${name}.`,
       ];
-    // One long line can be cut in the middle.
-    return results.some(
-      (r) => r.truncated && r.ranges.at(-1)?.endLine === total,
-    )
-      ? [`The assistant read only a part of ${name}.`]
-      : [];
+    // One long line can be cut in the middle, unless a later read had room.
+    const cut = results.some(
+      ({ cut }) =>
+        cut &&
+        !results.some(
+          (r) =>
+            r.cut !== cut &&
+            r.ranges.some(
+              (x) => x.noteId === id && x.startLine <= cut && cut <= x.endLine,
+            ),
+        ),
+    );
+    return cut ? [`The assistant read only a part of ${name}.`] : [];
   });
 }
 

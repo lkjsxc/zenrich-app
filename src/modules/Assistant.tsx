@@ -252,7 +252,13 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
           focus,
           signal,
           alive,
-          unanswered: (message) => setDraft((now) => now || message),
+          // What is typed stays; the thread still shows the rest.
+          unanswered: (messages, hidden) =>
+            setDraft((now) =>
+              (now.trim() ? [...hidden, now] : [...messages, ...hidden]).join(
+                "\n\n",
+              ),
+            ),
           limitMinutes: ai.limit / 60000,
         }),
       "Ask a narrower question or start a new session.",

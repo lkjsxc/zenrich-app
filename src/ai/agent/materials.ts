@@ -63,6 +63,8 @@ export type ToolResult = {
   text: string;
   ranges: Evidence[];
   truncated: boolean;
+  /** A line too long to be shown whole. */
+  cut?: number;
   error?: string;
 };
 
@@ -208,6 +210,8 @@ export class StudyTools {
   private earlier: Set<string>;
   private open: Set<string>;
   private focus?: ChatFocus;
+  /** The line each page's last read stopped before. */
+  private stopped = new Map<string, number>();
   constructor(
     library: Library,
     labels = new Map<string, string>(),
@@ -321,8 +325,10 @@ export class StudyTools {
    * lecture, or it is a question about a term that comes up again and again in
    * a few pages. The bundled model otherwise answers many of these from memory.
    */
-  asksAbout(message: string) {
-    if (!this.materials.length) return false;
+  asksAbout(message: string, known: ReadonlySet<string> = new Set()) {
+    // Pages the model already has in full need no lookup.
+    const materials = this.materials.filter((m) => !known.has(m.note.id));
+    if (!materials.length) return false;
     if (
       /講義(?:で|の|から|って|を|に(?:出|登場|あっ|つい))|第\s*[\d０-９]+\s*回|\blecture(?:s|r|rs)?\b/iu.test(
         message,
@@ -336,13 +342,13 @@ export class StudyTools {
     )
       return false;
     if (
-      this.materials.some(({ note }) => {
+      materials.some(({ note }) => {
         const course = note.course.replace(/(?:入門|概論|基礎|[ⅠⅡI\d]+)$/u, "");
         return course.length >= 2 && message.includes(`${course}の`);
       })
     )
       return true;
-    const few = Math.max(3, this.materials.length / 10);
+    const few = Math.max(3, materials.length / 10);
     return [
       ...new Set(
         message
@@ -364,7 +370,7 @@ export class StudyTools {
           : /^(?:\p{Script=Han}{4,}|[ァ-ヺー]{5,})$/u.test(term)
             ? 1
             : 2;
-      const counts = this.materials
+      const counts = materials
         .map(({ note }) => note.body.normalize("NFKC").split(term).length - 1)
         .filter(Boolean);
       return counts.length <= few && counts.some((n) => n >= least);
@@ -623,8 +629,13 @@ export class StudyTools {
     if (startLine > target.lines.length || last < startLine)
       return fail("invalid_range");
     // A small model asks for just the lines it already found, and misses the
-    // reason or the exception said right before or after them.
-    if (this.compact && last - startLine < 2 * AROUND) {
+    // reason or the exception said right before or after them. Reading on must
+    // not go back: with long lines it would stop at the same place again.
+    if (
+      this.compact &&
+      last - startLine < 2 * AROUND &&
+      this.stopped.get(target.note.id) !== startLine
+    ) {
       startLine = Math.max(1, startLine - AROUND);
       last = Math.min(target.lines.length, last + AROUND);
     }
@@ -646,6 +657,7 @@ export class StudyTools {
       if (partial && endLine >= startLine) {
         result.truncated = true;
         append(more(n));
+        this.stopped.set(target.note.id, n);
         break;
       }
       if (room < 1) {
@@ -660,6 +672,8 @@ export class StudyTools {
       endLine = n;
       if (value.length > room) {
         result.truncated = true;
+        result.cut = n;
+        this.stopped.set(target.note.id, n + 1);
         break;
       }
     }

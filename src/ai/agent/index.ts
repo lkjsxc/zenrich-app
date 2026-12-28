@@ -418,8 +418,16 @@ export class StudyAgent {
     }
     // A file added to the message is what the message is about, so it is read
     // as far as a third of the room allows. The model reads on from there.
-    // The line where a read of a whole page stopped for lack of room.
-    let resume = 0;
+    // Pages whose read from the start stopped for lack of room, and where.
+    const unfinished = new Map<string, number>();
+    // Earlier files that fit whole.
+    const whole = new Set<string>();
+    const readOn = (id: string, result: ToolResult) => {
+      const next = (result.ranges[0]?.endLine ?? 0) + 1;
+      if (result.truncated && next > 1 && next <= tools.find(id)!.lines.length)
+        unfinished.set(id, next);
+      else unfinished.delete(id);
+    };
     const pinned = tools.pinnedIds.slice(0, 4);
     const earlier = tools.earlierIds.slice(0, 2);
     const attached = tools.attachedIds;
@@ -429,14 +437,20 @@ export class StudyAgent {
         { noteId: id },
         Math.floor(budget / 3 / attached.length),
       );
-      const next = (result?.ranges[0].endLine ?? 0) + 1;
-      if (result?.truncated && next <= tools.find(id)!.lines.length)
-        resume ||= next;
+      if (result) readOn(id, result);
     }
     tools.attachmentsRead();
     const glance = Math.min(1000, Math.floor(budget / 10));
-    for (const id of earlier)
-      await initial("read_material", { noteId: id }, glance, carried);
+    for (const id of earlier) {
+      const result = await initial(
+        "read_material",
+        { noteId: id },
+        glance,
+        carried,
+      );
+      if (result && !result.truncated) whole.add(id);
+    }
+    const searchable = tools.materials.some((m) => !whole.has(m.note.id));
     for (const id of pinned)
       await initial("read_material", { noteId: id }, glance);
 
@@ -497,8 +511,10 @@ export class StudyAgent {
                 ? // Told that nothing matched, it gave up after one English search
                   // of Japanese lectures, so a first miss is looked up again.
                   (!evidence.length &&
-                    (remaining === rounds ? must : remaining === rounds - 1)) ||
-                    (resume > 0 && room >= 2000)
+                    (remaining === rounds
+                      ? must
+                      : searchable && remaining === rounds - 1)) ||
+                    (unfinished.size > 0 && room >= 2000)
                 : must && remaining === rounds && !evidence.length,
             );
           } catch (error) {
@@ -540,13 +556,15 @@ export class StudyAgent {
         execute: async (call) => {
           const result = await execute(call, cap);
           // It would summarize the part it got, so a whole read goes on.
-          const from = (call.args as { startLine?: number }).startLine ?? 1;
-          resume =
-            call.name === "read_material" &&
-            result.truncated &&
-            (from === 1 || from === resume)
-              ? result.ranges[0].endLine + 1
-              : 0;
+          const { noteId = "", startLine: from = 1 } = call.args as {
+            noteId?: string;
+            startLine?: number;
+          };
+          const page = tools.find(noteId)?.note.id;
+          if (call.name !== "read_material" || !page) unfinished.clear();
+          else if (from === 1 || from === unfinished.get(page))
+            readOn(page, result);
+          else unfinished.delete(page);
           // A small model may repeat a lookup and still recover from the reminder.
           if (!result.error || local) fresh = true;
           return result.ranges.length
@@ -554,7 +572,7 @@ export class StudyAgent {
             : result;
         },
       });
-    let draft = await converse(tools.asksAbout(message));
+    let draft = await converse(tools.asksAbout(message, whole));
     const known = () => [...this.read, ...carried, ...evidence];
     // An answer from an added file needs no lecture looked up.
     const fromFile = () =>

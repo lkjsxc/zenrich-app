@@ -273,9 +273,14 @@ function sessionFor(provider: Provider, model: string) {
         {
           kind: "divider",
           id: nextId++,
-          text: state.files.some((f) => f.sentTo === key)
-            ? `Now using ${model}. Earlier messages stay here but are not sent to it. It can still read the files you sent to it before.`
-            : `Now using ${model}. Earlier messages and files stay here but are not sent to it.`,
+          text:
+            `Now using ${model}. Earlier messages stay here but are not sent to it.` +
+            (state.files.some((f) => f.sentTo && f.sentTo !== key)
+              ? " Nor are the files another AI answered about."
+              : "") +
+            (state.files.some((f) => f.sentTo === key)
+              ? " It can still read the files you sent to it before."
+              : ""),
         },
       ],
     });
@@ -328,8 +333,11 @@ export type AskOptions = {
   signal: AbortSignal;
   /** Called on every event, so the time limit counts from the last progress. */
   alive?: () => void;
-  /** Gets the message back when it failed or was stopped before an answer. */
-  unanswered?: (message: string) => void;
+  /**
+   * Gets back what was not answered when it failed or was stopped. `hidden`
+   * are corrections that are not on the thread.
+   */
+  unanswered?: (messages: string[], hidden: string[]) => void;
   limitMinutes: number;
 };
 
@@ -511,16 +519,36 @@ export async function ask(message: string, o: AskOptions) {
           : e,
       ),
     });
-    // Not in the conversation, so the message and its files go back to the
-    // box. Resent as an earlier file, only the start would be read.
-    const lost = turn(first.id);
-    if (agent === session && lost && lost.status !== "done") {
-      set({
-        files: state.files.map((f) =>
-          adding.some((a) => a.id === f.id) ? { ...f, sentTo: undefined } : f,
-        ),
-      });
-      o.unanswered?.(text);
+    // Not in the conversation, so messages and files go back to the box.
+    // Resent as an earlier file, only the start would be read.
+    if (agent === session && turn(first.id)) {
+      if (turn(first.id)!.status !== "done") {
+        const back = new Set(adding.map((f) => f.id));
+        // Added again meanwhile: the newer one stays.
+        const again = (f: ChatFile) =>
+          state.files.some(
+            (w) =>
+              !w.sentTo &&
+              w.status !== "failed" &&
+              w.name === f.name &&
+              w.size === f.size,
+          );
+        set({
+          files: state.files.flatMap((f) =>
+            !back.has(f.id)
+              ? [f]
+              : again(f)
+                ? []
+                : [{ ...f, sentTo: undefined }],
+          ),
+        });
+      }
+      const lost = state.entries.flatMap((e) =>
+        e.kind === "turn" && e.id >= first.id && e.status !== "done"
+          ? [e.question]
+          : [],
+      );
+      o.unanswered?.(lost, state.steering);
     }
   } finally {
     // Erased meanwhile: this run no longer belongs to the chat on screen.

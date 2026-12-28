@@ -15,7 +15,11 @@ import { SourceViewer } from "../src/ui/assistant/SourceViewer";
 import { StudyTools } from "../src/ai/agent";
 import { blocks, Rich } from "../src/ui/assistant/Rich";
 import { parseCitations, type Material } from "../src/ai/citations";
-import { describe as describeStep, merge } from "../src/ui/assistant/activity";
+import {
+  describe as describeStep,
+  merge,
+  partlyRead,
+} from "../src/ui/assistant/activity";
 import type { ChatFocus } from "../src/ai/chat";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -525,7 +529,9 @@ describe("Assistant chat on the study agent", () => {
     );
     expect(JSON.stringify(sent(0))).toContain("秘密のメモ");
     expect(JSON.stringify(sent(1))).not.toContain("秘密のメモ");
-    expect(q(".chat-divider")?.textContent).toContain("messages and files");
+    expect(q(".chat-divider")?.textContent).toContain(
+      "Nor are the files another AI answered about.",
+    );
   });
 
   it("says which files an AI has after changing to another one and back", async () => {
@@ -597,6 +603,48 @@ describe("Assistant chat on the study agent", () => {
     expect(last).toContain("120番目の決まり");
     expect(q(".file-chip")).toBeNull();
     expect(q(".chat-partly")).toBeNull();
+  });
+
+  it("returns corrections and follow-ups that were not answered, and no file twice", async () => {
+    const box = () => (q("textarea") as HTMLTextAreaElement).value;
+    const memo = () => new File(["メモ"], "memo.txt");
+    const running = held();
+    http.mockResolvedValueOnce(running.response);
+    await render([other]);
+    await addFile(memo());
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("質問");
+    await sendKey();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(1));
+    await typeIn("短く");
+    await sendKey();
+    await typeIn("次の質問");
+    await press("Enter", { altKey: true });
+    await addFile(memo());
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("書きかけ");
+    await click(button("Stop"));
+    await vi.waitFor(() => expect(q(".chat-error.stopped")).toBeTruthy());
+    // The thread still shows the questions, but not the correction.
+    expect(box()).toBe("短く\n\n書きかけ");
+    expect(all(".file-chip")).toHaveLength(1);
+
+    // An answered question stays; only the failed follow-up returns.
+    const next = held();
+    http
+      .mockResolvedValueOnce(next.response)
+      .mockResolvedValueOnce(new Response("no", { status: 401 }));
+    await typeIn("一つ目");
+    await sendKey();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(2));
+    await typeIn("二つ目");
+    await press("Enter", { altKey: true });
+    next.push(text("答え"));
+    next.push(stop);
+    next.end();
+    await vi.waitFor(() => expect(q(".chat-error[role=alert]")).toBeTruthy());
+    expect(box()).toBe("二つ目");
+    expect(q(".file-chip")).toBeNull();
   });
 
   it("says when only a part of an added file was read", async () => {
@@ -694,7 +742,7 @@ describe("Assistant chat on the study agent", () => {
       expect(all(".chat-message.assistant.done")).toHaveLength(2),
     );
     expect(q(".chat-divider")?.textContent).toBe(
-      "Now using other-model. Earlier messages and files stay here but are not sent to it.",
+      "Now using other-model. Earlier messages stay here but are not sent to it.",
     );
     expect(
       sent(1)
@@ -753,6 +801,48 @@ describe("assistant presentation helpers", () => {
       locate(target, [{ ...lecture, body: "短い", updatedAt: 3 }]),
     ).toMatchObject({ state: "stale", startLine: 0 });
     expect(locate(target, []).state).toBe("missing");
+  });
+  it("tells a file read in part from one read whole and searched", async () => {
+    const run = async (
+      body: string,
+      calls: [string, object][],
+      compact = false,
+    ) => {
+      const file = { ...lecture, id: "f", title: "a.txt", body };
+      const tools = new StudyTools({ notes: [file] }, new Map(), compact);
+      const steps = [];
+      for (const [name, args] of calls)
+        steps.push({
+          kind: "tool" as const,
+          automatic: false,
+          call: { id: "1", name, args },
+          result: await tools.execute(
+            name,
+            args,
+            new AbortController().signal,
+            6000,
+          ),
+        });
+      return partlyRead(
+        [{ id: "f", name: "a.txt", size: 1 }],
+        steps,
+        new Map([["f", file]]),
+      );
+    };
+    const read: [string, object] = ["read_material", { noteId: "f" }];
+    const lines = Array.from({ length: 30 }, (_, i) => `決まり ${i + 1}`);
+    expect(
+      await run(lines.join("\n"), [
+        read,
+        ["search_materials", { query: "決まり" }],
+      ]),
+    ).toEqual([]);
+    expect(
+      await run("あ".repeat(9000) + "\n終わり", [
+        read,
+        ["read_material", { noteId: "f", startLine: 2 }],
+      ]),
+    ).toEqual(["The assistant read only a part of a.txt."]);
   });
   it("describes lookups without raw JSON and merges adjacent ranges", () => {
     const notes = new Map([[lecture.id, lecture]]);

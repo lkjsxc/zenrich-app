@@ -113,7 +113,8 @@ afterEach(async () => {
 it("summarizes the selected sources in the Assistant and saves the summary", async () => {
   resetChat();
   await render(<Assistant />);
-  await click(button("Summarize"));
+  await click(button("Assistant options"));
+  await click(button("Summarize pages"));
   expect(
     button("Summarize", host.querySelector(".summary-form")!)!.disabled,
   ).toBe(true);
