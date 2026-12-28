@@ -101,6 +101,23 @@ it("keeps a test with every answer sent and Study's results", () => {
   ).toBeUndefined();
 });
 
+it("does not log a result for an answer that was never sent", () => {
+  const unsent = at({ phase: "submitting", sent: false, answer: answer(1) });
+  expect(
+    play(unsent, at({ phase: "passed", answer: answer(1) })),
+  ).toBeUndefined();
+  expect(
+    play(
+      unsent,
+      at({
+        phase: "ready",
+        answer: null,
+        wrong: { url: PATH, answers: [["一度きり"]] },
+      }),
+    ),
+  ).toBeUndefined();
+});
+
 const item = (over: Partial<ArchiveItem>): ArchiveItem => ({
   id: "i",
   courseId: "1",

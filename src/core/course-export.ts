@@ -156,13 +156,29 @@ export function quizMarkdown(log: QuizLog) {
   const last = tries.at(-1);
   const said = (passed?: boolean) =>
     passed ? "passed" : passed === false ? "not passed" : "result not seen";
-  const answerTo = (id: string, t: QuizLog["tries"][number]) => {
-    const a = t.answer.answers.find((x) => x.id === id);
-    const q = quiz.questions.find((x) => x.id === id);
-    if (!a || !q) return "no answer";
+  // Each try is read against the test as it was shown then. A choice gets a
+  // number only while its place in the list above is still the same.
+  const answerTo = (
+    q: QuizLog["quiz"]["questions"][number],
+    t: QuizLog["tries"][number],
+  ) => {
+    const was = t.quiz.questions;
+    const same = (x: typeof q) =>
+      x.text === q.text &&
+      [...x.options].sort().join("\n") === [...q.options].sort().join("\n");
+    const then =
+      was.find((x) => x.id === q.id && same(x)) ??
+      was.find(same) ??
+      was.find((x) => x.id === q.id);
+    const a = t.answer.answers.find((x) => x.id === then?.id);
+    if (!a || !then) return "no answer";
     return (
       a.choices
-        .map((n) => `${n}. ${choiceLabel(q.options[n - 1] ?? "")}`)
+        .map((n) => {
+          const option = then.options[n - 1] ?? "";
+          const label = choiceLabel(option);
+          return option === q.options[n - 1] ? `${n}. ${label}` : label;
+        })
         .join(", ") ||
       a.text ||
       "no answer"
@@ -181,7 +197,7 @@ export function quizMarkdown(log: QuizLog) {
       tries
         .map(
           (t, n) =>
-            `- ${tries.length > 1 ? `Answer ${n + 1}` : "Answer"} (${said(t.passed)}): ${answerTo(q.id, t)}`,
+            `- ${tries.length > 1 ? `Answer ${n + 1}` : "Answer"} (${said(t.passed)}): ${answerTo(q, t)}`,
         )
         .join("\n"),
     ]),

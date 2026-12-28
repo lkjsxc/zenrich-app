@@ -17,6 +17,11 @@ export const download = async (
   content: BlobPart,
   type?: string,
 ) => !!(await saveFile(name, content, type));
+/** Write a file the student has chosen in the desktop save dialog. */
+export async function writeSaved(target: string, bytes: Uint8Array) {
+  const { writeFile } = await import("@tauri-apps/plugin-fs");
+  await writeFile(target, bytes);
+}
 /** Save a file. The desktop app returns where, false when it was cancelled. */
 export async function saveFile(
   name: string,
@@ -26,10 +31,9 @@ export async function saveFile(
   const contentBlob = new Blob([content], { type });
   if ("__TAURI_INTERNALS__" in window) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const { writeFile } = await import("@tauri-apps/plugin-fs");
     const target = await save({ defaultPath: name });
     if (target)
-      await writeFile(target, new Uint8Array(await contentBlob.arrayBuffer()));
+      await writeSaved(target, new Uint8Array(await contentBlob.arrayBuffer()));
     return target ?? false;
   }
   const url = URL.createObjectURL(contentBlob);

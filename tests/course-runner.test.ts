@@ -11,6 +11,8 @@ import {
 } from "../src/study/model";
 import { claimCompanion } from "../companion/mount";
 import type { Quiz, Solution } from "../src/ai/study";
+import { logQuiz, type QuizLog } from "../src/study/quiz-log";
+import { quizMarkdown } from "../src/core/course-export";
 const quiz: Quiz = {
   title: "Practice",
   statement: "2 + 2?",
@@ -157,11 +159,14 @@ function fixture(
   });
   let saved: RunRecord;
   const solve = vi.fn(async () => answer);
+  /** Every saved position, oldest first. */
+  const saves: RunRecord[] = [];
   const runner = new CourseRunner(
     dom,
     solve,
     async (r) => {
       saved = structuredClone(r);
+      saves.push(saved);
       return r;
     },
     () => {},
@@ -189,6 +194,7 @@ function fixture(
     open,
     solve,
     saved: () => saved,
+    saves,
     setObservation: (o: Observation) => {
       observation = o;
     },
@@ -665,6 +671,26 @@ describe("retrying a wrong quiz answer", () => {
       f.d.window.close();
     },
   );
+  it("exports each try in the words the student saw, though the choices moved", async () => {
+    const f = site(["a", "b", "c", "d"], "d", { reorder: true });
+    await finish(f.runner, f.runner.run(f.record));
+    let log: QuizLog | undefined;
+    f.saves.forEach((next, i) => {
+      if (i) log = logQuiz(f.saves[i - 1], next, log) ?? log;
+    });
+    const text = quizMarkdown(log!);
+    const shown = [
+      ...text.matchAll(/^- Answer \d+ \((.+?)\): (?:\d+\. )?(.)$/gm),
+    ];
+    expect(shown.map((m) => [m[2], m[1]])).toEqual(
+      f.sent.map((s) => [s, s === "d" ? "passed" : "not passed"]),
+    );
+    // A number is only given where it fits the list of choices above it.
+    const list = [...text.matchAll(/^(\d)\. (.)$/gm)].map((m) => m[1] + m[2]);
+    for (const m of text.matchAll(/: (\d)\. (.)$/gm))
+      expect(list).toContain(m[1] + m[2]);
+    f.d.window.close();
+  });
   it("stops after five retries, records the quiz and goes on", async () => {
     const f = site([..."abcdefgh"], "h");
     await finish(f.runner, f.runner.run(f.record));

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Square } from "lucide-react";
 import { useApp } from "./context";
-import { Dialog, useDialogAction } from "./shared";
+import { Dialog, Message, useDialogAction } from "./shared";
 import {
   courseSummary,
   layOut,
@@ -12,7 +12,7 @@ import {
 } from "../core/course-export";
 import { addHeldFiles, heldSizes } from "../core/export-files";
 import { isDesktop } from "../core/desktop-browser";
-import { saveFile } from "../core/portable";
+import { saveFile, writeSaved } from "../core/portable";
 import { localDate } from "../core/domain";
 
 const size = (n: number) =>
@@ -32,6 +32,7 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
     video: false,
   });
   const [sizes, setSizes] = useState<Map<string, number>>();
+  const [unchecked, setUnchecked] = useState("");
   const [progress, setProgress] = useState("");
   const stop = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -39,7 +40,10 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
       const found = await readCourses();
       setCourses(found);
       const files = layOut(found).held;
-      const saved = await heldSizes(files).catch(() => files.map(() => 0));
+      const saved = await heldSizes(files).catch((e: Error) => {
+        setUnchecked(e.message);
+        return files.map(() => 0);
+      });
       setSizes(
         new Map(files.map((f, i) => [`${f.folder}/${f.file}`, saved[i]])),
       );
@@ -84,28 +88,56 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
       stop.current = controller;
       setProgress("Writing texts…");
       try {
+        const zip = await zipCourses(plan, include.audio);
         const target = await saveFile(
           `Zenrich export ${localDate()}.zip`,
-          (await zipCourses(plan, include.audio)).buffer as ArrayBuffer,
+          zip.buffer as ArrayBuffer,
           "application/zip",
         );
         if (!target) return;
-        const files = plan.held.filter(
-          (f) => include[f.kind] && sizes?.get(`${f.folder}/${f.file}`),
+        const wanted = plan.held.filter(
+          (f) => include[f.kind] && total(f.kind),
         );
-        if (files.length && target !== true)
-          try {
-            await addHeldFiles(target, files, controller.signal, setProgress);
-          } catch (e) {
-            if (controller.signal.aborted) {
-              notify("Stopped. The zip holds the texts but no added files.");
-              return;
-            }
-            throw new Error(
-              `The zip was saved with all texts, but its files could not be added. ${(e as Error).message}`,
+        const files = wanted.filter((f) => sizes?.get(`${f.folder}/${f.file}`));
+        // Most videos are deleted on purpose once their audio is saved.
+        let missing = wanted.filter(
+          (f) => f.kind !== "video" && !files.includes(f),
+        ).length;
+        if (files.length && typeof target === "string") {
+          const added = await addHeldFiles(
+            target,
+            files,
+            controller.signal,
+            setProgress,
+          );
+          if (added.lost)
+            await writeSaved(target, zip).catch((e) => {
+              throw new Error(
+                `The zip is damaged and could not be written again. Export it once more. ${e instanceof Error ? e.message : e}`,
+              );
+            });
+          missing += added.missing;
+          const part = added.files
+            ? ` and ${added.files.toLocaleString()} of ${files.length.toLocaleString()} files`
+            : "";
+          if (added.stopped) {
+            notify(
+              `Stopped. The zip holds all texts${part || " but no added files"}.`,
             );
+            return;
           }
-        notify("Export saved.");
+          if (added.error)
+            throw new Error(
+              `The zip was saved with all texts${part}, but ${part ? "the rest" : "its files"} could not be added. ${added.error}`,
+            );
+        }
+        notify(
+          unchecked
+            ? "Export saved, but without the files kept on this computer."
+            : missing
+              ? `Export saved. ${missing.toLocaleString()} ${missing === 1 ? "file was no longer on this computer and is" : "files were no longer on this computer and are"} not in it.`
+              : "Export saved.",
+        );
         onClose();
       } finally {
         stop.current = null;
@@ -166,6 +198,12 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
             </fieldset>
             <fieldset disabled={busy}>
               <legend>Also include</legend>
+              {unchecked && (
+                <Message
+                  role="alert"
+                  text={`The files kept on this computer could not be checked, so they cannot be included now. ${unchecked}`}
+                />
+              )}
               {kinds.map(({ kind, name, none }) => {
                 const n = total(kind);
                 return (
@@ -181,7 +219,13 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
                     <span>
                       <strong>{name}</strong>
                       <small>
-                        {n ? size(n) : sizes ? none : "Checking the size…"}
+                        {n
+                          ? size(n)
+                          : unchecked
+                            ? "Could not be checked."
+                            : sizes
+                              ? none
+                              : "Checking the size…"}
                       </small>
                     </span>
                   </label>
@@ -190,7 +234,7 @@ export function ExportCourses({ onClose }: { onClose: () => void }) {
             </fieldset>
             <p className="muted small">
               Zenrich saves each confirmation test it answers from version
-              0.6.39 on. Earlier tests are not in the zip.
+              0.6.40 on. Earlier tests are not in the zip.
             </p>
           </>
         )}

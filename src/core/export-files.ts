@@ -33,35 +33,61 @@ type Status = {
   error?: string;
   result?: { files: number; missing: number };
 };
-/** Copy files into the zip at `target`. On a stop the zip keeps its texts. */
+export type Added = {
+  /** Files now in the zip, and files that were no longer saved here. */
+  files: number;
+  missing: number;
+  /** Why it ended early. The zip keeps the files counted above... */
+  stopped?: boolean;
+  error?: string;
+  /** ...unless the helper itself was lost: then the zip may be damaged. */
+  lost?: boolean;
+};
+/**
+ * Copy files into the zip at `target`, some at a time. After an error or a
+ * stop the helper puts the zip back as it was before the files at hand.
+ */
 export async function addHeldFiles(
   target: string,
   files: HeldFile[],
   signal: AbortSignal,
   progress: (message: string) => void,
-) {
+): Promise<Added> {
+  const added: Added = { files: 0, missing: 0 };
   for (let i = 0; i < files.length; i += 1500) {
-    signal.throwIfAborted();
+    if (signal.aborted) return { ...added, stopped: true };
     const job = crypto.randomUUID();
-    await call("export-files", {
-      job,
-      target,
-      files: files
-        .slice(i, i + 1500)
-        .map((f) => ({ ...place(f), name: f.name })),
-    });
-    let stopping = false;
-    for (;;) {
-      if (signal.aborted && !stopping) {
-        stopping = true;
-        await call("cancel", { job });
+    const batch = files.slice(i, i + 1500);
+    let s: Status;
+    try {
+      await call("export-files", {
+        job,
+        target,
+        files: batch.map((f) => ({ ...place(f), name: f.name })),
+      });
+      let stopping = false;
+      for (;;) {
+        if (signal.aborted && !stopping) {
+          stopping = true;
+          // If this fails, the next status says what became of the helper.
+          await call("cancel", { job }).catch(() => {});
+        }
+        s = await call<Status>("status", { job });
+        if (s.state !== "running") break;
+        progress(s.stage ?? "Adding files…");
+        await new Promise((r) => setTimeout(r, 300));
       }
-      const s = await call<Status>("status", { job });
-      if (s.state === "running") progress(s.stage ?? "Adding files…");
-      else if (s.state === "done") break;
-      else if (signal.aborted) signal.throwIfAborted();
-      else throw new Error(s.error || "The files could not be added.");
-      await new Promise((r) => setTimeout(r, 300));
+    } catch (e) {
+      // Ends a helper that is still there, so that nothing else writes.
+      await call("status", { job }).catch(() => {});
+      return { files: 0, missing: 0, lost: true, error: (e as Error).message };
     }
+    if (s.state !== "done")
+      return signal.aborted
+        ? { ...added, stopped: true }
+        : { ...added, error: s.error || "The files could not be added." };
+    added.files += s.result?.files ?? batch.length;
+    added.missing += s.result?.missing ?? 0;
   }
+  return added;
 }

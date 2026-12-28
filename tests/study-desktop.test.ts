@@ -603,6 +603,55 @@ describe("desktop Study controller", () => {
     );
   });
 
+  it("keeps an answered test for the export, and runs on when it cannot", async () => {
+    const tab = fakeNative(page([{ label: "Quiz" }]).window.document);
+    await study.startDesktopRun(LABEL, { scope: "chapter", start: 0 });
+    await until(async () => {
+      const [r] = await core.db.studyRuns.toArray();
+      return r?.checkpoint.phase === "opening";
+    });
+    const { runner } = tab.world!;
+    // Only the positions below are saved from here on, not the page's own.
+    vi.spyOn(runner, "persist").mockReturnValue(new Promise(() => {}));
+    const url = "/courses/1/chapters/2/exercise/3";
+    const sending = structuredClone(runner.record!);
+    Object.assign(sending.checkpoint, {
+      phase: "submitting",
+      sent: true,
+      materialUrl: url,
+      quiz: {
+        title: "Test",
+        statement: "2 + 2?",
+        questions: [
+          { id: "q1", text: "", kind: "single", options: ["3", "4"] },
+        ],
+      },
+      answer: {
+        certain: true,
+        explanation: "2 + 2 = 4",
+        answers: [{ id: "q1", choices: [2], text: "" }],
+      },
+    });
+    const put = vi
+      .spyOn(core.db.quizLogs, "put")
+      .mockRejectedValueOnce(new Error("Quota exceeded."));
+    await runner.save(sending);
+    expect(put).toHaveBeenCalledOnce();
+    expect(await core.db.quizLogs.count()).toBe(0);
+    const [saved] = await core.db.studyRuns.toArray();
+    expect([saved.status, saved.checkpoint.phase]).toEqual([
+      "running",
+      "submitting",
+    ]);
+    const passed = structuredClone(sending);
+    passed.checkpoint.phase = "passed";
+    await runner.save(passed);
+    expect(await core.db.quizLogs.get(url)).toMatchObject({
+      tries: [{ passed: true, answer: { answers: [{ choices: [2] }] } }],
+    });
+    await study.haltDesktopRun(false);
+  });
+
   it("shows what the player is doing instead of the text saved before it played", async () => {
     const tab = fakeNative(page([{ label: "Video" }]).window.document);
     await study.startDesktopRun(LABEL, { scope: "chapter", start: 0 });
