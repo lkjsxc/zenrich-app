@@ -1,3 +1,4 @@
+import { logQuiz } from "./quiz-log";
 import { useSyncExternalStore } from "react";
 import { db, getSettings, updateSettings } from "../core/db";
 import { browserViews } from "../core/desktop-browser";
@@ -372,20 +373,32 @@ async function cancel(reason: string, stopped = false) {
 async function save(raw: unknown, label: string, runId: string) {
   const next = runRecordSchema.parse(raw);
   if (next.id !== runId) throw new Error("Run mismatch.");
-  const record = await db.transaction("rw", db.studyRuns, async () => {
-    const old = await db.studyRuns.get(runId);
-    if (!old) throw new Error("Checkpoint missing.");
-    if (
-      next.plan.course !== old.plan.course ||
-      next.session !== session ||
-      old.session !== session ||
-      next.tabId !== tabId(label)
-    )
-      throw new Error("Run ownership mismatch.");
-    mergeCheckpoint(old, next);
-    await db.studyRuns.put(next);
-    return next;
-  });
+  const record = await db.transaction(
+    "rw",
+    db.studyRuns,
+    db.quizLogs,
+    async () => {
+      const old = await db.studyRuns.get(runId);
+      if (!old) throw new Error("Checkpoint missing.");
+      if (
+        next.plan.course !== old.plan.course ||
+        next.session !== session ||
+        old.session !== session ||
+        next.tabId !== tabId(label)
+      )
+        throw new Error("Run ownership mismatch.");
+      mergeCheckpoint(old, next);
+      await db.studyRuns.put(next);
+      const url = next.checkpoint.materialUrl || old.checkpoint.materialUrl;
+      const log = logQuiz(
+        old,
+        next,
+        url ? await db.quizLogs.get(url) : undefined,
+      );
+      if (log) await db.quizLogs.put(log);
+      return next;
+    },
+  );
   patch({ record });
   return pageRecord(record);
 }

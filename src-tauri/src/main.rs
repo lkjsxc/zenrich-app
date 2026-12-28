@@ -59,9 +59,11 @@ fn main() {
         .manage(browser::study::StudyRunner::default())
         .manage(collection::CollectionState::default())
         .manage(collection::local_ai::LocalAi::default())
+        .manage(collection::export::Export::default())
         .invoke_handler(tauri::generate_handler![
             install_local_helper,
             collection::local_ai::desktop_local_ai,
+            collection::export::desktop_export,
             browser::browser_open,
             browser::browser_views,
             browser::browser_action,

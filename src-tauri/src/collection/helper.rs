@@ -98,7 +98,7 @@ impl Helper {
         check_ai(method, params)?;
         self.exchange(method, params)
     }
-    fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+    pub(super) fn exchange(&mut self, method: &str, params: &Value) -> Result<Value, String> {
         let data = serde_json::to_vec(&json!({"id":"desktop","method":method,"params":params}))
             .map_err(|_| "Invalid local request.")?;
         if data.len() > 1024 * 1024 {

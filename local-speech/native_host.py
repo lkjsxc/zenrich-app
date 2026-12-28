@@ -262,6 +262,68 @@ class Host:
         dest.write_text('\n\n'.join(p.read_text('utf-8') for p in results), encoding='utf-8')
         return {'file': 'ocr.txt'}
 
+    def held(self, folder, filename):
+        """A saved file, or None. Looking never creates the folder."""
+        if not isinstance(folder, str) or not IDENTIFIER.fullmatch(folder) \
+                or not isinstance(filename, str) or not FILENAME.fullmatch(filename):
+            raise ValueError('Invalid archive filename.')
+        path = self.work / folder / filename
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file(): return None
+        return path
+
+    @staticmethod
+    def extension(path):
+        # A joined video keeps no extension; its first bytes tell what it is.
+        if path.name != 'video.input': return path.suffix
+        with path.open('rb') as source: head = source.read(12)
+        return '.mp4' if head[4:8] in (b'ftyp', b'styp') else '.ts' if head[:1] == b'G' else '.video'
+
+    def export(self, params, state):
+        """Add saved files to a zip the app has just written. A stop or an error leaves it as it was."""
+        target = Path(params['target'])
+        files = []
+        for f in params['files']:
+            name = f['name']
+            if not isinstance(name, str) or name.startswith('/') or '\\' in name or ':' in name \
+                    or any(part in ('', '.', '..') for part in name.split('/')):
+                raise ValueError('Invalid export filename.')
+            path = self.held(f['folder'], f['file'])
+            if path: files.append((path, name + self.extension(path)))
+        total = sum(path.stat().st_size for path, _ in files)
+        if shutil.disk_usage(target.parent).free < total + 100_000_000:
+            raise ValueError('Not enough free disk space for these files. Free space or include fewer.')
+        with zipfile.ZipFile(target) as old:
+            start = old.start_dir
+            taken = {n.lower() for n in old.namelist()}
+        with target.open('rb') as source:
+            source.seek(start)
+            directory = source.read()
+        done = 0
+        try:
+            with zipfile.ZipFile(target, 'a', strict_timestamps=False) as out:
+                for number, (path, name) in enumerate(files, 1):
+                    stem, dot, ext = name.rpartition('.')
+                    unique, n = name, 2
+                    while unique.lower() in taken:
+                        unique, n = f'{stem} ({n}).{ext}', n + 1
+                    taken.add(unique.lower())
+                    info = zipfile.ZipInfo.from_file(path, unique, strict_timestamps=False)
+                    # Sound and pictures hardly shrink; storing them is much faster.
+                    info.compress_type = zipfile.ZIP_DEFLATED if path.suffix in ('.html', '.txt', '.md') else zipfile.ZIP_STORED
+                    with path.open('rb') as source, out.open(info, 'w', force_zip64=True) as entry:
+                        while block := source.read(1024 * 1024):
+                            if state['cancel'].is_set() or self.cancelled.is_set(): raise InterruptedError()
+                            entry.write(block)
+                            done += len(block)
+                            state['stage'] = f'Adding file {number} of {len(files)} · {done // 1_000_000:,} of {total // 1_000_000:,} MB'
+        except BaseException:
+            with target.open('r+b') as restore:
+                restore.seek(start)
+                restore.write(directory)
+                restore.truncate()
+            raise
+        return {'files': len(files), 'missing': len(params['files']) - len(files), 'bytes': total}
+
     def call(self, method, p):
         if method == 'hello':
             return {'protocol': 1, 'version': '0.6.0', 'converter': bool(self.ffmpeg()), 'freeBytes': shutil.disk_usage(self.root).free}
@@ -282,6 +344,10 @@ class Host:
             state = self.operations.get(job)
             if state: state['cancel'].set()
             return {'cancelled': True}
+        if method == 'export-sizes':
+            paths = [self.held(f['folder'], f['file']) for f in p['files']]
+            return {'sizes': [path.stat().st_size if path else 0 for path in paths]}
+        if method == 'export-files': return self.operation(job, lambda state: self.export(p, state))
         if method == 'files':
             return {'files':[p.name for p in self.directory(job).iterdir() if p.is_file() and not p.name.endswith('.part')]}
         if method == 'begin-file':

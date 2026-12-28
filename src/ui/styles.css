@@ -5095,3 +5095,42 @@ button.cite {
     padding: 20px;
   }
 }
+
+/* Export courses: a short dialog whose course list scrolls on its own. */
+.export-courses {
+  display: grid;
+  gap: 16px;
+}
+.export-courses fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.export-courses legend {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 0 4px;
+  font-weight: 650;
+}
+.export-courses .source-row {
+  padding: 8px 4px;
+}
+.export-list {
+  max-height: 200px;
+  overflow-y: auto;
+}
+.export-courses .dialog-actions {
+  position: sticky;
+  bottom: -28px;
+  margin: 0 0 -28px;
+  padding: 12px 0 28px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.export-progress {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}

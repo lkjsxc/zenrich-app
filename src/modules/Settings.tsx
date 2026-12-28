@@ -68,7 +68,8 @@ export function Settings() {
           <p className="muted">
             Notes, tasks, review cards, imported audio and course text. Original
             course files, AI keys and search indexes are not included in
-            backups. Backups are not encrypted.
+            backups. Backups are not encrypted. To read your courses without
+            Zenrich, use Archive → Export courses.
           </p>
           <div className="button-row">
             <button

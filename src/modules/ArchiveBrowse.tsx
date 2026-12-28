@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Archive as ArchiveIcon, ListChecks, Search } from "lucide-react";
+import {
+  Archive as ArchiveIcon,
+  Download,
+  ListChecks,
+  Search,
+} from "lucide-react";
 import { db } from "../core/db";
 import { useApp } from "../ui/context";
 import { Empty, PageTitle, Message } from "../ui/shared";
@@ -8,6 +13,7 @@ import { safeSourceUrl } from "../archive/model";
 import { materialCounts, materialSummary } from "../archive/titles";
 import { SourceSummary } from "../ui/Summary";
 import { useHeld } from "../ai/runs";
+import { ExportCourses } from "../ui/ExportCourses";
 
 function SummarizeButton({
   open,
@@ -28,6 +34,7 @@ function SummarizeButton({
 export function ArchiveBrowse() {
   const { go, run } = useApp();
   const [query, setQuery] = useState("");
+  const [exporting, setExporting] = useState(false);
   // One summary is open at a time: a course material or an archived page.
   const [summary, setSummary] = useHeld("archive-summary", "");
   const toggle = (key: string) => setSummary(summary === key ? "" : key);
@@ -77,12 +84,25 @@ export function ArchiveBrowse() {
         description="Browse saved course materials and restore archived work."
         action={
           hasResults && (
-            <button className="button secondary" onClick={() => go("collect")}>
-              Collect courses
-            </button>
+            <div className="button-row">
+              <button
+                className="button secondary"
+                onClick={() => setExporting(true)}
+              >
+                <Download size={16} />
+                Export courses
+              </button>
+              <button
+                className="button secondary"
+                onClick={() => go("collect")}
+              >
+                Collect courses
+              </button>
+            </div>
           )
         }
       />
+      {exporting && <ExportCourses onClose={() => setExporting(false)} />}
       <label className="search-field archive-search">
         <Search size={18} />
         <input

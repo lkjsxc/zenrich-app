@@ -200,6 +200,8 @@ pub async fn desktop_collection_stop(
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod helper;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub mod export;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub mod local_ai;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 mod platform;

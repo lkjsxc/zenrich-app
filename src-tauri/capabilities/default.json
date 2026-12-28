@@ -8,6 +8,7 @@
     "allow-desktop-collection-stop",
     "allow-install-local-helper",
     "allow-desktop-local-ai",
+    "allow-desktop-export",
     "allow-browser-open",
     "allow-browser-views",
     "allow-browser-action",

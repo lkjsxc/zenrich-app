@@ -2,6 +2,7 @@ import Dexie, { type EntityTable } from "dexie";
 import { isLocalProvider } from "../ai/local-provider";
 import { withWorkspaceImport } from "./workspace-import";
 import type { RunRecord } from "../study/model";
+import type { QuizLog } from "../study/quiz-log";
 import type { CourseArchive, ArchiveJob } from "../archive/model";
 import {
   defaultSettings,
@@ -26,6 +27,7 @@ export const db = new Dexie("zenrich") as Dexie & {
   transcriptionJobs: EntityTable<TranscriptionJob, "audioId">;
   courseArchives: EntityTable<CourseArchive, "id">;
   archiveJobs: EntityTable<ArchiveJob, "id">;
+  quizLogs: EntityTable<QuizLog, "id">;
 };
 db.version(1).stores({
   notes: "id,updatedAt,course,kind",
@@ -56,6 +58,7 @@ db.version(5)
     await tx.table("settings").toCollection().modify({ theme: "system" });
   });
 db.version(6).stores({ decks: "id,name", cards: "id,due,course,deckId" });
+db.version(7).stores({ quizLogs: "id,courseId" });
 
 export async function getSettings() {
   return (await db.settings.get("main")) ?? structuredClone(defaultSettings);
@@ -121,6 +124,7 @@ async function clearWorkspaceData() {
     db.transcriptionJobs,
     db.courseArchives,
     db.archiveJobs,
+    db.quizLogs,
   ];
   const clear = () =>
     db.transaction("rw", [...tables, db.settings], async () => {

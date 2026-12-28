@@ -2,6 +2,7 @@ import { localProvider, localSupported } from "../ai/local-provider";
 import { z } from "zod";
 import type { ProviderProfile } from "../study/model";
 import { courseArchiveSchema } from "../archive/model";
+import { quizLogSchema } from "../study/quiz-log";
 const id = z.string().min(1).max(120);
 const text = z.string().max(2_000_000);
 const date = z
@@ -104,6 +105,7 @@ export const backupSchema = z.object({
   cards: z.array(cardSchema).max(maxCards),
   decks: z.array(deckSchema).max(maxDecks).optional(),
   courseArchives: z.array(courseArchiveSchema).max(10000).optional(),
+  quizLogs: z.array(quizLogSchema).max(10000).optional(),
   transcriptionJobs: z.array(transcriptionJobSchema).max(10000).optional(),
 });
 export type Note = z.infer<typeof noteSchema>;

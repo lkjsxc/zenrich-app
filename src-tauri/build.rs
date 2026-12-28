@@ -3,6 +3,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "install_local_helper",
             "desktop_local_ai",
+            "desktop_export",
             "browser_open",
             "browser_views",
             "browser_action",

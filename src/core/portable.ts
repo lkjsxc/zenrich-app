@@ -12,11 +12,17 @@ import {
   type Media,
 } from "./schema";
 const MAX_BYTES = 200 * 1024 * 1024;
-export async function download(
+export const download = async (
+  name: string,
+  content: BlobPart,
+  type?: string,
+) => !!(await saveFile(name, content, type));
+/** Save a file. The desktop app returns where, false when it was cancelled. */
+export async function saveFile(
   name: string,
   content: BlobPart,
   type = "application/octet-stream",
-) {
+): Promise<string | boolean> {
   const contentBlob = new Blob([content], { type });
   if ("__TAURI_INTERNALS__" in window) {
     const { save } = await import("@tauri-apps/plugin-dialog");
@@ -24,7 +30,7 @@ export async function download(
     const target = await save({ defaultPath: name });
     if (target)
       await writeFile(target, new Uint8Array(await contentBlob.arrayBuffer()));
-    return !!target;
+    return target ?? false;
   }
   const url = URL.createObjectURL(contentBlob);
   const a = document.createElement("a");
@@ -35,7 +41,7 @@ export async function download(
   return true;
 }
 export async function createWorkspaceArchive() {
-  const [notes, tasks, cards, decks, media, archives, jobs] =
+  const [notes, tasks, cards, decks, media, archives, jobs, quizLogs] =
     await db.transaction(
       "r",
       [
@@ -46,6 +52,7 @@ export async function createWorkspaceArchive() {
         db.media,
         db.courseArchives,
         db.transcriptionJobs,
+        db.quizLogs,
       ],
       () =>
         Promise.all([
@@ -56,6 +63,7 @@ export async function createWorkspaceArchive() {
           db.media.toArray(),
           db.courseArchives.toArray(),
           db.transcriptionJobs.toArray(),
+          db.quizLogs.toArray(),
         ]),
     );
   const data: Backup = {
@@ -76,6 +84,7 @@ export async function createWorkspaceArchive() {
         files: [],
       })),
     })),
+    ...(quizLogs.length && { quizLogs }),
     ...(jobs.length && {
       transcriptionJobs: jobs.map(({ baseUrl, model, ...job }) => job),
     }),
@@ -258,6 +267,7 @@ async function readWorkspace(file: File) {
       db.media,
       db.courseArchives,
       db.transcriptionJobs,
+      db.quizLogs,
     ],
     async () => {
       // An additive restore must itself still fit in a restorable backup.
@@ -303,6 +313,9 @@ async function readWorkspace(file: File) {
       await db.media.bulkAdd(mediaToAdd);
       await db.courseArchives.bulkAdd(archives);
       await db.transcriptionJobs.bulkAdd(jobs);
+      // A test is known by its page: keep the record already here.
+      for (const log of data.quizLogs ?? [])
+        if (!(await db.quizLogs.get(log.id))) await db.quizLogs.add(log);
     },
   );
   return `Imported ${notes.length} notes, ${importedTaskCount} tasks, ${data.cards.length} review cards and ${archives.length} course collections. Existing Study deadlines were kept. Original course files remain on the source computer.`;

@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 import wave
+import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 from native_host import Host
@@ -165,6 +166,48 @@ class FrozenEntryTests(unittest.TestCase):
         entry = source[source.index("if __name__=='__main__':"):]
         self.assertLess(entry.index('multiprocessing.freeze_support()'), entry.index("'--install'"))
         self.assertLess(entry.index('multiprocessing.freeze_support()'), entry.index('main()'))
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.host=Host(Path(self.temp.name))
+    def tearDown(self): self.temp.cleanup()
+    def export(self, target, files, cancel=False):
+        state = {'cancel': threading.Event()}
+        if cancel: state['cancel'].set()
+        return self.host.export({'target': str(target), 'files': files}, state)
+
+    def saved_zip(self):
+        lecture = self.host.work / 'a-1-v0'; lecture.mkdir()
+        (lecture / 'audio.wav').write_bytes(b'sound' * 1000)
+        (lecture / 'video.input').write_bytes(b'\0\0\0\x18ftypmp42' + b'v' * 5000)
+        target = Path(self.temp.name) / '書き出し.zip'
+        with zipfile.ZipFile(target, 'w') as z: z.writestr('倫理/01 序章.md', '本文')
+        return target
+
+    def test_export_adds_saved_files_to_the_zip(self):
+        target = self.saved_zip()
+        wanted = [{'folder': 'a-1-v0', 'file': f, 'name': '倫理/01 序章'} for f in ('audio.wav', 'video.input')]
+        wanted.append({'folder': 'a-9', 'file': 'original.pdf', 'name': 'gone'})
+        self.assertEqual(self.host.call('export-sizes', {'files': wanted}), {'sizes': [5000, 5012, 0]})
+        self.assertFalse((self.host.work / 'a-9').exists())
+        self.assertEqual(self.export(target, wanted), {'files': 2, 'missing': 1, 'bytes': 10012})
+        with zipfile.ZipFile(target) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.namelist(), ['倫理/01 序章.md', '倫理/01 序章.wav', '倫理/01 序章.mp4'])
+            self.assertEqual(z.read('倫理/01 序章.wav'), b'sound' * 1000)
+
+    def test_a_stopped_or_failed_export_leaves_the_zip_as_it_was(self):
+        target = self.saved_zip(); before = target.read_bytes()
+        audio = {'folder': 'a-1-v0', 'file': 'audio.wav', 'name': 'x'}
+        with self.assertRaises(InterruptedError): self.export(target, [audio], cancel=True)
+        self.assertEqual(target.read_bytes(), before)
+        for name in ('../x', '/x', 'a//x', 'C:x', 'a\\x'):
+            with self.assertRaises(ValueError): self.export(target, [{**audio, 'name': name}])
+        with self.assertRaises(ValueError): self.export(target, [{**audio, 'folder': '../qwen3-asr'}])
+        with patch('native_host.shutil.disk_usage') as disk:
+            disk.return_value.free = 1000
+            with self.assertRaisesRegex(ValueError, 'disk space'): self.export(target, [audio])
+        self.assertEqual(target.read_bytes(), before)
 
 
 if __name__=='__main__':unittest.main()
