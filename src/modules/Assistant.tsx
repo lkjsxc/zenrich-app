@@ -17,6 +17,7 @@ import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
 import { FOLLOW_KEY, SEND_KEY, isSendKey } from "../ui/send-key";
 import { useChatFocus } from "../ai/useChatFocus";
+import { useHeld } from "../ai/runs";
 import { agentInstruction, definitions } from "../ai/agent";
 import type { Provider } from "../core/schema";
 import {
@@ -66,7 +67,7 @@ const starters = (focused: boolean) =>
       ];
 
 export function Assistant() {
-  const [mode, setMode] = useState<Mode>("chat");
+  const [mode, setMode] = useHeld<Mode>("assistant-mode", "chat");
   const { go } = useApp();
   return (
     <>
@@ -164,9 +165,9 @@ function Chat() {
   const chat = useAssistant();
   const pinned = chat.pins;
   const focus = useChatFocus();
-  const ai = useAiRun();
+  const ai = useAiRun("chat");
   const p = ai.provider;
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useHeld("chat-draft", "");
   const [choosing, setChoosing] = useState(false);
   const [viewing, setViewing] = useState<Target | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -498,9 +499,11 @@ function Chat() {
 /** Summaries keep explicit source choice: the student decides what to condense. */
 function Summaries() {
   const { notes } = useApp();
-  const ai = useAiRun();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [answer, setAnswer] = useState<AiAnswer | null>(null);
+  const ai = useAiRun("summaries");
+  const [chosen, setSelected] = useHeld<string[]>("summaries-sources", []);
+  // A page can be deleted between two visits.
+  const selected = chosen.filter((id) => notes.some((n) => n.id === id));
+  const [answer, setAnswer] = useHeld<AiAnswer | null>("summaries", null);
   const sources = notes.filter((n) => selected.includes(n.id));
   const courses = new Set(sources.map((s) => s.course));
   return (

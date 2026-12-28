@@ -27,12 +27,13 @@ import { lexicalSearch, safeUrl } from "../core/domain";
 import { download } from "../core/portable";
 import { DocumentImport } from "../ui/DocumentImport";
 import { SourceSummary } from "../ui/Summary";
+import { useHeld } from "../ai/runs";
 import { makeCardsFrom } from "../ui/review/model";
 
 function Editor({ note, onBack }: { note: Note; onBack: () => void }) {
   const { run, notify, settings, go } = useApp(),
     [draft, updateDraft] = useState(note),
-    [summary, setSummary] = useState(false);
+    [summary, setSummary] = useHeld(`page-summary:${note.id}`, false);
   const pending = useRef<Note | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(async () => {

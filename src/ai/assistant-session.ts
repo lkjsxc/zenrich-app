@@ -112,7 +112,7 @@ export function useAssistant() {
   );
 }
 
-/** For tests: an empty chat and no agent. */
+/** An empty chat and no agent, for erased data and tests. */
 export function resetChat() {
   agent?.abort();
   agent = undefined;
@@ -357,7 +357,9 @@ export async function ask(message: string, o: AskOptions) {
       ),
     });
   } finally {
-    set({ busy: false, steering: [], memory: session.messages.length });
+    // Erased meanwhile: this run no longer belongs to the chat on screen.
+    if (agent === session)
+      set({ busy: false, steering: [], memory: session.messages.length });
   }
 }
 

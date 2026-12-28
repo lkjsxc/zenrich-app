@@ -30,6 +30,7 @@ import { credentials } from "../ai/credentials";
 import { keyLabel, useKeyState } from "../ai/useCredentials";
 import { makeCardsFrom } from "../ui/review/model";
 import { SourceSummary } from "../ui/Summary";
+import { useHeld } from "../ai/runs";
 // The lecture in use, kept for this session so returning from Review (after
 // "Make cards") lands on the same lecture.
 let lastLecture = "";
@@ -46,11 +47,10 @@ export function Lectures() {
     [mediaUrl, setMediaUrl] = useState(""),
     [course, setCourse] = useState(""),
     [sourceUrl, setSourceUrl] = useState(""),
-    [summary, setSummary] = useState(false);
+    [summary, setSummary] = useHeld(`lecture-summary:${selected}`, false);
   const setSelected = (id: string) => {
     lastLecture = id;
     choose(id);
-    setSummary(false);
   };
   const upload = useRef<HTMLInputElement>(null),
     player = useRef<HTMLAudioElement>(null),

@@ -19,6 +19,7 @@ import { addCards } from "../../core/review";
 import { AiActions, AiDestination, RequestPreview, useAiRun } from "../AiRun";
 import { Segmented, languages } from "../Summary";
 import { Field, PageTitle, Message } from "../shared";
+import { useHeld, useRun } from "../../ai/runs";
 import { DeckSelect } from "./dialogs";
 import {
   setDrafts,
@@ -64,10 +65,12 @@ export function Generate({
   deck,
   back,
   pages = [],
+  seed,
 }: {
   deck: DeckKey;
   back: "decks" | "deck" | Origin;
   pages?: string[];
+  seed?: number;
 }) {
   const { notes, settings, decks, openInLibrary, go } = useApp();
   const drafts = useDrafts();
@@ -92,11 +95,20 @@ export function Generate({
   const online = deckProvider(settings);
   const local = localSupported();
   // The Settings choice unless the student picks the other one here.
-  const chosen = cardChoice(settings, choice.where, picked);
+  // On return to a running request, what is shown is where that one went.
+  const running = useRun("cards");
+  const chosen = running
+    ? running.local
+      ? "local"
+      : "online"
+    : cardChoice(settings, choice.where, picked);
   const where = cardWhere(chosen, !!online, local);
   const profile = cardProfile(settings, chosen, local);
-  const ai = useAiRun(profile?.provider);
-  const [selected, setSelected] = useState(() => pages.slice(0, MAX_SOURCES));
+  const ai = useAiRun("cards", profile?.provider);
+  const [selected, setSelected] = useHeld(
+    `cards-pages:${seed ?? ""}`,
+    pages.slice(0, MAX_SOURCES),
+  );
   const [filter, setFilter] = useState("");
   const usable = notes.filter((n) => n.body.trim());
   const needle = filter.trim().toLowerCase();
@@ -238,6 +250,7 @@ export function Generate({
                       signal,
                       options,
                     );
+                    signal.throwIfAborted();
                     setDrafts(
                       made.map((d) => ({
                         ...d,

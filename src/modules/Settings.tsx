@@ -7,6 +7,7 @@ import { SpeechSetup } from "../ui/AiSetup";
 import { AiRoutes, ROUTE_TARGETS } from "../ui/AiRoutes";
 import { LayoutSettings } from "../ui/LayoutSettings";
 import { updateSettings, resetWorkspaceData } from "../core/db";
+import { forgetAi } from "../ai/forget";
 import { exportWorkspace, importWorkspace } from "../core/portable";
 export function Settings() {
   const { settings, run, notify } = useApp();
@@ -181,6 +182,7 @@ export function Settings() {
                   setWorking(true);
                   try {
                     await resetWorkspaceData();
+                    forgetAi();
                     setResetting(false);
                   } finally {
                     setWorking(false);

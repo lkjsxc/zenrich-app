@@ -6,6 +6,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { db, newNote, resetWorkspaceData } from "../src/core/db";
 import { newRun } from "../src/study/model";
+import { beginRun } from "../src/ai/runs";
 import { App } from "../src/ui/App";
 import { testLocks } from "./helpers/locks";
 import { resetTileStore } from "../src/ui/tiles-state";
@@ -103,6 +104,7 @@ it.each([
     await db.notes.add(note);
     await render("settings", "Settings");
     await confirmErase();
+    const ai = beginRun("erase-test", false)!;
     await locks.request(lock, { ifAvailable: true }, async () => {
       await click("Erase everything");
       await waitFor(() =>
@@ -115,8 +117,11 @@ it.each([
         "All data on this device was erased.",
       );
     });
+    // The refused erase left the running AI request alone; this one stops it.
+    expect(ai.control.signal.aborted).toBe(false);
     await click("Erase everything");
     await waitFor(() => expect(host.querySelector("dialog")).toBeNull());
+    expect(ai.control.signal.aborted).toBe(true);
     expect(await db.notes.count()).toBe(0);
     expect(host.textContent).toContain("All data on this device was erased.");
   },

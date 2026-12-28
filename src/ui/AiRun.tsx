@@ -2,7 +2,7 @@
 // request, Cancel with a visible timer, and the answer with Copy and Save.
 // The Assistant (questions and summaries) and the Library editor's
 // summary use the same flow.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import { Copy, NotebookPen, Square } from "lucide-react";
 import { useApp } from "./context";
 import { endpoint, systemPrompt } from "../ai/providers";
@@ -10,6 +10,7 @@ import { db, newNote } from "../core/db";
 import type { Provider } from "../core/schema";
 import { isLocalProvider } from "../ai/local";
 import { localAiReady, useLocalAi } from "../ai/useLocalAi";
+import { beginRun, endRun, useRun } from "../ai/runs";
 import { LOCAL_MODEL_NAME, LocalAiPanel } from "./AiSetup";
 
 // An online provider answers in seconds; the local model can need minutes on
@@ -18,18 +19,27 @@ const LIMIT = { online: 120_000, local: 600_000 };
 
 export type AiRun = ReturnType<typeof useAiRun>;
 
-/** A request on the provider chosen in Settings, or on `chosen`. */
-export function useAiRun(chosen?: Provider) {
+/**
+ * A request on the provider chosen in Settings, or on `chosen`. It runs under
+ * `key`, not in the view: leaving the view does not stop it, and the view
+ * shows it again on return. `work` must put its answer somewhere that
+ * outlives the view too (useHeld, or a store).
+ */
+export function useAiRun(key: string, chosen?: Provider) {
   const { settings, run } = useApp();
   const provider = chosen ?? settings.provider;
   const local = isLocalProvider(provider);
   // Always called: Make cards can switch between online and local.
   const localAi = useLocalAi(local);
   const ready = !local || localAiReady(localAi);
-  const [busy, setBusy] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
+  const current = useRun(key);
+  const busy = !!current;
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!current) return;
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [current]);
   let host = "Not configured";
   try {
     host = new URL(provider.baseUrl).host;
@@ -53,11 +63,10 @@ export function useAiRun(chosen?: Provider) {
     tooSlow: string,
     { idle = false }: { idle?: boolean } = {},
   ) {
-    if (busy || blocked) return;
-    setBusy(true);
-    setElapsed(0);
-    const c = new AbortController();
-    controller.current = c;
+    if (blocked) return;
+    const mine = beginRun(key, local);
+    if (!mine) return;
+    const c = mine.control;
     const limit = local ? LIMIT.local : LIMIT.online;
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,29 +81,29 @@ export function useAiRun(chosen?: Provider) {
     const alive = () => {
       if (idle && !c.signal.aborted) arm();
     };
-    const started = Date.now();
-    const tick = setInterval(
-      () => setElapsed(Math.floor((Date.now() - started) / 1000)),
-      1000,
-    );
-    await run(async () => {
-      if (!local) endpoint(provider.baseUrl);
-      try {
-        await work(c.signal, alive);
-      } catch (e) {
-        if (timedOut)
-          throw new Error(
-            `${idle ? "Nothing new arrived for" : "No answer after"} ${limit / 60000} minutes. ${tooSlow}`,
-          );
-        if (c.signal.aborted) throw new Error("Stopped. Nothing was saved.");
-        throw e;
-      }
-    });
-    clearTimeout(timer);
-    clearInterval(tick);
-    setBusy(false);
+    try {
+      await run(async () => {
+        if (!local) endpoint(provider.baseUrl);
+        try {
+          await work(c.signal, alive);
+        } catch (e) {
+          if (timedOut)
+            throw new Error(
+              `${idle ? "Nothing new arrived for" : "No answer after"} ${limit / 60000} minutes. ${tooSlow}`,
+            );
+          if (c.signal.aborted) throw new Error("Stopped. Nothing was saved.");
+          throw e;
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+      endRun(key, mine);
+    }
   }
 
+  const elapsed = current
+    ? Math.max(0, Math.floor((Date.now() - current.startedAt) / 1000))
+    : 0;
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   return {
     provider,
@@ -104,10 +113,12 @@ export function useAiRun(chosen?: Provider) {
     model,
     blocked,
     busy,
+    /** Where the running request went, else where the next one goes. */
+    runsLocal: current?.local ?? local,
     clock,
     limit: local ? LIMIT.local : LIMIT.online,
     start,
-    cancel: () => controller.current?.abort(),
+    cancel: () => current?.control.abort(),
   };
 }
 
@@ -207,7 +218,9 @@ export function AiActions({
             Cancel
           </button>
           <span className="muted small" role="timer" aria-live="off">
-            {ai.local ? "Thinking on this computer" : "Waiting for the answer"}{" "}
+            {ai.runsLocal
+              ? "Thinking on this computer"
+              : "Waiting for the answer"}{" "}
             · {ai.clock}
           </span>
         </>

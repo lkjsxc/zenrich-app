@@ -18,6 +18,7 @@ export function Review() {
           deck={view.deck}
           back={view.back}
           pages={view.pages}
+          seed={view.seed}
         />
       ) : view.kind === "deck" ? (
         <DeckPage deck={view.deck} />

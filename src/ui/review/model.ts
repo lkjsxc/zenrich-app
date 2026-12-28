@@ -13,7 +13,8 @@ export type View =
       kind: "generate";
       deck: DeckKey;
       back: "decks" | "deck" | Origin;
-      /** Pages chosen on arrival, and a new id so the choice starts fresh. */
+      /** Pages chosen on arrival; show() adds a new id, so each opening
+       * starts with a fresh choice and a return to it keeps the choice. */
       pages?: string[];
       seed?: number;
     };
@@ -33,11 +34,11 @@ const subscribe = (l: () => void) => {
 export function useView() {
   return useSyncExternalStore(subscribe, () => view);
 }
+let seeds = 0;
 export function show(next: View) {
-  view = next;
+  view = next.kind === "generate" ? { ...next, seed: ++seeds } : next;
   changed();
 }
-let seeds = 0;
 /** Open the card maker with these pages already chosen. */
 export function makeCardsFrom(origin: Origin, pages = [origin.page]) {
   show({
@@ -45,7 +46,6 @@ export function makeCardsFrom(origin: Origin, pages = [origin.page]) {
     deck: undefined,
     back: origin,
     pages,
-    seed: ++seeds,
   });
 }
 export function useDrafts() {

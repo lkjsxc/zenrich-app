@@ -7,6 +7,7 @@ import { Empty, PageTitle, Message } from "../ui/shared";
 import { safeSourceUrl } from "../archive/model";
 import { materialCounts, materialSummary } from "../archive/titles";
 import { SourceSummary } from "../ui/Summary";
+import { useHeld } from "../ai/runs";
 
 function SummarizeButton({
   open,
@@ -28,7 +29,7 @@ export function ArchiveBrowse() {
   const { go, run } = useApp();
   const [query, setQuery] = useState("");
   // One summary is open at a time: a course material or an archived page.
-  const [summary, setSummary] = useState("");
+  const [summary, setSummary] = useHeld("archive-summary", "");
   const toggle = (key: string) => setSummary(summary === key ? "" : key);
   const courses = useLiveQuery(() =>
     db.courseArchives.orderBy("updatedAt").reverse().toArray(),

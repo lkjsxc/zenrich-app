@@ -13,6 +13,7 @@ import {
   type AiAnswer,
   type AiRun,
 } from "./AiRun";
+import { useHeld } from "../ai/runs";
 import { IconButton, Message } from "./shared";
 
 const lengths = [
@@ -166,6 +167,7 @@ export function SummaryForm({
         onSend={() =>
           void ai.start(async (signal) => {
             const text = await summarize(ai.provider, sources, signal, options);
+            signal.throwIfAborted();
             onAnswer({
               heading: "Summary",
               text,
@@ -197,12 +199,22 @@ export function SourceSummary({
   empty?: string;
   onClose: () => void;
 }) {
-  const ai = useAiRun(),
-    [answer, setAnswer] = useState<AiAnswer | null>(null);
+  // Under the heading too: a lecture's material and its Library page can
+  // share an id but not their text.
+  const key = `summary:${heading}:${source.id}`,
+    ai = useAiRun(key),
+    [answer, setAnswer] = useHeld<AiAnswer | null>(key, null);
   return (
     <section className="page-summary" aria-label={heading}>
       <span className="page-summary-close">
-        <IconButton label="Close summary" onClick={onClose} disabled={ai.busy}>
+        <IconButton
+          label="Close summary"
+          onClick={() => {
+            setAnswer(null);
+            onClose();
+          }}
+          disabled={ai.busy}
+        >
           <X size={17} />
         </IconButton>
       </span>
