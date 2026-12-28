@@ -3519,7 +3519,8 @@ kbd {
   margin: 16px 24px;
 }
 /* The assistant: the conversation fills its tile and the message box stays
-   under it. Both keep to one readable column. */
+   under it. Both use the whole width (owner, 2026-12-28), up to a very wide
+   screen. */
 .tile-scroll:has(> .place > .chat) {
   display: flex;
   flex-direction: column;
@@ -3538,7 +3539,7 @@ kbd {
   padding: 0;
 }
 .chat {
-  --column: max(16px, calc((100% - 760px) / 2));
+  --column: max(clamp(12px, 2.5cqw, 32px), calc((100% - 1600px) / 2));
   position: relative;
   display: flex;
   flex: 1;
@@ -3904,7 +3905,12 @@ kbd {
   color: var(--muted);
 }
 .chat-message.assistant {
-  align-self: flex-start;
+  align-self: stretch;
+  max-width: 100%;
+}
+.chat-message.assistant .chat-bubble {
+  justify-self: start;
+  max-width: 100%;
 }
 .chat-divider {
   display: flex;
@@ -4244,6 +4250,13 @@ button.cite {
 }
 .cite-ref {
   opacity: 0.75;
+}
+/* Side by side where there is room: a long list pushed the answer away. */
+.chat .cite-list ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  column-gap: 16px;
+  align-items: start;
 }
 .chat-status {
   display: flex;
