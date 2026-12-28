@@ -786,7 +786,7 @@ function useBrowserShortcuts(
   latest.current = perform;
   useEffect(() => {
     const keys = (e: KeyboardEvent) => {
-      const name = shortcutFor(e);
+      const name = shortcutFor(e, /^Mac/.test(navigator.platform));
       if (!name) return;
       e.preventDefault();
       latest.current(name, null);

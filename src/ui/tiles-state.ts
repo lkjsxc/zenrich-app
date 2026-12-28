@@ -226,7 +226,11 @@ export function open(
   const tile =
     where.tile && paneById(layout, where.tile) ? where.tile : homeTile(view);
   const next = addView(layout, tile, view, where.zone ?? "center");
-  commit({ layout: next, focus: paneOfView(next, view)?.id ?? tile });
+  // While another tile fills the workspace, the one it opened in does instead.
+  commit({
+    layout: front(next, view),
+    focus: paneOfView(next, view)?.id ?? tile,
+  });
 }
 
 /**

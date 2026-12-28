@@ -78,6 +78,7 @@ async function choose(text: string) {
 import { Workspace } from "../src/ui/Tiles";
 import { Dialog } from "../src/ui/shared";
 import { SESSION_KEY } from "../src/core/browser-tabs";
+import { filled } from "../src/core/tiles";
 import { db } from "../src/core/db";
 import { defaultSettings } from "../src/core/schema";
 import { importableDownload } from "../src/ui/DownloadImport";
@@ -86,6 +87,7 @@ import { openUniversity, resetBrowserState } from "../src/ui/browser-state";
 import {
   navigate,
   resetTileStore,
+  setMaximized,
   tileState,
   TILES_KEY,
 } from "../src/ui/tiles-state";
@@ -520,6 +522,48 @@ it("carries out shortcuts pressed while a page has focus, in that page's tile", 
   await act(async () => root.unmount());
   root = createRoot(host);
   expect(nativeShortcut).toBeUndefined();
+});
+
+it("leaves Option+arrow to text fields on macOS", async () => {
+  seed({ tabs: ["assistant"] });
+  await act(async () => root.render(<Browser />));
+  const field = document.createElement("textarea");
+  host.querySelector(".place")!.append(field);
+  const platform = vi.spyOn(navigator, "platform", "get");
+  const taken = (os: string, key: string) => {
+    platform.mockReturnValue(os);
+    const event = new KeyboardEvent("keydown", {
+      key,
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => void field.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  try {
+    // Moves the caret by a word there; Back and Forward are Cmd+[ and Cmd+].
+    expect(taken("MacIntel", "ArrowLeft")).toBe(false);
+    expect(taken("MacIntel", "ArrowRight")).toBe(false);
+    expect(taken("Win32", "ArrowLeft")).toBe(true);
+  } finally {
+    platform.mockRestore();
+  }
+});
+
+it("shows a page opened from the sidebar while another tile is maximized", async () => {
+  tabs = [view("https://www.nnn.ed.nico/courses/9", { label: "a" })];
+  seed({ tabs: ["planner"] }, { tabs: ["page:a"] });
+  await act(async () => root.render(<Browser />));
+  await settle(() => expect(shownPages()).toEqual(["a"]));
+  await act(async () => setMaximized("t1", true));
+  await settle(() => expect(shownPages()).toEqual([]));
+  await act(async () => {
+    await openUniversity("https://portal.zen.ac.jp/uprx/");
+  });
+  await settle(() => expect(shownPages()).toEqual(["university-tab-9"]));
+  // What the keys act on is what is shown.
+  expect(filled(tileState().layout)?.id).toBe(tileState().focus);
 });
 
 it("opens pages beside the tool in use, and tools beside the page", async () => {

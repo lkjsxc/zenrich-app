@@ -146,9 +146,10 @@ type Keys = Pick<
 /**
  * The browser shortcut for a key press in the workspace. A focused page
  * catches the same keys natively (browser/keys.rs). Ctrl shortcuts refuse
- * Alt: AltGr arrives as Ctrl+Alt on Windows and types characters.
+ * Alt: AltGr arrives as Ctrl+Alt on Windows and types characters. On macOS
+ * Option+arrow moves the caret by a word, so `mac` leaves it alone.
  */
-export function shortcutFor(e: Keys): BrowserShortcut | null {
+export function shortcutFor(e: Keys, mac = false): BrowserShortcut | null {
   const key = e.key.toLowerCase();
   const command = (e.ctrlKey || e.metaKey) && !e.altKey;
   if (command && !e.shiftKey && key === "t") return "new-tab";
@@ -156,7 +157,7 @@ export function shortcutFor(e: Keys): BrowserShortcut | null {
   if ((command && key === "r") || (key === "f5" && !e.altKey)) return "reload";
   if (e.ctrlKey && !e.altKey && key === "tab")
     return e.shiftKey ? "previous-tab" : "next-tab";
-  const alone = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  const alone = !mac && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
   if (alone && key === "arrowleft") return "back";
   if (alone && key === "arrowright") return "forward";
   return null;
