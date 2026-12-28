@@ -3518,60 +3518,95 @@ kbd {
 .inset {
   margin: 16px 24px;
 }
-.assistant-mode {
-  width: fit-content;
-  max-width: 100%;
-  flex-wrap: wrap;
-}
-.assistant-mode + .assistant-grid,
-.assistant-mode + .chat {
-  margin-top: 16px;
-}
-
-/* Chat: the thread scrolls, the composer stays with it. */
-.chat {
+/* The assistant: the conversation fills its tile and the message box stays
+   under it. Both keep to one readable column. */
+.tile-scroll:has(> .place > .chat) {
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+}
+.tile-scroll:has(> .place > .chat) > .app-footer {
+  display: none;
+}
+.place:has(> .chat) {
+  display: flex;
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: none;
+  height: 0;
+  min-height: 340px;
+  margin: 0;
+  padding: 0;
+}
+.chat {
+  --column: max(16px, calc((100% - 760px) / 2));
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 .chat-context {
   display: flex;
-  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
-  gap: 8px 10px;
-  padding: 12px 16px 12px 24px;
+  gap: 4px;
+  min-height: 44px;
+  padding: 2px 8px 2px 16px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
 }
 .chat-context p {
-  flex: 1 1 260px;
+  flex: 1;
+  min-width: 0;
   margin: 0;
-}
-.chat-context strong {
-  color: var(--ink);
-  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .chat-context .button {
+  flex-shrink: 0;
   min-height: 34px;
   gap: 6px;
   padding: 6px 10px;
 }
-.chat-pins {
-  max-height: 280px;
-  border-bottom: 1px solid var(--line);
+.chat-panel {
+  flex-shrink: 1;
+  min-height: 120px;
+  max-height: 50%;
+  padding: 8px var(--column) 14px;
+  overflow: auto;
   background: var(--bg);
+  border-top: 1px solid var(--line);
+}
+.chat-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.chat-panel h2 {
+  font-size: 15px;
+}
+.chat-panel .source-list {
+  max-height: none;
+}
+.chat-panel .request-destination {
+  margin: 4px 0 8px;
 }
 .chat-thread {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex-direction: column;
   gap: 18px;
-  min-height: 220px;
-  /* Leave the composer in view below the page heading. */
-  max-height: max(280px, calc(100dvh - 430px));
+  min-height: 0;
   margin: 0;
-  padding: 24px;
+  padding: 20px var(--column);
   overflow: auto;
+  overscroll-behavior: contain;
   list-style: none;
+}
+/* A short conversation sits at the bottom, next to the message box. */
+.chat-thread > :first-child {
+  margin-top: auto;
 }
 .chat-empty {
   display: grid;
@@ -3584,10 +3619,13 @@ kbd {
 .chat-message {
   display: grid;
   gap: 8px;
-  max-width: min(760px, 92%);
+  min-width: 0;
+  max-width: 86%;
 }
 .chat-message.user {
-  justify-self: end;
+  align-self: flex-end;
+  justify-items: end;
+  gap: 4px;
 }
 .chat-bubble {
   padding: 12px 16px;
@@ -3599,10 +3637,12 @@ kbd {
 }
 .chat-message.user .chat-bubble {
   background: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--action) 24%, transparent);
   border-bottom-right-radius: 4px;
 }
 .chat-message.assistant .chat-bubble {
-  background: var(--soft);
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-bottom-left-radius: 4px;
 }
 .chat-message.failed .chat-bubble {
@@ -3630,54 +3670,207 @@ kbd {
   padding: 4px 8px;
   font-size: 13px;
 }
-.chat-composer {
+.chat-meta {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.sent-files,
+.chat-files {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  margin: 0 24px;
-  padding: 8px 8px 8px 14px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sent-files {
+  justify-content: flex-end;
+}
+.sent-files li {
+  min-width: 0;
+  max-width: 100%;
+}
+.sent-files button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  font-size: 13px;
+}
+.sent-files button:hover:not(:disabled) {
+  border-color: var(--action);
+}
+.sent-files span,
+.file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sent-files small,
+.file-chip small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.sent-files svg,
+.file-chip > svg {
+  flex: none;
+  color: var(--action);
+}
+.chat-foot {
+  flex-shrink: 0;
+  padding: 0 var(--column) 10px;
+}
+.chat-composer {
+  display: grid;
+  gap: 6px;
+  padding: 10px 10px 8px 14px;
   background: var(--surface);
   border: 1px solid var(--control-line);
   border-radius: var(--radius);
 }
 .chat-composer:focus-within {
-  outline: 3px solid var(--focus);
-  outline-offset: 1px;
+  border-color: var(--focus);
+  box-shadow: 0 0 0 1px var(--focus);
 }
 .chat-composer textarea {
-  flex: 1;
-  min-height: 44px;
-  max-height: 220px;
-  padding: 10px 0;
+  width: 100%;
+  min-height: 32px;
+  max-height: min(32dvh, 220px);
+  padding: 4px 0;
+  overflow-y: auto;
   border: 0;
   background: transparent;
-  resize: vertical;
+  resize: none;
   font: inherit;
   line-height: 1.5;
 }
 .chat-composer textarea:focus {
   outline: none;
 }
+.chat-files {
+  max-height: 24dvh;
+  overflow-y: auto;
+}
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 4px 4px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+  font-size: 13px;
+}
+.file-chip.failed {
+  border-color: var(--danger);
+}
+.file-chip.failed small,
+.file-chip.failed > svg {
+  color: var(--danger);
+}
+.file-text {
+  display: grid;
+  min-width: 0;
+}
+.file-chip .icon-button {
+  width: 28px;
+  height: 28px;
+}
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.chat-bar .button.quiet {
+  flex-shrink: 0;
+  min-height: 36px;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.chat-destination {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  margin-right: auto;
+  font-size: 12px;
+}
+.chat-destination > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-destination:hover > span:last-child {
+  text-decoration: underline;
+}
 .chat-send {
+  flex-shrink: 0;
   width: 40px;
   min-height: 40px;
+  margin-left: 4px;
   padding: 0;
   border-radius: 50%;
 }
-.chat-foot {
-  display: grid;
-  gap: 4px;
-  padding: 4px 24px 20px;
+.chat-hint {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 12px;
 }
-.chat-foot .request-destination {
-  margin: 8px 0 0;
+/* Beside a source the thread is on the left, so the box starts there too. */
+.chat.viewing .chat-foot {
+  padding-inline: 16px;
+}
+/* While it answers, a narrow box needs its width for the actions. */
+@container tile (max-width: 480px) {
+  .chat-composer.busy .chat-destination {
+    display: none;
+  }
+  .chat-composer.busy .chat-bar {
+    justify-content: flex-end;
+  }
+  .chat-composer.busy .chat-bar > .icon-button {
+    margin-right: auto;
+  }
+}
+/* Files are over the conversation: the whole of it takes them. */
+.chat-drop {
+  position: absolute;
+  inset: 8px;
+  z-index: 5;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border: 2px dashed var(--action);
+  border-radius: var(--radius);
+  color: var(--action);
+  font-weight: 600;
+  pointer-events: none;
 }
 
 /* Assistant: a live agent thread with a source pane. */
 .chat-body {
   position: relative;
   display: grid;
+  flex: 1 1 0;
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
 }
 .chat.viewing .chat-body {
   grid-template-columns: minmax(0, 1fr) minmax(300px, 44%);
@@ -3704,7 +3897,7 @@ kbd {
   color: var(--muted);
 }
 .chat-message.assistant {
-  max-width: min(780px, 100%);
+  align-self: flex-start;
 }
 .chat-divider {
   display: flex;
@@ -4171,9 +4364,10 @@ button.cite {
 /* Steering waits for the next step; the composer stays usable while busy. */
 .chat-queue {
   display: grid;
+  flex-shrink: 0;
   gap: 4px;
-  margin: 0 24px 8px;
-  padding: 0;
+  margin: 0;
+  padding: 0 var(--column) 8px;
   list-style: none;
   font-size: 13px;
 }
@@ -4193,17 +4387,6 @@ button.cite {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.chat-busy-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.chat-busy-actions .button.quiet {
-  min-height: 36px;
-  gap: 6px;
-  padding: 6px 10px;
-  font-size: 13px;
 }
 .chat-send.stop {
   background: var(--ink);
@@ -4233,7 +4416,7 @@ button.cite {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: max(280px, calc(100dvh - 430px));
+  min-height: 0;
   margin: 12px 16px 12px 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -4885,18 +5068,6 @@ button.cite {
   }
   .question-panel {
     padding: 20px;
-  }
-  .chat-thread {
-    padding: 16px;
-  }
-  .chat-context {
-    padding-left: 16px;
-  }
-  .chat-composer {
-    margin: 0 16px;
-  }
-  .chat-foot {
-    padding: 4px 16px 16px;
   }
   .settings-section {
     padding: 20px;

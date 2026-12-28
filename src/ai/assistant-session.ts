@@ -30,10 +30,28 @@ export type Step = ToolStep | NoteStep | SteerStep;
 /** noteId → updatedAt of every page the run was allowed to read. */
 export type Snapshot = ReadonlyMap<string, number>;
 
+/** A file added to the conversation. Only its text is kept, never on disk. */
+export type ChatFile = {
+  id: string;
+  name: string;
+  size: number;
+  status: "reading" | "ready" | "failed";
+  progress?: string;
+  error?: string;
+  /** Its text as a page the assistant can read and cite. */
+  note?: ChatNote;
+  /** The AI it went to with a message. Undefined while it waits in the box. */
+  sentTo?: string;
+};
+/** Files one message can carry. */
+export const MAX_FILES = 6;
+
 export type Turn = {
   kind: "turn";
   id: number;
   question: string;
+  /** Files added to this message. */
+  files: { id: string; name: string; size: number }[];
   via: "ask" | "follow-up" | "steer";
   status: "running" | "queued" | "done" | "failed" | "stopped" | "dropped";
   steps: Step[];
@@ -54,6 +72,7 @@ export type Entry = Turn | Divider;
 export type AssistantState = {
   entries: Entry[];
   pins: string[];
+  files: ChatFile[];
   /** Corrections waiting for the next request boundary. */
   steering: string[];
   busy: boolean;
@@ -64,6 +83,7 @@ export type AssistantState = {
 const initial: AssistantState = {
   entries: [],
   pins: [],
+  files: [],
   steering: [],
   busy: false,
   memory: 0,
@@ -117,12 +137,104 @@ export function resetChat() {
   agent?.abort();
   agent = undefined;
   agentKey = "";
+  dropFiles();
   state = initial;
   notify();
 }
 
 export function setPins(pins: string[]) {
   set({ pins });
+}
+
+const readings = new Map<string, AbortController>();
+// One after another: reading a scan keeps every core busy.
+let reader = Promise.resolve();
+const updateFile = (id: string, change: Partial<ChatFile>) =>
+  set({
+    files: state.files.map((f) => (f.id === id ? { ...f, ...change } : f)),
+  });
+function dropFiles() {
+  for (const control of readings.values()) control.abort();
+  readings.clear();
+}
+
+/**
+ * Reads the text of files on this device for the next message. Returns why
+ * some were not taken, in the student's terms.
+ */
+export function addFiles(files: readonly File[]) {
+  const waiting = state.files.filter((f) => !f.sentTo);
+  const fresh = files.filter(
+    (f) => !waiting.some((w) => w.name === f.name && w.size === f.size),
+  );
+  const taken = fresh.slice(0, Math.max(0, MAX_FILES - waiting.length));
+  const added = taken.map((file) => ({
+    file,
+    entry: {
+      id: `file-${crypto.randomUUID()}`,
+      name: file.name || "Pasted file",
+      size: file.size,
+      status: "reading",
+    } satisfies ChatFile,
+  }));
+  if (added.length)
+    set({ files: [...state.files, ...added.map((a) => a.entry)] });
+  for (const { file, entry } of added) {
+    const control = new AbortController();
+    readings.set(entry.id, control);
+    reader = reader.then(() => read(file, entry, control.signal));
+  }
+  return taken.length < fresh.length
+    ? `One message can carry ${MAX_FILES} files. The others were not added.`
+    : undefined;
+}
+
+async function read(file: File, entry: ChatFile, signal: AbortSignal) {
+  if (signal.aborted) return;
+  try {
+    const { extractDocument } = await import("../core/documents");
+    const body = await extractDocument(file, {
+      signal,
+      progress: (progress) => {
+        if (!signal.aborted) updateFile(entry.id, { progress });
+      },
+    });
+    signal.throwIfAborted();
+    updateFile(entry.id, {
+      status: "ready",
+      progress: undefined,
+      note: {
+        id: entry.id,
+        title: entry.name,
+        course: ADDED,
+        body,
+        sourceUrl: "",
+        updatedAt: Date.now(),
+      },
+    });
+  } catch (error) {
+    if (signal.aborted) return;
+    const message = error instanceof Error ? error.message : "";
+    updateFile(entry.id, {
+      status: "failed",
+      progress: undefined,
+      error: message.startsWith("No readable text")
+        ? "No text was found in it. The assistant reads text, not pictures."
+        : message.startsWith("Unsupported document format")
+          ? "This kind of file cannot be read. PDF, Word, PowerPoint, Excel, pictures with text, HTML and text files can."
+          : message || "This file could not be read.",
+    });
+  } finally {
+    readings.delete(entry.id);
+  }
+}
+/** Shown where a page has its course. */
+export const ADDED = "Added to this conversation";
+
+/** Takes a file out of the message box, also while it is being read. */
+export function removeFile(id: string) {
+  readings.get(id)?.abort();
+  set({ files: state.files.filter((f) => f.id !== id || f.sentTo) });
 }
 
 /** A different protocol, endpoint or model is a different conversation. */
@@ -141,7 +253,7 @@ function sessionFor(provider: Provider, model: string) {
         {
           kind: "divider",
           id: nextId++,
-          text: `Now using ${model}. Earlier messages stay here but are not sent to it.`,
+          text: `Now using ${model}. Earlier messages and files stay here but are not sent to it.`,
         },
       ],
     });
@@ -205,11 +317,19 @@ export async function ask(message: string, o: AskOptions) {
   const text = message.trim();
   if (!text || state.busy) return;
   const session = sessionFor(o.provider, o.model);
-  const snapshot: Snapshot = new Map(o.notes.map((n) => [n.id, n.updatedAt]));
+  const adding = state.files.filter((f) => !f.sentTo && f.note);
+  // Files sent to another AI stay out of this one's reach.
+  const earlier = state.files.filter((f) => f.sentTo === agentKey).reverse();
+  const notes = [...adding, ...earlier].map((f) => f.note!).concat(o.notes);
+  const [recent, older] = [earlier.slice(0, 2), earlier.slice(2)].map((list) =>
+    list.map((f) => f.id),
+  );
+  const snapshot: Snapshot = new Map(notes.map((n) => [n.id, n.updatedAt]));
   const first: Turn = {
     kind: "turn",
     id: nextId++,
     question: text,
+    files: adding.map(({ id, name, size }) => ({ id, name, size })),
     via: "ask",
     status: "running",
     steps: [],
@@ -219,7 +339,14 @@ export async function ask(message: string, o: AskOptions) {
     model: o.model,
     snapshot,
   };
-  set({ entries: [...state.entries, first], busy: true, steering: [] });
+  set({
+    entries: [...state.entries, first],
+    files: state.files.map((f) =>
+      adding.includes(f) ? { ...f, sentTo: agentKey } : f,
+    ),
+    busy: true,
+    steering: [],
+  });
   let current = first.id;
 
   const onEvent = (e: AgentEvent) => {
@@ -252,6 +379,7 @@ export async function ask(message: string, o: AskOptions) {
           ...first,
           id: nextId++,
           question: e.message,
+          files: [],
           via: "steer",
           steps: [],
           startedAt: Date.now(),
@@ -337,7 +465,12 @@ export async function ask(message: string, o: AskOptions) {
   try {
     await session.run(
       text,
-      { notes: o.notes, pinned: o.pinned, focus: o.focus },
+      {
+        notes,
+        pinned: [...recent, ...o.pinned, ...older],
+        attached: adding.map((f) => f.id),
+        focus: o.focus,
+      },
       { signal: o.signal, onEvent },
     );
   } catch (error) {
@@ -394,6 +527,7 @@ export function followUp(text: string) {
         ...running,
         id: nextId++,
         question: text.trim(),
+        files: [],
         via: "follow-up",
         status: "queued",
         steps: [],
@@ -438,11 +572,19 @@ export function compact() {
   return true;
 }
 
-/** Clear the thread and the agent's memory. Pins stay. */
+/**
+ * Clear the thread, its files and the agent's memory. Pins stay, and so do
+ * files still waiting in the message box.
+ */
 export function newSession() {
   if (agent?.busy) return;
   agent?.reset();
-  set({ entries: [], steering: [], memory: 0 });
+  set({
+    entries: [],
+    files: state.files.filter((f) => !f.sentTo),
+    steering: [],
+    memory: 0,
+  });
 }
 
 /** Where a citation or a read range points to, checked against the page now. */
@@ -466,9 +608,10 @@ export type Located =
       /**
        * current: unchanged since the answer. moved: edited, but the cited text
        * was found again. stale: edited and the text is gone. unverified: the
-       * assistant did not read these lines this turn.
+       * assistant did not read these lines this turn. whole: opened from the
+       * start, without cited lines.
        */
-      state: "current" | "moved" | "stale" | "unverified";
+      state: "current" | "moved" | "stale" | "unverified" | "whole";
       note: ChatNote;
       lines: string[];
       /** 0 when nothing can be highlighted. */
@@ -480,6 +623,8 @@ export function locate(target: Target, notes: readonly ChatNote[]): Located {
   const note = notes.find((n) => n.id === target.noteId);
   if (!note) return { state: "missing" };
   const lines = linesOf(note.body);
+  if (!target.startLine && !target.excerpt)
+    return { state: "whole", note, lines, startLine: 0, endLine: 0 };
   const inRange =
     target.startLine >= 1 &&
     target.endLine >= target.startLine &&

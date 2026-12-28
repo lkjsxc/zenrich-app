@@ -1,47 +1,51 @@
-import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowUp,
-  ArrowUpRight,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
   CornerDownRight,
-  ListPlus,
+  FileUp,
+  Info,
   Minimize2,
   Pin,
-  RotateCcw,
-  Sparkles,
-  Square,
+  ScrollText,
+  Settings2,
+  SquarePen,
+  X,
 } from "lucide-react";
 import { useApp } from "../ui/context";
-import { PageTitle } from "../ui/shared";
+import { MenuButton } from "../ui/Menu";
 import { db, newNote } from "../core/db";
 import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
-import { FOLLOW_KEY, SEND_KEY, isSendKey } from "../ui/send-key";
 import { useChatFocus } from "../ai/useChatFocus";
 import { useHeld } from "../ai/runs";
 import { agentInstruction, definitions } from "../ai/agent";
 import type { Provider } from "../core/schema";
 import {
+  addFiles,
   ask,
   compact,
   followUp,
   newSession,
   setPins,
   steer,
-  stop,
   useAssistant,
   type Target,
   type Turn,
 } from "../ai/assistant-session";
 import { TurnView, savedBody } from "../ui/assistant/Thread";
 import { SourceViewer } from "../ui/assistant/SourceViewer";
+import { Composer, useFileDrop } from "../ui/assistant/Composer";
 
 export { resetChat } from "../ai/assistant-session";
 
 type Mode = "chat" | "summarize";
-const modes: { id: Mode; name: string }[] = [
-  { id: "chat", name: "Chat" },
-  { id: "summarize", name: "Summarize" },
-];
 
 // A starter is sent as the student's own message and sets the language of the
 // conversation, so it follows the language of their device.
@@ -68,39 +72,10 @@ const starters = (focused: boolean) =>
 
 export function Assistant() {
   const [mode, setMode] = useHeld<Mode>("assistant-mode", "chat");
-  const { go } = useApp();
-  return (
-    <>
-      <PageTitle
-        title="AI assistant"
-        description="Talk about anything. When it concerns your courses, the assistant opens your lectures itself and cites the exact lines it used."
-        action={
-          <button className="button secondary" onClick={() => go("settings")}>
-            Configure AI
-            <ArrowUpRight size={16} />
-          </button>
-        }
-      />
-      <div
-        className="segmented assistant-mode"
-        role="radiogroup"
-        aria-label="What to do"
-      >
-        {modes.map((m) => (
-          <button
-            type="button"
-            key={m.id}
-            role="radio"
-            aria-checked={mode === m.id}
-            className={mode === m.id ? "selected" : ""}
-            onClick={() => setMode(m.id)}
-          >
-            {m.name}
-          </button>
-        ))}
-      </div>
-      {mode === "chat" ? <Chat /> : <Summaries />}
-    </>
+  return mode === "chat" ? (
+    <Chat onSummarize={() => setMode("summarize")} />
+  ) : (
+    <Summaries onBack={() => setMode("chat")} />
   );
 }
 
@@ -114,11 +89,13 @@ function AgentPreview({
   pages,
   focus,
   pinned,
+  files,
 }: {
   provider: Provider;
   pages: number;
   focus?: string;
   pinned: string[];
+  files: number;
 }) {
   return (
     <details className="request-preview">
@@ -133,8 +110,11 @@ function AgentPreview({
           <strong>Can read:</strong> your {pages.toLocaleString()} Library{" "}
           {pages === 1 ? "page" : "pages"} (archived pages excluded)
           {focus ? `, including the open lecture (${focus})` : ""}
-          {pinned.length ? ` and ${pinned.length} pinned` : ""}. Read-only: it
-          cannot change, save or open anything.
+          {pinned.length ? ` and ${pinned.length} pinned` : ""}
+          {files
+            ? `, and the ${files === 1 ? "file" : `${files} files`} you added to this conversation`
+            : ""}
+          . Read-only: it cannot change, save or open anything.
         </p>
         <p>
           <strong>How:</strong> the model decides during the conversation
@@ -160,15 +140,51 @@ function AgentPreview({
   );
 }
 
-function Chat() {
-  const { notes, run, notify } = useApp();
+/** Pinned pages, or what is sent: opened from the bar, above the box. */
+function Panel({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className="chat-panel"
+      aria-label={title}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") onClose();
+      }}
+    >
+      <header>
+        <h2>{title}</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={`Close ${title}`}
+          title="Close (Esc)"
+          autoFocus
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function Chat({ onSummarize }: { onSummarize: () => void }) {
+  const { notes, run, notify, go } = useApp();
   const chat = useAssistant();
   const pinned = chat.pins;
   const focus = useChatFocus();
   const ai = useAiRun("chat");
   const p = ai.provider;
   const [draft, setDraft] = useHeld("chat-draft", "");
-  const [choosing, setChoosing] = useState(false);
+  const [panel, setPanel] = useState<"pins" | "about" | null>(null);
   const [viewing, setViewing] = useState<Target | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLOListElement>(null);
@@ -177,25 +193,52 @@ function Chat() {
     () => notes.filter((n) => n.body.trim() && !n.archivedAt),
     [notes],
   );
-  const byId = useMemo(() => new Map(usable.map((n) => [n.id, n])), [usable]);
+  const files = useMemo(
+    () => chat.files.flatMap((f) => f.note ?? []),
+    [chat.files],
+  );
+  const waiting = chat.files.filter((f) => !f.sentTo);
+  const byId = useMemo(
+    () => new Map([...files, ...usable].map((n) => [n.id, n])),
+    [files, usable],
+  );
+  const take = (list: readonly File[]) => {
+    const notice = addFiles(list);
+    if (notice) notify(notice);
+    input.current?.focus();
+  };
+  const { dropping, area } = useFileDrop(take);
 
   // Follow the answer as it streams, unless the student scrolled up to read.
+  // Also when the box below grows and leaves the thread less room.
   const pinnedToEnd = useRef(true);
-  useEffect(() => {
+  const height = useRef(0);
+  const toEnd = () => {
     const el = thread.current;
     if (el && pinnedToEnd.current) el.scrollTop = el.scrollHeight;
-  }, [chat.entries]);
+  };
+  useLayoutEffect(toEnd, [chat.entries]);
+  useEffect(() => {
+    if (!thread.current || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => {
+      height.current = thread.current?.clientHeight ?? 0;
+      toEnd();
+    });
+    watch.observe(thread.current);
+    return () => watch.disconnect();
+  }, []);
 
   function send(text = draft) {
     const message = text.trim();
     if (!message) return;
     if (busy) {
-      // Enter while answering corrects the running answer (as in Pi).
+      // Sending while it answers corrects the running answer (as in Pi).
       if (steer(message)) setDraft("");
       return;
     }
     if (ai.blocked) return;
     setDraft("");
+    setPanel(null);
     pinnedToEnd.current = true;
     void ai.start(
       (signal, alive) =>
@@ -214,9 +257,6 @@ function Chat() {
     );
     input.current?.focus();
   }
-  function queue() {
-    if (followUp(draft)) setDraft("");
-  }
 
   const save = (t: Turn) =>
     run(
@@ -233,103 +273,92 @@ function Chat() {
     run(() => navigator.clipboard.writeText(t.answer!.text), "Copied.");
   const open = (target: Target) => setViewing(target);
 
-  const hint = busy
-    ? `${SEND_KEY} steers this answer · ${FOLLOW_KEY} queues a follow-up · Esc stops`
-    : `${SEND_KEY} sends · Enter starts a new line`;
+  const many = `${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`;
+  const reach =
+    (!usable.length
+      ? "Your Library has no lectures yet, so answers come from the model alone."
+      : focus?.noteIds.length
+        ? `Can open ${focus.label} and your other lectures when you ask about them.`
+        : focus
+          ? `${focus.label} is not in Library yet. Your ${many} can be opened when you ask about them.`
+          : `Can open your ${many} when you ask about them.`) +
+    (pinned.length ? ` ${pinned.length} pinned.` : "");
+  // Setting up local AI comes before anything can be sent, so it is not hidden.
+  const setup = ai.local && !ai.ready;
   return (
     <section
-      className={"panel chat" + (viewing ? " viewing" : "")}
+      className={
+        "chat" + (viewing ? " viewing" : "") + (dropping ? " dropping" : "")
+      }
       aria-label="Chat"
+      {...area}
     >
+      <h1 className="sr-only">AI assistant</h1>
       <div className="chat-context">
-        <Sparkles size={16} aria-hidden="true" />
-        <p className="small">
-          {!usable.length
-            ? "Your Library has no lectures yet, so answers come from the model alone."
-            : focus?.noteIds.length
-              ? `Can open ${focus.label} and your other lectures when you ask about them.`
-              : focus
-                ? `${focus.label} is not in Library yet. Your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page is" : "pages are"} opened when you ask about them.`
-                : `Your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page is" : "pages are"} opened when you ask about them.`}
-          {pinned.length > 0 && ` ${pinned.length} pinned.`}
+        <p className="small" title={reach}>
+          {reach}
         </p>
-        <button
-          type="button"
-          className="button quiet"
-          aria-expanded={choosing}
-          onClick={() => setChoosing(!choosing)}
-        >
-          <Pin size={15} aria-hidden="true" />
-          {choosing ? "Done" : "Pin pages"}
-        </button>
-        {chat.memory > 2 && (
-          <button
-            type="button"
-            className="button quiet"
-            disabled={busy}
-            title="Keep only the recent part of the conversation in the assistant's memory"
-            onClick={() => {
-              if (!compact()) notify("The conversation is already short.");
-            }}
-          >
-            <Minimize2 size={15} aria-hidden="true" />
-            Compact
-          </button>
-        )}
         {chat.entries.length > 0 && (
           <button
             type="button"
             className="button quiet"
             disabled={busy}
+            title="Start over. This conversation and its files are cleared."
             onClick={() => {
               newSession();
               setViewing(null);
             }}
           >
-            <RotateCcw size={15} aria-hidden="true" />
+            <SquarePen size={15} aria-hidden="true" />
             New session
           </button>
         )}
+        <MenuButton
+          label="Assistant menu"
+          items={[
+            {
+              label: "Pin pages",
+              icon: <Pin size={16} />,
+              run: () => setPanel("pins"),
+            },
+            {
+              label: "Summarize pages",
+              icon: <ScrollText size={16} />,
+              run: onSummarize,
+            },
+            ...(chat.memory > 2 && !busy
+              ? [
+                  {
+                    label: "Compact the conversation",
+                    icon: <Minimize2 size={16} />,
+                    run: () => {
+                      if (!compact())
+                        notify("The conversation is already short.");
+                    },
+                  },
+                ]
+              : []),
+            {
+              label: "What is sent",
+              icon: <Info size={16} />,
+              run: () => setPanel("about"),
+            },
+            {
+              label: "Configure AI",
+              icon: <Settings2 size={16} />,
+              run: () => go("settings"),
+            },
+          ]}
+        />
       </div>
-      {choosing && (
-        <div className="chat-pins source-list">
-          <p className="small muted inset">
-            Optional. Pinned pages are read first for every message.
-          </p>
-          {usable.map((n) => (
-            <label key={n.id} className="source-row">
-              <input
-                type="checkbox"
-                checked={pinned.includes(n.id)}
-                disabled={!pinned.includes(n.id) && pinned.length >= 6}
-                onChange={(e) =>
-                  setPins(
-                    e.target.checked
-                      ? [...pinned, n.id]
-                      : pinned.filter((id) => id !== n.id),
-                  )
-                }
-              />
-              <span>
-                <strong>{n.title}</strong>
-                <small>{n.course || n.kind}</small>
-              </span>
-            </label>
-          ))}
-          {!usable.length && (
-            <p className="inset muted">
-              Library is empty. Collect a course or import readings to ground
-              answers.
-            </p>
-          )}
-        </div>
-      )}
       <div className="chat-body">
         <ol
           className="chat-thread"
           ref={thread}
           onScroll={(e) => {
             const el = e.currentTarget;
+            // A change of height scrolls too; only the student leaves the end.
+            if (el.clientHeight !== height.current && height.current) return;
             pinnedToEnd.current =
               el.scrollHeight - el.scrollTop - el.clientHeight < 48;
           }}
@@ -337,15 +366,18 @@ function Chat() {
           {!chat.entries.length && (
             <li className="chat-empty">
               <p>
-                Say hello, think something through, or bring up a lecture. It
-                remembers this conversation until you start a new session.
+                Say hello, think something through, or bring up a lecture. You
+                can also add a file and ask about it. The conversation is
+                remembered until you start a new session.
               </p>
               <div className="prompt-chips">
                 {starters(!!focus?.noteIds.length).map((q) => (
                   <button
                     key={q}
                     type="button"
-                    disabled={busy || !!ai.blocked}
+                    disabled={
+                      busy || !!ai.blocked || waiting.some((f) => !f.note)
+                    }
                     onClick={() => send(q)}
                   >
                     {q}
@@ -377,10 +409,71 @@ function Chat() {
           <SourceViewer
             key={`${viewing.noteId}:${viewing.startLine}:${viewing.endLine}:${viewing.label}`}
             target={viewing}
+            files={files}
             onClose={() => setViewing(null)}
           />
         )}
       </div>
+      {panel === "pins" && (
+        <Panel title="Pin pages" onClose={() => setPanel(null)}>
+          <p className="small muted">
+            Optional. Pinned pages are read first for every message.
+          </p>
+          <div className="source-list">
+            {usable.map((n) => (
+              <label key={n.id} className="source-row">
+                <input
+                  type="checkbox"
+                  checked={pinned.includes(n.id)}
+                  disabled={!pinned.includes(n.id) && pinned.length >= 6}
+                  onChange={(e) =>
+                    setPins(
+                      e.target.checked
+                        ? [...pinned, n.id]
+                        : pinned.filter((id) => id !== n.id),
+                    )
+                  }
+                />
+                <span>
+                  <strong>{n.title}</strong>
+                  <small>{n.course || n.kind}</small>
+                </span>
+              </label>
+            ))}
+            {!usable.length && (
+              <p className="muted">
+                Library is empty. Collect a course or import readings to ground
+                answers.
+              </p>
+            )}
+          </div>
+        </Panel>
+      )}
+      {panel === "about" && !setup && (
+        <Panel title="What is sent" onClose={() => setPanel(null)}>
+          <AiDestination
+            ai={ai}
+            shares={`your message, the text of files you add, recent turns, the name of the open lecture and what the assistant looks up in your ${many}`}
+          />
+          <p className="footnote">
+            Files are read on this computer and only their text is used. They
+            stay with this conversation, are not saved to Library, and are gone
+            after New session or when Zenrich closes.
+          </p>
+          <AgentPreview
+            provider={p}
+            pages={usable.length}
+            focus={focus?.label}
+            pinned={pinned}
+            files={files.length}
+          />
+        </Panel>
+      )}
+      {setup && (
+        <div className="chat-panel">
+          <AiDestination ai={ai} shares="" />
+        </div>
+      )}
       {chat.steering.length > 0 && (
         <ul className="chat-queue" aria-label="Waiting to steer the answer">
           {chat.steering.map((s, i) => (
@@ -392,112 +485,46 @@ function Chat() {
           ))}
         </ul>
       )}
-      <form
-        className={"chat-composer" + (busy ? " busy" : "")}
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
+      <Composer
+        draft={draft}
+        setDraft={setDraft}
+        files={waiting}
+        busy={busy}
+        blocked={ai.blocked || undefined}
+        input={input}
+        onSend={() => send()}
+        onFollowUp={() => {
+          if (followUp(draft)) setDraft("");
         }}
-      >
-        <textarea
-          ref={input}
-          rows={2}
-          value={draft}
-          maxLength={8000}
-          aria-label="Message"
-          aria-describedby="chat-keys"
-          placeholder={
-            busy
-              ? "Steer this answer, or queue a follow-up…"
-              : "Message the assistant…"
-          }
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape" && busy) {
-              e.preventDefault();
-              stop();
-              return;
-            }
-            const follow =
-              busy &&
-              e.key === "Enter" &&
-              e.altKey &&
-              !e.nativeEvent.isComposing;
-            if (!follow && !isSendKey(e)) return;
-            e.preventDefault();
-            if (follow) queue();
-            else send();
-          }}
-        />
-        {busy ? (
-          <div className="chat-busy-actions">
-            <button
-              type="submit"
-              className="button quiet"
-              disabled={!draft.trim()}
-              title={`Correct the running answer at its next step (${SEND_KEY})`}
-            >
-              <CornerDownRight size={15} aria-hidden="true" />
-              Steer
-            </button>
-            <button
-              type="button"
-              className="button quiet"
-              disabled={!draft.trim()}
-              title={`Ask this after the current answer (${FOLLOW_KEY})`}
-              onClick={queue}
-            >
-              <ListPlus size={15} aria-hidden="true" />
-              Follow up
-            </button>
-            <button
-              type="button"
-              className="button primary chat-send stop"
-              aria-label="Stop"
-              title="Stop (Esc)"
-              onClick={stop}
-            >
-              <Square size={14} fill="currentColor" />
-            </button>
-          </div>
-        ) : (
+        onNotice={notify}
+        destination={
           <button
-            type="submit"
-            className="button primary chat-send"
-            aria-label={ai.local ? "Ask" : "Send"}
-            title={ai.blocked || `Send (${SEND_KEY})`}
-            disabled={!draft.trim() || !!ai.blocked}
+            type="button"
+            className="chat-destination"
+            aria-expanded={panel === "about"}
+            title="What is sent, and where"
+            onClick={() => setPanel(panel === "about" ? null : "about")}
           >
-            <ArrowUp size={18} />
+            <span className="status-dot" aria-hidden="true" />
+            <span>
+              {ai.local ? "Stays on this computer" : `Sent to ${ai.host}`}
+              <span className="muted"> · {ai.model}</span>
+            </span>
           </button>
-        )}
-      </form>
-      <div className="chat-foot">
-        <p id="chat-keys" className="small muted">
-          {hint}
-        </p>
-        {!busy && ai.blocked && (
-          <p role="status" className="small">
-            {ai.blocked}
-          </p>
-        )}
-        <AiDestination
-          ai={ai}
-          shares={`your message, recent turns, the name of the open lecture and what the assistant looks up in your ${usable.length.toLocaleString()} Library ${usable.length === 1 ? "page" : "pages"}`}
-        />
-        <AgentPreview
-          provider={p}
-          pages={usable.length}
-          focus={focus?.label}
-          pinned={pinned}
-        />
-      </div>
+        }
+      />
+      {dropping && (
+        <div className="chat-drop" aria-hidden="true">
+          <FileUp size={22} />
+          Drop files to add them to your message
+        </div>
+      )}
     </section>
   );
 }
 
 /** Summaries keep explicit source choice: the student decides what to condense. */
-function Summaries() {
+function Summaries({ onBack }: { onBack: () => void }) {
   const { notes } = useApp();
   const ai = useAiRun("summaries");
   const [chosen, setSelected] = useHeld<string[]>("summaries-sources", []);
@@ -508,6 +535,15 @@ function Summaries() {
   const courses = new Set(sources.map((s) => s.course));
   return (
     <>
+      <div className="page-heading">
+        <div>
+          <button type="button" className="button quiet back" onClick={onBack}>
+            <ArrowLeft size={16} aria-hidden="true" />
+            Back to the conversation
+          </button>
+          <h1>Summarize pages</h1>
+        </div>
+      </div>
       <div className="assistant-grid">
         <section className="panel question-panel">
           <p className="muted small summary-intro">

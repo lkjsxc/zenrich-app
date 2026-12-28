@@ -84,6 +84,10 @@ const click = async (el: Element | undefined | null) => {
   expect(el).toBeTruthy();
   await act(async () => (el as HTMLElement).click());
 };
+const openSummaries = async () => {
+  await click(button("Assistant menu"));
+  await click(button("Summarize pages"));
+};
 const source = (title: string) =>
   [...host.querySelectorAll(".source-row")]
     .find((r) => r.textContent?.includes(title))!
@@ -247,7 +251,7 @@ it("keeps the time limit while another view is open", async () => {
 it("finishes the Assistant's summary and keeps the chosen sources", async () => {
   const p = pending();
   await render(<Assistant />);
-  await click(button("Summarize"));
+  await openSummaries();
   await click(source("講演"));
   await click(button("Summarize", q(".summary-form")!));
   await leave();
@@ -309,7 +313,7 @@ it("stops and forgets everything when the data is erased", async () => {
   const p = pending();
   await render(<Assistant />);
   await type("private draft");
-  await click(button("Summarize"));
+  await openSummaries();
   await click(source("講演"));
   await click(button("Summarize", q(".summary-form")!));
   await leave();
@@ -318,7 +322,7 @@ it("stops and forgets everything when the data is erased", async () => {
   await settle();
   await render(<Assistant />);
   expect((q(".chat-composer textarea") as HTMLTextAreaElement).value).toBe("");
-  await click(button("Summarize"));
+  await openSummaries();
   expect(source("講演").checked).toBe(false);
   expect(button("Cancel")).toBeUndefined();
   expect(q(".answer-text")).toBeNull();

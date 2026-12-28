@@ -399,7 +399,18 @@ export class StudyAgent {
       };
       room -= note.length + 2;
     }
-    for (const id of tools.pinnedIds.slice(0, 4))
+    // A file added to the message is what the message is about, so it is read
+    // as far as a third of the room allows. The model reads on from there.
+    const pinned = tools.pinnedIds.slice(0, 4);
+    const attached = tools.attachedIds;
+    for (const id of attached)
+      await initial(
+        "read_material",
+        { noteId: id },
+        Math.floor(budget / 3 / attached.length),
+      );
+    tools.attachmentsRead();
+    for (const id of pinned)
       await initial(
         "read_material",
         { noteId: id },

@@ -49,7 +49,7 @@ Import `summaryContext` and `summarize` from `src/ai/summary.ts`. Pass the selec
 
 Use `summaryContext(provider, notes, options)` for the source list, exact user prompt and input error. Include `systemPrompt(provider)` when previewing both messages. Call `await summarize(provider, notes, signal, options)` after an explicit request. It resolves to a string. Missing text, an over-budget prompt or cancellation stops the request. The call uses only the selected provider and has no automatic retry. Make cards follows the Settings choice and can pick the other route on its own screen (`cardChoice` in `src/ai/cards.ts`).
 
-In the app, **AI assistant → Summarize** (selected sources) and **Library → page → Summarize** (the open page) call it through `src/ui/Summary.tsx`.
+In the app, **AI assistant → menu → Summarize pages** (selected sources) and **Library → page → Summarize** (the open page) call it through `src/ui/Summary.tsx`.
 
 ## Setup contract
 

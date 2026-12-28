@@ -1,9 +1,16 @@
 // The cited page beside the chat, scrolled to the cited lines. Line numbers
 // are the same 1-based coordinates the assistant read (linesOf(note.body)).
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowUpRight, CheckCircle2, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  FileText,
+  X,
+} from "lucide-react";
 import { useApp } from "../context";
 import { locate, type Target } from "../../ai/assistant-session";
+import type { ChatNote } from "../../ai/chat";
 import { lineLabel } from "./activity";
 
 // Lines shown around the cited range; more on request, so a transcript with
@@ -18,13 +25,17 @@ const WRAPS = 800;
 
 export function SourceViewer({
   target,
+  files = [],
   onClose,
 }: {
   target: Target;
+  /** Files of this conversation, which are not in Library. */
+  files?: readonly ChatNote[];
   onClose: () => void;
 }) {
   const { notes, openInLibrary } = useApp();
-  const found = locate(target, notes);
+  const found = locate(target, [...files, ...notes]);
+  const file = files.some((f) => f.id === target.noteId);
   const anchor = found.state === "missing" ? 0 : found.startLine;
   const total = found.state === "missing" ? 0 : found.lines.length;
   const centre = anchor || 1;
@@ -76,6 +87,10 @@ export function SourceViewer({
       text: target.excerpt
         ? "This page was edited after the answer and the cited text is no longer in it. Below is what was cited, then the page as it is now."
         : "This page was edited after the answer, so line numbers may have moved. Showing the page as it is now.",
+    },
+    whole: {
+      icon: FileText,
+      text: "The text read from this file on this computer. The assistant opens the parts it needs.",
     },
     missing: {
       icon: AlertTriangle,
@@ -230,14 +245,16 @@ export function SourceViewer({
           <span className="small muted">
             {total.toLocaleString()} {total === 1 ? "line" : "lines"}
           </span>
-          <button
-            type="button"
-            className="button quiet"
-            onClick={() => openInLibrary(found.note.id)}
-          >
-            Open in Library
-            <ArrowUpRight size={15} aria-hidden="true" />
-          </button>
+          {!file && (
+            <button
+              type="button"
+              className="button quiet"
+              onClick={() => openInLibrary(found.note.id)}
+            >
+              Open in Library
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </button>
+          )}
         </footer>
       )}
     </aside>

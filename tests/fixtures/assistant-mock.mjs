@@ -64,7 +64,7 @@ createServer(async (req, res) => {
     call(res, "search_materials", { query: term });
   } else if (tools && results.length === 1) {
     const text = String(results[0].content ?? "");
-    const id = text.match(/"noteId":"([^"]+)"/)?.[1];
+    const id = text.match(/"ref":"(S\d+)"/)?.[1];
     const line = Number(text.match(/\nL(\d+):/)?.[1] ?? 1);
     await sleep(300);
     call(res, "read_material", {

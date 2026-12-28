@@ -175,6 +175,15 @@ async function press(key: string, init: KeyboardEventInit = {}) {
 }
 /** What the composer's hint promises: Ctrl+Enter sends. */
 const sendKey = () => press("Enter", { ctrlKey: true });
+/** Drops a file on the conversation. */
+async function addFile(...files: File[]) {
+  await act(async () => {
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(drop, { dataTransfer: { types: ["Files"], files } });
+    q(".chat")!.dispatchEvent(drop);
+    expect(drop.defaultPrevented).toBe(true);
+  });
+}
 const settle = () => act(() => new Promise((r) => setTimeout(r, 60)));
 
 beforeEach(async () => {
@@ -406,7 +415,8 @@ describe("Assistant chat on the study agent", () => {
       all(".chat-message.user .chat-label").map((l) => l.textContent),
     ).toEqual(["Follow-up"]);
     expect(button("Send")).toBeTruthy();
-    expect(button("Compact")).toBeTruthy();
+    await click(button("Assistant menu"));
+    expect(button("Compact the conversation")).toBeTruthy();
   });
 
   it("stops at once with Esc, keeps nothing and drops queued follow-ups", async () => {
@@ -444,6 +454,120 @@ describe("Assistant chat on the study agent", () => {
     expect(messages.join("\n")).not.toContain("長い質問");
   });
 
+  it("reads an added file here, sends its text with the message and keeps it out of Library", async () => {
+    http
+      .mockResolvedValueOnce(sse(text("締切は金曜です [S1 L2]"), stop))
+      .mockResolvedValueOnce(sse(text("はい。"), stop))
+      .mockResolvedValueOnce(sse(text("別の会話。"), stop));
+    await render([other]);
+    await addFile(new File(["提出について\n締切は金曜日。"], "課題.txt"));
+    // Nothing is sent while the text is still being read.
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    expect(q(".file-chip")?.textContent).toContain("課題.txt");
+    expect(http).not.toHaveBeenCalled();
+    expect(button("Send")?.disabled).toBe(true);
+    await typeIn("締切はいつ？");
+    await sendKey();
+    await vi.waitFor(() => expect(q(".cite.verified")).toBeTruthy());
+
+    const first = JSON.stringify(sent(0));
+    expect(first).toContain("締切は金曜日。");
+    expect(first).toContain("added a file to this message");
+    // It moved from the box to the message, and opens beside the chat.
+    expect(q(".file-chip")).toBeNull();
+    expect(q(".chat-message.user .sent-files")?.textContent).toContain(
+      "課題.txt",
+    );
+    await click(q(".sent-files button"));
+    expect(q(".source-body")?.textContent).toContain("締切は金曜日。");
+    expect(button("Open in Library")).toBeUndefined();
+    await click(q(".cite.verified"));
+    expect(q(".source-hint")?.textContent).toContain("Checked");
+    expect(await db.notes.count()).toBe(0);
+
+    // The next message still has it, without being told it was just added.
+    await typeIn("ありがとう");
+    await sendKey();
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(2),
+    );
+    const second = JSON.stringify(sent(1));
+    expect(second).toContain("締切は金曜日。");
+    expect(second).not.toContain("added a file to this message");
+
+    await click(button("New session"));
+    await typeIn("こんにちは");
+    await sendKey();
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(1),
+    );
+    expect(JSON.stringify(sent(2))).not.toContain("締切は金曜日。");
+  });
+
+  it("does not hand a file sent to one AI to the next one", async () => {
+    http.mockImplementation(async () => sse(text("はい。"), stop));
+    await render([other]);
+    await addFile(new File(["秘密のメモ"], "memo.txt"));
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("読んで");
+    await sendKey();
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(1),
+    );
+    await render([other], {
+      ...settings,
+      provider: { ...provider, model: "another-model" },
+    });
+    await typeIn("続けて");
+    await sendKey();
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(2),
+    );
+    expect(JSON.stringify(sent(0))).toContain("秘密のメモ");
+    expect(JSON.stringify(sent(1))).not.toContain("秘密のメモ");
+    expect(q(".chat-divider")?.textContent).toContain("messages and files");
+  });
+
+  it("says why a file cannot go, and lets it be removed", async () => {
+    await render();
+    await typeIn("これは？");
+    await addFile(new File(["x"], "program.exe"));
+    await vi.waitFor(() => expect(q(".file-chip.failed")).toBeTruthy());
+    expect(q(".file-chip.failed small")?.textContent).toContain(
+      "This kind of file cannot be read.",
+    );
+    expect(q(".chat-hint")?.textContent).toContain(
+      "Remove the file that could not be read",
+    );
+    await sendKey();
+    expect(http).not.toHaveBeenCalled();
+    await click(button("Remove program.exe"));
+    expect(q(".file-chip")).toBeNull();
+    expect(button("Send")?.disabled).toBe(false);
+  });
+
+  it("keeps files for the next message while an answer is running", async () => {
+    const first = held();
+    http.mockResolvedValueOnce(first.response);
+    await render();
+    await typeIn("質問");
+    await sendKey();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(1));
+    await addFile(new File(["メモ"], "memo.txt"));
+    await vi.waitFor(() => expect(q(".file-chip.ready")).toBeTruthy());
+    await typeIn("これも見て");
+    expect(q(".chat-hint")?.textContent).toContain("after this answer");
+    expect(button("Steer")?.disabled).toBe(true);
+    await sendKey();
+    expect(q(".chat-queue")).toBeNull();
+    expect((q("textarea") as HTMLTextAreaElement).value).toBe("これも見て");
+    first.push(text("答え"));
+    first.push(stop);
+    first.end();
+    await vi.waitFor(() => expect(button("Send")?.disabled).toBe(false));
+    expect(q(".file-chip.ready")).toBeTruthy();
+  });
+
   it("shows provider failures on the turn in plain words", async () => {
     http.mockResolvedValueOnce(new Response("busy", { status: 429 }));
     await render();
@@ -474,7 +598,7 @@ describe("Assistant chat on the study agent", () => {
       expect(all(".chat-message.assistant.done")).toHaveLength(2),
     );
     expect(q(".chat-divider")?.textContent).toBe(
-      "Now using other-model. Earlier messages stay here but are not sent to it.",
+      "Now using other-model. Earlier messages and files stay here but are not sent to it.",
     );
     expect(
       sent(1)
@@ -489,8 +613,9 @@ describe("Assistant chat on the study agent", () => {
     focus.value = { label: "倫理 · 第9回", noteIds: [] };
     await render();
     expect(q(".chat-context p")?.textContent).toContain(
-      "倫理 · 第9回 is not in Library yet. Your 2 Library pages are opened when you ask about them.",
+      "倫理 · 第9回 is not in Library yet. Your 2 Library pages can be opened when you ask about them.",
     );
+    await click(q(".chat-destination"));
     const preview = q(".agent-preview")!.textContent!;
     expect(preview).toContain("your 2 Library pages (archived pages excluded)");
     expect(preview).toContain("search_materials");

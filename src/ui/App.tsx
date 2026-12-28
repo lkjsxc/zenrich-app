@@ -58,6 +58,7 @@ import {
   useTiles,
 } from "./tiles-state";
 import { Workspace } from "./Tiles";
+import { useStrayDrops } from "./stray-drops";
 import { corePlaces, isPlace } from "./places";
 const watchDay = (changed: () => void) => {
   const timer = setInterval(changed, 15_000);
@@ -102,6 +103,7 @@ function applyTheme(theme: "light" | "dark" | "system") {
   }
 }
 export function App() {
+  useStrayDrops();
   useEffect(() => {
     // Remove only the obsolete embedding downloads; retain OCR and user data.
     if ("caches" in window)

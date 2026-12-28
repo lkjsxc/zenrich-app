@@ -11,6 +11,7 @@ import {
   Copy,
   CornerDownRight,
   FileSearch,
+  FileText,
   List,
   LoaderCircle,
   NotebookPen,
@@ -20,6 +21,7 @@ import type { Step, Target, ToolStep, Turn } from "../../ai/assistant-session";
 import type { ChatNote } from "../../ai/chat";
 import type { Citation } from "../../ai/citations";
 import { describe, lineLabel, summarize, type Range } from "./activity";
+import { fileSize } from "./Composer";
 import { Rich, citeLabel, citeState } from "./Rich";
 
 export type Open = (target: Target) => void;
@@ -44,6 +46,24 @@ export function citationTarget(c: Citation, turn: Turn): Target {
     readAt: turn.snapshot.get(c.noteId),
   };
 }
+
+/** An added file from its first line, as it was read on this computer. */
+function fileTarget(file: Turn["files"][number], turn: Turn): Target {
+  return {
+    noteId: file.id,
+    title: file.name,
+    course: "",
+    startLine: 0,
+    endLine: 0,
+    excerpt: "",
+    verified: true,
+    label: "Text of the file",
+    readAt: turn.snapshot.get(file.id),
+  };
+}
+
+const clockTime = (at: number) =>
+  new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 function rangeTarget(
   r: Range,
@@ -304,7 +324,33 @@ export const TurnView = memo(function TurnView({
         aria-label="You"
       >
         {label && <span className="chat-label">{label}</span>}
+        {turn.files.length > 0 && (
+          <ul className="sent-files" aria-label="Added files">
+            {turn.files.map((f) => (
+              <li key={f.id}>
+                <button
+                  type="button"
+                  disabled={!notes.has(f.id)}
+                  title="Show the text the assistant got"
+                  onClick={() => onOpen(fileTarget(f, turn))}
+                >
+                  <FileText size={14} aria-hidden="true" />
+                  <span>{f.name}</span>
+                  <small>{fileSize(f.size)}</small>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="chat-bubble">{turn.question}</div>
+        {turn.startedAt && (
+          <time
+            className="chat-meta"
+            dateTime={new Date(turn.startedAt).toISOString()}
+          >
+            {clockTime(turn.startedAt)}
+          </time>
+        )}
       </li>
       {turn.status !== "queued" && turn.status !== "dropped" && (
         <li
