@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Cpu, KeyRound } from "lucide-react";
 import { useApp } from "./context";
 import { isDesktop } from "../core/desktop-browser";
-import { Field } from "./shared";
+import { Field, Message } from "./shared";
 import { credentials } from "../ai/credentials";
 import { keyLabel, useKeyState } from "../ai/useCredentials";
 import { endpoint, isLoopback } from "../ai/endpoint";
@@ -426,11 +426,7 @@ function ConnectionEditor({
           stops it immediately.
         </p>
       )}
-      {error && (
-        <p className="inline-error" role="alert">
-          {friendly(error, local)}
-        </p>
-      )}
+      {error && <Message role="alert" text={friendly(error, local)} />}
       <p className="connection-feedback" role="status">
         {message}
       </p>

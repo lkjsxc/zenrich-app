@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useApp } from "../ui/context";
-import { PageTitle, Empty, Field } from "../ui/shared";
+import { PageTitle, Empty, Field, Message } from "../ui/shared";
 import { DocumentImport } from "../ui/DocumentImport";
 import { hasNativeArchive } from "../archive/native";
 import { transcribeLocally } from "../archive/audio";
@@ -455,11 +455,7 @@ export function Lectures() {
               {status}
             </p>
           )}
-          {error && (
-            <p role="alert" className="form-error">
-              {error}
-            </p>
-          )}
+          {error && <Message role="alert" text={error} />}
         </div>
       </section>
       <p className="footnote">

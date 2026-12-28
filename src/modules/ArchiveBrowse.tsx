@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Archive as ArchiveIcon, ListChecks, Search } from "lucide-react";
 import { db } from "../core/db";
 import { useApp } from "../ui/context";
-import { Empty, PageTitle } from "../ui/shared";
+import { Empty, PageTitle, Message } from "../ui/shared";
 import { safeSourceUrl } from "../archive/model";
 import { materialCounts, materialSummary } from "../archive/titles";
 import { SourceSummary } from "../ui/Summary";
@@ -189,11 +189,9 @@ export function ArchiveBrowse() {
                                     : "No original files included in this collection."}
                                 </p>
                                 {item.warning && (
-                                  <p className="notice">{item.warning}</p>
+                                  <Message tone="quiet" text={item.warning} />
                                 )}
-                                {item.error && (
-                                  <p className="form-error">{item.error}</p>
-                                )}
+                                {item.error && <Message text={item.error} />}
                                 {text ? (
                                   <div
                                     style={{

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApp } from "./context";
-import { Field } from "./shared";
+import { Field, Message } from "./shared";
 import { updateSettings } from "../core/db";
 import { credentials } from "../ai/credentials";
 import { keyLabel, useKeyState } from "../ai/useCredentials";
@@ -137,11 +137,7 @@ export function SpeechConnection({ disabled }: { disabled: boolean }) {
           separate from Study's free-only models.
         </p>
         {message && <p role="status">{message}</p>}
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
+        {error && <Message role="alert" text={error} />}
       </form>
     </details>
   );

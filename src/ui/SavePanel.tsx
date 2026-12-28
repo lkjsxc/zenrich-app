@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useContext, useState } from "react";
 import { Bookmark, LibraryBig, TextQuote } from "lucide-react";
 import {
@@ -141,11 +142,7 @@ export function SavePanel({ view }: { view: UniversityBrowserView }) {
           </>
         )}
       </div>
-      {state.step === "error" && (
-        <p className="form-error" role="alert">
-          {state.message}
-        </p>
-      )}
+      {state.step === "error" && <Message role="alert" text={state.message} />}
     </div>
   );
 }

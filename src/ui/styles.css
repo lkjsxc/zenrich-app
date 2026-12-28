@@ -441,8 +441,9 @@ details > ul {
   margin: 0 0 8px;
 }
 .notice {
-  margin: 16px 0;
-  padding: 14px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  font-size: 13px;
   background: var(--soft);
   border-radius: var(--radius-s);
 }
@@ -452,13 +453,36 @@ details > ul {
   font-size: 12px;
   line-height: 1.7;
 }
-.form-error,
-.inline-error {
-  color: var(--danger);
+/* Errors and status stay small: two lines, the rest behind More. */
+.message {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.inline-error {
-  margin-top: 14px;
+span.message {
+  display: block;
+  min-width: 0;
+  margin: 0;
+}
+.message.error {
+  color: var(--danger);
+}
+.message.quiet {
+  margin: 0;
+  color: var(--muted);
+}
+.message-cut {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.message .text-link {
+  font-size: inherit;
+}
+.toast .message .text-link {
+  color: inherit;
 }
 .skeleton {
   min-height: 80px;
@@ -1709,9 +1733,6 @@ main#main:focus {
   font-weight: 600;
   line-height: 1.4;
 }
-.study-run-message {
-  font-size: 13px;
-}
 .study-start {
   display: grid;
   gap: 8px;
@@ -1721,23 +1742,6 @@ main#main:focus {
   min-height: 46px;
   font-size: 15px;
 }
-.study-failed {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  background: var(--surface);
-  border-left: 3px solid var(--danger);
-  border-radius: var(--radius-s);
-}
-.study-failed h4,
-.study-failed p {
-  margin: 0;
-}
-.study-failed h4 {
-  font-size: 13px;
-  font-weight: 600;
-}
-.study-failed ul,
 .study-notices ul {
   display: grid;
   gap: 10px;
@@ -1745,7 +1749,6 @@ main#main:focus {
   padding: 0;
   list-style: none;
 }
-.study-failed li,
 .study-notices li {
   display: grid;
   gap: 4px;
@@ -2936,7 +2939,7 @@ kbd {
 .study-feedback p + p {
   margin-top: 10px;
 }
-.study-feedback .inline-error {
+.study-feedback .message {
   margin-top: 0;
 }
 .study-source-list {

@@ -6,7 +6,7 @@ import {
   type DocumentOptions,
 } from "../core/documents";
 import type { Note } from "../core/schema";
-import { Field } from "./shared";
+import { Field, Message } from "./shared";
 export function DocumentImport({
   onImported,
   defaultCourse = "",
@@ -176,11 +176,7 @@ export function DocumentImport({
               {status}
             </p>
           )}
-          {error && (
-            <p role="alert" className="form-error">
-              {error}
-            </p>
-          )}
+          {error && <Message role="alert" text={error} />}
         </form>
       )}
     </section>

@@ -1,5 +1,6 @@
 // One question and its live answer: lookups as they happen, quiet thinking,
 // the streamed text, then the final answer with checked line citations.
+import { Message } from "../shared";
 import { memo, useState } from "react";
 import {
   AlertTriangle,
@@ -390,9 +391,15 @@ export const TurnView = memo(function TurnView({
           {turn.status === "failed" && (
             <p className="chat-error" role="alert">
               <AlertTriangle size={15} aria-hidden="true" />
-              {turn.error}
-              {text &&
-                " What arrived before that is shown above and is not kept in the conversation."}
+              <Message
+                as="span"
+                text={
+                  turn.error +
+                  (text
+                    ? " What arrived before that is shown above and is not kept in the conversation."
+                    : "")
+                }
+              />
             </p>
           )}
           {turn.status === "stopped" && (

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowRight, ArrowUpRight, Square } from "lucide-react";
 import { useApp } from "../ui/context";
-import { PageTitle, Field } from "../ui/shared";
+import { PageTitle, Field, Message } from "../ui/shared";
 import { Connections, ConnectionSummary } from "../ui/Connections";
 import { db, updateSettings } from "../core/db";
 import { safeUrl } from "../core/domain";
@@ -87,9 +87,10 @@ export function Study() {
                   className="notice study-feedback"
                   role={hasCurrentContextError ? "alert" : "status"}
                 >
-                  <p className={hasCurrentContextError ? "inline-error" : ""}>
-                    {current.checkpoint.message}
-                  </p>
+                  <Message
+                    tone={hasCurrentContextError ? "error" : "plain"}
+                    text={current.checkpoint.message}
+                  />
                   <p className="study-next">
                     {desktop
                       ? desktopNext(current)
@@ -195,11 +196,7 @@ export function Study() {
                   {session.status}
                 </p>
               )}
-            {error && (
-              <p role="alert" className="inline-error">
-                {error}
-              </p>
-            )}
+            {error && <Message role="alert" text={error} />}
           </section>
           {!!current && failedQuizzes(current).length > 0 && (
             <section className="panel reports">
@@ -351,16 +348,15 @@ export function Study() {
             </details>
             <details>
               <summary>Lecture text and request preview</summary>
-              <p
-                className={
-                  current?.checkpoint.context?.error ? "inline-error" : ""
+              <Message
+                tone={current?.checkpoint.context?.error ? "error" : "plain"}
+                text={
+                  current?.checkpoint.context?.status === "preparing"
+                    ? "Preparing lecture text…"
+                    : current?.checkpoint.context?.error ||
+                      "The preceding lecture and its attached materials are included automatically."
                 }
-              >
-                {current?.checkpoint.context?.status === "preparing"
-                  ? "Preparing lecture text…"
-                  : current?.checkpoint.context?.error ||
-                    "The preceding lecture and its attached materials are included automatically."}
-              </p>
+              />
               <ul className="study-source-list">
                 {current?.checkpoint.context?.sources.map((source, index) => (
                   <li key={source.id}>

@@ -4,7 +4,7 @@ import { Copy, Download, Square, FolderDown, Upload } from "lucide-react";
 import { db } from "../core/db";
 import { download } from "../core/portable";
 import { useApp } from "../ui/context";
-import { PageTitle, Field, Empty } from "../ui/shared";
+import { PageTitle, Field, Empty, Message } from "../ui/shared";
 import { courseIdFrom } from "../archive/source";
 import {
   runCollection,
@@ -198,9 +198,11 @@ export function Archive() {
               {loadingCourses ? "Updating courses…" : "Refresh courses"}
             </button>
             {catalogStatus?.error && (
-              <span className="form-error" role="status">
-                {catalogStatus.error} Saved courses and links remain available.
-              </span>
+              <Message
+                as="span"
+                role="status"
+                text={`${catalogStatus.error} Saved courses and links remain available.`}
+              />
             )}
           </div>
           <Field label="Search courses">
@@ -541,9 +543,7 @@ export function Archive() {
                                 )}
                               </small>
                             )}
-                          {i.error && (
-                            <span className="form-error">{i.error}</span>
-                          )}
+                          {i.error && <Message as="span" text={i.error} />}
                         </span>
                       </label>
                     ))}
@@ -704,11 +704,7 @@ export function Archive() {
           </div>
         </>
       )}
-      {error && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
+      {error && <Message role="alert" text={error} />}
     </>
   );
 }

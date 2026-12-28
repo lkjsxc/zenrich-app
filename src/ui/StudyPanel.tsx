@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useEffect, useState } from "react";
 import { Pause, Play, RefreshCw, Square } from "lucide-react";
 import type { UniversityBrowserView } from "../core/desktop-browser";
@@ -20,6 +21,7 @@ import { ConnectionSummary } from "./Connections";
 import {
   chapterTitle,
   failedQuizzes,
+  noticeTitle,
   materialTitle,
   runState,
 } from "../study/presentation";
@@ -147,30 +149,11 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
           <h3>{chapterTitle(record)}</h3>
           <p className="small">{materialTitle(record)}</p>
           <p className="small muted">{counts}</p>
-          <p className="study-run-message" role="status">
-            {record.checkpoint.message}
-          </p>
-          {failed.length > 0 && (
-            <section className="study-failed" aria-label="Quizzes not passed">
-              <h4>
-                {failed.length === 1
-                  ? "1 quiz was not passed"
-                  : `${failed.length} quizzes were not passed`}
-              </h4>
-              <p className="small">
-                Zenrich will not try again. Redo{" "}
-                {failed.length === 1 ? "it" : "them"} yourself on ZEN Study.
-              </p>
-              <ul>
-                {failed.map((n) => (
-                  <li key={n.url}>
-                    <strong>{n.title}</strong>
-                    <span className="small muted">{n.detail}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
+          <Message
+            tone="plain"
+            role="status"
+            text={record.checkpoint.message}
+          />
           <div className="browser-save-actions">
             {study.active ? (
               <button
@@ -210,6 +193,22 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
               </button>
             )}
           </div>
+          {failed.length > 0 && (
+            <details className="study-notices">
+              <summary>Quizzes not passed ({failed.length})</summary>
+              <p className="small muted">
+                Zenrich does not try these again. Redo them on ZEN Study.
+              </p>
+              <ul>
+                {failed.map((n) => (
+                  <li key={n.url}>
+                    <strong>{noticeTitle(record, n)}</strong>
+                    <Message tone="quiet" text={n.detail} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {record.checkpoint.reports.length > 0 && (
             <details>
               <summary>
@@ -228,9 +227,9 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
               <ul>
                 {unchecked.map((n, i) => (
                   <li key={i}>
-                    <strong>{n.title}</strong>{" "}
+                    <strong>{noticeTitle(record, n)}</strong>{" "}
                     <span className="badge">{basisName[n.basis]}</span>
-                    <span className="small muted">{n.detail}</span>
+                    <Message tone="quiet" text={n.detail} />
                   </li>
                 ))}
               </ul>
@@ -342,9 +341,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
           : "Stops before each quiz so you can answer it, then Resume. Reports are never submitted for you."}
       </p>
       {(error || study.error) && (
-        <p className="form-error" role="alert">
-          {error || study.error}
-        </p>
+        <Message role="alert" text={error || study.error} />
       )}
     </div>
   );
@@ -391,11 +388,7 @@ export function RunQuizzes() {
           }}
         />
       )}
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <Message role="alert" text={error} />}
     </section>
   );
 }
@@ -472,11 +465,7 @@ export function RunTranscripts() {
           </p>
         )
       )}
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <Message role="alert" text={error} />}
     </section>
   );
 }

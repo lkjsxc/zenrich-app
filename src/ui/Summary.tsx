@@ -13,7 +13,7 @@ import {
   type AiAnswer,
   type AiRun,
 } from "./AiRun";
-import { IconButton } from "./shared";
+import { IconButton, Message } from "./shared";
 
 const lengths = [
   { id: "short", name: "Short", maxChars: 400 },
@@ -155,9 +155,7 @@ export function SummaryForm({
         }
       />
       {context.error && !nothing && (
-        <p role="alert" className="inline-error">
-          {context.error}
-        </p>
+        <Message role="alert" text={context.error} />
       )}
       <AiActions
         ai={ai}

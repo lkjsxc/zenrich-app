@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -263,7 +264,7 @@ export function PageTile({
         {message && (
           <p className="browser-error" role="alert">
             <CircleAlert size={18} aria-hidden="true" />
-            <span>{message}</span>
+            <Message as="span" text={message} />
           </p>
         )}
         <div className="browser-body">

@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useContext, useEffect, useRef, useState } from "react";
 import { FileInput, LibraryBig } from "lucide-react";
 import { DOCUMENT_EXTENSIONS } from "../core/document-formats";
@@ -61,9 +62,7 @@ export function DownloadImport({
   return (
     <span className="browser-notice-action">
       {state.step === "error" && (
-        <span className="form-error" role="alert">
-          {state.message}
-        </span>
+        <Message as="span" role="alert" text={state.message} />
       )}
       {busy && state.progress && (
         <span className="small muted">{state.progress}</span>

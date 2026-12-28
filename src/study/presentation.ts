@@ -33,6 +33,16 @@ export function materialTitle(run: RunRecord) {
 /** Quizzes a fallback pick did not pass: the student redoes them on Study. */
 export const failedQuizzes = (run: RunRecord) =>
   run.checkpoint.notices.filter((n) => n.failed);
+/** Study calls most quizzes 【確認テスト】; the chapter tells them apart. */
+export const noticeTitle = (
+  run: RunRecord,
+  n: RunRecord["checkpoint"]["notices"][number],
+) => {
+  const chapter = run.plan.chapters.find((c) =>
+    n.url.startsWith(c.path + "/"),
+  )?.title;
+  return chapter ? `${chapter} · ${n.title}` : n.title;
+};
 export function runState(run: RunRecord) {
   if (run.status === "done") return "Videos & quizzes processed";
   if (run.status === "stopped") return "Stopped";

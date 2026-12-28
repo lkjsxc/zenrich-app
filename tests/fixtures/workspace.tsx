@@ -262,6 +262,16 @@ if (selected && scenario) {
         "Official face authentication is required. Complete it on Study to continue.";
       r.checkpoint.resumeAt = 0;
     }
+    if (scenario === "failed") {
+      r.checkpoint.notices = [1, 2].map((n) => ({
+        title: "【確認テスト】",
+        basis: "guess" as const,
+        detail:
+          "Fallback pick — AI could not answer (Lecture context is incomplete: Lecture materials · Image 4 of 6: Unsupported document format. Choose a PDF, DOCX or PPTX file.). Picked choice 3. Study did not open the quiz again.",
+        url: `${r.checkpoint.chapter}/exercise/${n}`,
+        failed: true,
+      }));
+    }
     if (scenario === "stopped") {
       r.status = "stopped";
       r.checkpoint.message = "Stopped. Resume explicitly when ready.";

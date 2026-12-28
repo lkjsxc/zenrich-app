@@ -98,6 +98,41 @@ export function Empty({
     </div>
   );
 }
+/**
+ * An error or status in the app: small, two lines at most. The rest of a long
+ * one opens on request, so it never pushes away what the student is doing.
+ */
+export function Message({
+  text,
+  tone = "error",
+  as: Tag = "p",
+  role,
+}: {
+  text: string;
+  tone?: "error" | "quiet" | "plain";
+  as?: "p" | "span";
+  role?: "alert" | "status";
+}) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 90;
+  return (
+    <Tag className={`message ${tone}`}>
+      <span role={role} className={long && !open ? "message-cut" : undefined}>
+        {text}
+      </span>
+      {long && (
+        <button
+          type="button"
+          className="text-link"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Less" : "More"}
+        </button>
+      )}
+    </Tag>
+  );
+}
 export function Dialog({
   title,
   children,
@@ -131,11 +166,7 @@ export function Dialog({
         </IconButton>
       </div>
       {children}
-      {error && (
-        <p role="alert" className="form-error">
-          {error}
-        </p>
-      )}
+      {error && <Message role="alert" text={error} />}
     </dialog>
   );
 }

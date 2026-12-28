@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
@@ -574,7 +575,7 @@ export function App() {
       </div>
       {toast && (
         <div className="toast" role="status">
-          {toast}
+          <Message as="span" tone="plain" text={toast} />
           <button aria-label="Dismiss message" onClick={() => setToast("")}>
             <X size={16} />
           </button>

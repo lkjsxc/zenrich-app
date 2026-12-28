@@ -1,3 +1,4 @@
+import { Message } from "./shared";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AudioLines, Check, Cloud, Cpu, Download, Square } from "lucide-react";
 import { localSupported } from "../ai/local";
@@ -218,11 +219,7 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
           )}
         </>
       )}
-      {ai.error && !ai.preparing && (
-        <p className="inline-error" role="alert">
-          {ai.error}
-        </p>
-      )}
+      {ai.error && !ai.preparing && <Message role="alert" text={ai.error} />}
     </div>
   );
 }
@@ -419,11 +416,7 @@ export function SpeechSetup() {
               </button>
             )}
           </div>
-          {error && (
-            <p className="inline-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <Message role="alert" text={error} />}
         </>
       )}
     </div>

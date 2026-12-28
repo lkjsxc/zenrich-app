@@ -18,7 +18,7 @@ import { isLocalProvider, localSupported } from "../../ai/local-provider";
 import { addCards } from "../../core/review";
 import { AiActions, AiDestination, RequestPreview, useAiRun } from "../AiRun";
 import { Segmented, languages } from "../Summary";
-import { Field, PageTitle } from "../shared";
+import { Field, PageTitle, Message } from "../shared";
 import { DeckSelect } from "./dialogs";
 import {
   setDrafts,
@@ -218,9 +218,7 @@ export function Generate({
                 }
               />
               {context.error && sources.length > 0 && (
-                <p role="alert" className="inline-error">
-                  {context.error}
-                </p>
+                <Message role="alert" text={context.error} />
               )}
               <AiActions
                 ai={ai}
