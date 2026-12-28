@@ -14,6 +14,7 @@ import {
 import { parseCardsCsv } from "../../core/card-csv";
 import type { Card, CardDraft, Deck } from "../../core/schema";
 import { Dialog, Field, useDialogAction } from "../shared";
+import { SEND_KEY, submitOnSendKey } from "../send-key";
 
 /** A deck select: every deck and "No deck". Values: deck id or "". */
 export function DeckSelect({
@@ -92,6 +93,7 @@ export function CardDialog({
             rows={3}
             autoFocus
             defaultValue={card?.front}
+            onKeyDown={submitOnSendKey}
             placeholder="What would you like to be able to explain?"
           />
         </Field>
@@ -102,6 +104,7 @@ export function CardDialog({
             maxLength={10000}
             rows={4}
             defaultValue={card?.back}
+            onKeyDown={submitOnSendKey}
           />
         </Field>
         <div className="form-pair">
@@ -122,7 +125,7 @@ export function CardDialog({
           <button type="button" className="button quiet" onClick={onClose}>
             Cancel
           </button>
-          <button className="button primary">
+          <button className="button primary" title={SEND_KEY}>
             {card ? "Save card" : "Add card"}
           </button>
         </div>

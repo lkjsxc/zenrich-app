@@ -160,12 +160,21 @@ async function typeIn(value: string) {
   });
 }
 async function press(key: string, init: KeyboardEventInit = {}) {
+  let untouched = true;
   await act(async () => {
-    q("textarea")!.dispatchEvent(
-      new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
+    untouched = q("textarea")!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
     );
   });
+  return untouched;
 }
+/** What the composer's hint promises: Ctrl+Enter sends. */
+const sendKey = () => press("Enter", { ctrlKey: true });
 const settle = () => act(() => new Promise((r) => setTimeout(r, 60)));
 
 beforeEach(async () => {
@@ -208,7 +217,7 @@ describe("Assistant chat on the study agent", () => {
       "Can open 倫理 · 第5回 and your other lectures",
     );
     await typeIn("撤回について");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() =>
       expect(all(".act-line").map((l) => l.textContent)).toEqual([
         expect.stringContaining("Found 1 match for “撤回”"),
@@ -275,7 +284,7 @@ describe("Assistant chat on the study agent", () => {
       .mockResolvedValueOnce(sse(text("説明する [S1 L5]"), stop));
     await render();
     await typeIn("目的は？");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() => expect(q(".cite.verified")).toBeTruthy());
 
     // Two lines inserted above: the same text is now line 7.
@@ -311,6 +320,37 @@ describe("Assistant chat on the study agent", () => {
     expect(button("Open in Library")).toBeUndefined();
   });
 
+  it("sends with Ctrl+Enter or Cmd+Enter; Enter alone is a new line", async () => {
+    http
+      .mockResolvedValueOnce(sse(text("一つ目。"), stop))
+      .mockResolvedValueOnce(sse(text("二つ目。"), stop));
+    await render();
+    expect(q("#chat-keys")?.textContent).toBe(
+      "Ctrl+Enter sends · Enter starts a new line",
+    );
+    expect(q("textarea")?.getAttribute("aria-describedby")).toBe("chat-keys");
+    await typeIn("一行目");
+    // The browser adds the line itself, so the key must be left alone.
+    for (const init of [{}, { shiftKey: true }, { altKey: true }])
+      expect(await press("Enter", init)).toBe(true);
+    // Confirming Japanese input is not sending.
+    expect(await press("Enter", { ctrlKey: true, isComposing: true })).toBe(
+      true,
+    );
+    expect(http).not.toHaveBeenCalled();
+    expect((q("textarea") as HTMLTextAreaElement).value).toBe("一行目");
+
+    expect(await press("Enter", { ctrlKey: true })).toBe(false);
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(1),
+    );
+    await typeIn("次");
+    expect(await press("Enter", { metaKey: true })).toBe(false);
+    await vi.waitFor(() =>
+      expect(all(".chat-message.assistant.done")).toHaveLength(2),
+    );
+  });
+
   it("steers the running answer, queues a follow-up and answers both", async () => {
     const first = held();
     http
@@ -321,11 +361,16 @@ describe("Assistant chat on the study agent", () => {
       .mockResolvedValueOnce(sse(text("記録は野帳に。"), stop));
     await render();
     await typeIn("同意について");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(1));
 
+    expect(q("#chat-keys")?.textContent).toBe(
+      "Ctrl+Enter steers this answer · Alt+Enter queues a follow-up · Esc stops",
+    );
     await typeIn("撤回だけに絞って");
-    await press("Enter");
+    expect(await press("Enter")).toBe(true);
+    expect(q(".chat-queue")).toBeNull();
+    await sendKey();
     expect(q(".chat-queue")?.textContent).toContain(
       "Steering at the next step: 撤回だけに絞って",
     );
@@ -369,7 +414,7 @@ describe("Assistant chat on the study agent", () => {
     http.mockResolvedValueOnce(first.response);
     await render();
     await typeIn("長い質問");
-    await press("Enter");
+    await sendKey();
     first.push(text("途中まで"));
     await vi.waitFor(() =>
       expect(q(".chat-bubble.rich")?.textContent).toContain("途中まで"),
@@ -391,7 +436,7 @@ describe("Assistant chat on the study agent", () => {
     // The next question goes without the stopped turn.
     http.mockResolvedValueOnce(sse(text("はい。"), stop));
     await typeIn("もう一度");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() =>
       expect(q(".chat-message.assistant.done")).toBeTruthy(),
     );
@@ -403,7 +448,7 @@ describe("Assistant chat on the study agent", () => {
     http.mockResolvedValueOnce(new Response("busy", { status: 429 }));
     await render();
     await typeIn("質問");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() => expect(q(".chat-error[role=alert]")).toBeTruthy());
     expect(q(".chat-error")?.textContent).toContain("rate-limiting");
     expect(button("Send")).toBeTruthy();
@@ -415,7 +460,7 @@ describe("Assistant chat on the study agent", () => {
       .mockResolvedValueOnce(sse(text("二つ目。"), stop));
     await render();
     await typeIn("最初");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() =>
       expect(q(".chat-message.assistant.done")).toBeTruthy(),
     );
@@ -424,7 +469,7 @@ describe("Assistant chat on the study agent", () => {
       provider: { ...provider, model: "other-model" },
     });
     await typeIn("次");
-    await press("Enter");
+    await sendKey();
     await vi.waitFor(() =>
       expect(all(".chat-message.assistant.done")).toHaveLength(2),
     );

@@ -15,6 +15,7 @@ import { PageTitle } from "../ui/shared";
 import { db, newNote } from "../core/db";
 import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
+import { FOLLOW_KEY, SEND_KEY, isSendKey } from "../ui/send-key";
 import { useChatFocus } from "../ai/useChatFocus";
 import { agentInstruction, definitions } from "../ai/agent";
 import type { Provider } from "../core/schema";
@@ -232,8 +233,8 @@ function Chat() {
   const open = (target: Target) => setViewing(target);
 
   const hint = busy
-    ? "Enter steers this answer · Alt+Enter queues a follow-up · Esc stops"
-    : "";
+    ? `${SEND_KEY} steers this answer · ${FOLLOW_KEY} queues a follow-up · Esc stops`
+    : `${SEND_KEY} sends · Enter starts a new line`;
   return (
     <section
       className={"panel chat" + (viewing ? " viewing" : "")}
@@ -403,7 +404,7 @@ function Chat() {
           value={draft}
           maxLength={8000}
           aria-label="Message"
-          aria-describedby={busy ? "chat-keys" : undefined}
+          aria-describedby="chat-keys"
           placeholder={
             busy
               ? "Steer this answer, or queue a follow-up…"
@@ -416,10 +417,14 @@ function Chat() {
               stop();
               return;
             }
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
-              return;
+            const follow =
+              busy &&
+              e.key === "Enter" &&
+              e.altKey &&
+              !e.nativeEvent.isComposing;
+            if (!follow && !isSendKey(e)) return;
             e.preventDefault();
-            if (busy && (e.altKey || e.metaKey || e.ctrlKey)) queue();
+            if (follow) queue();
             else send();
           }}
         />
@@ -429,7 +434,7 @@ function Chat() {
               type="submit"
               className="button quiet"
               disabled={!draft.trim()}
-              title="Correct the running answer at its next step (Enter)"
+              title={`Correct the running answer at its next step (${SEND_KEY})`}
             >
               <CornerDownRight size={15} aria-hidden="true" />
               Steer
@@ -438,7 +443,7 @@ function Chat() {
               type="button"
               className="button quiet"
               disabled={!draft.trim()}
-              title="Ask this after the current answer (Alt+Enter)"
+              title={`Ask this after the current answer (${FOLLOW_KEY})`}
               onClick={queue}
             >
               <ListPlus size={15} aria-hidden="true" />
@@ -459,7 +464,7 @@ function Chat() {
             type="submit"
             className="button primary chat-send"
             aria-label={ai.local ? "Ask" : "Send"}
-            title={ai.blocked || "Send (Enter)"}
+            title={ai.blocked || `Send (${SEND_KEY})`}
             disabled={!draft.trim() || !!ai.blocked}
           >
             <ArrowUp size={18} />
@@ -467,16 +472,13 @@ function Chat() {
         )}
       </form>
       <div className="chat-foot">
-        {busy ? (
-          <p id="chat-keys" className="small muted">
-            {hint}
+        <p id="chat-keys" className="small muted">
+          {hint}
+        </p>
+        {!busy && ai.blocked && (
+          <p role="status" className="small">
+            {ai.blocked}
           </p>
-        ) : (
-          ai.blocked && (
-            <p role="status" className="small">
-              {ai.blocked}
-            </p>
-          )
         )}
         <AiDestination
           ai={ai}

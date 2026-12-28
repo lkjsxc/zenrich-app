@@ -321,3 +321,34 @@ it("imports a card file into the chosen deck and reports skipped rows", async ()
     ]),
   );
 });
+
+it("adds a card with Ctrl+Enter from its text box, not with Enter", async () => {
+  await render();
+  await click(button("Write a card"));
+  const box = (name: string) =>
+    document.querySelector(
+      `dialog textarea[name=${name}]`,
+    ) as HTMLTextAreaElement;
+  box("front").value = "Why ask again?";
+  box("back").value = "Consent is ongoing.";
+  const press = async (init: KeyboardEventInit) => {
+    await act(async () => {
+      box("back").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }),
+      );
+    });
+    await settle();
+  };
+  await press({});
+  expect(await db.cards.count()).toBe(0);
+  await press({ ctrlKey: true });
+  expect(await db.cards.toArray()).toMatchObject([
+    { front: "Why ask again?", back: "Consent is ongoing." },
+  ]);
+  expect(document.querySelector("dialog")).toBeNull();
+});
