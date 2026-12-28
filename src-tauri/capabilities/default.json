@@ -15,6 +15,7 @@
     "allow-browser-layout",
     "allow-browser-download-read",
     "allow-browser-capture",
+    "allow-browser-volume",
     "allow-workspace-inset",
     "allow-study-attach",
     "allow-study-send",

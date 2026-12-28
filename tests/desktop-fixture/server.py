@@ -32,7 +32,7 @@ HTML = '''<!doctype html><meta charset=utf-8><title>Synthetic Study sign-in</tit
 (async () => {
 const commands = [
 ["browser_views",{}],["browser_open",{url:"https://www.nnn.ed.nico/home"}],
-["browser_action",{label:"university-study",action:"reload"}],["browser_download_read",{id:1}],["browser_capture",{label:"university-tab-1"}],
+["browser_action",{label:"university-study",action:"reload"}],["browser_download_read",{id:1}],["browser_capture",{label:"university-tab-1"}],["browser_volume",{volume:0}],
 ["study_attach",{label:"university-tab-1"}],["study_send",{message:{type:"inspect"}}],["study_take",{}],["study_detach",{}],
 ["desktop_collection_supported",{}],["desktop_collection_start",{token:"fixture",task:{kind:"discover",course:"42"}}],
 ["desktop_collection_status",{token:"fixture"}],["desktop_collection_stop",{token:"fixture"}],
@@ -76,6 +76,12 @@ new MutationObserver(() => {
   for (const f of document.getElementsByTagName("iframe"))
     if (!f.dataset.stuck) { f.dataset.stuck = "1"; f.addEventListener("load", () => {
       const v = f.contentDocument.getElementsByTagName("video")[0];
+      // A player that starts at a volume of its own; the student's must win.
+      if (v) {
+        v.volume = 0.9;
+        v.addEventListener("loadedmetadata", () => { v.volume = 0.8; });
+        v.addEventListener("timeupdate", () => { if (v.currentTime > 0.5) sessionStorage.volume = v.volume.toFixed(2); });
+      }
       if (!v || sessionStorage.stuck === "halted") return;
       const again = sessionStorage.stuck === "reload";
       sessionStorage.stuck = "reload";

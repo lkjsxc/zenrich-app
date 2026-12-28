@@ -57,6 +57,7 @@ fn main() {
         })
         .manage(browser::BrowserState::default())
         .manage(browser::study::StudyRunner::default())
+        .manage(browser::study::PageVolume::default())
         .manage(collection::CollectionState::default())
         .manage(collection::local_ai::LocalAi::default())
         .manage(collection::export::Export::default())
@@ -70,6 +71,7 @@ fn main() {
             browser::browser_layout,
             browser::browser_download_read,
             browser::browser_capture,
+            browser::study::browser_volume,
             browser::workspace_inset,
             browser::study::study_attach,
             browser::study::study_send,

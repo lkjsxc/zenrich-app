@@ -448,6 +448,9 @@ fn on_page_load(app: &AppHandle, label: &str, url: &Url, started: bool) {
             view.title = "Sign in".into();
         }
     });
+    if !started && study::runnable(url) {
+        study::page_loaded(app, label);
+    }
 }
 
 fn on_title(app: &AppHandle, label: &str, url: Option<Url>, title: &str) {

@@ -174,6 +174,15 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     if wait(main, "JSON.stringify(window.__seeded)")? != true {
         return Err("seed lecture failed".into());
     }
+    // The student's volume, set in Settings before any lesson is open.
+    main.eval("location.hash='#/settings'")
+        .map_err(|_| "open settings")?;
+    wait(
+        main,
+        "JSON.stringify((i=>{if(!i)return null;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'35');i.dispatchEvent(new Event('input',{bubbles:true}));return true})(document.querySelector('.settings-section .video-volume input')))",
+    )
+    .map_err(|e| format!("volume in Settings: {e}"))?;
+    thread::sleep(Duration::from_secs(1));
     main.eval(format!(
         "location.hash='#/browser';window.__TAURI_INTERNALS__.invoke('browser_open',{{url:'{origin}/courses/1/chapters/2'}})"
     ))
@@ -212,8 +221,10 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
         return Err(format!("study panel layout: viewport {beside} page {page}"));
     }
     screenshot("study-panel.png");
-    main.eval("document.querySelector('.browser-side[data-side=study] .study-start-button').click()")
-        .map_err(|_| "start run")?;
+    main.eval(
+        "document.querySelector('.browser-side[data-side=study] .study-start-button').click()",
+    )
+    .map_err(|_| "start run")?;
     // Pacing keeps 10 s between page actions: course page, chapter, video,
     // quiz, answer. Allow for all of them and the lecture preparation.
     let mut runs = Value::Null;
@@ -267,13 +278,14 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let seen = evaluate(
         &tab,
-        "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
+        "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,volume:sessionStorage.volume,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
     // No answer is checked twice by the page. The run above counts only a
     // 合格 result as completed; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
         || seen["stuck"] != "halted"
+        || seen["volume"] != "0.35"
         || seen["counts"] != format!("Submissions: {submissions}")
         || seen["watched"] != "視聴済み"
         || seen["path"] != "/courses/1/chapters/2"

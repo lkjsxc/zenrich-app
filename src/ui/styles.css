@@ -1496,6 +1496,35 @@ main#main:focus {
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
 }
+/* Volume of the lesson videos: above each Study page and in Settings. */
+.video-volume {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.video-volume input[type="range"] {
+  width: 88px;
+  min-height: 0;
+  height: 24px;
+  margin: 0 6px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--action);
+  cursor: pointer;
+}
+.settings-section .video-volume {
+  gap: 8px;
+  margin: 12px 0 0 -10px;
+}
+.settings-section .video-volume input[type="range"] {
+  flex: 0 1 280px;
+  min-width: 0;
+}
+.video-volume-value {
+  min-width: 5ch;
+  font-variant-numeric: tabular-nums;
+}
 .browser-address {
   display: flex;
   flex: 1;
@@ -5189,6 +5218,12 @@ button.cite {
     display: none;
   }
 }
+@container tile (max-width: 760px) {
+  /* The address needs the room: the speaker button stays, to mute. */
+  .browser-toolbar .video-volume input {
+    display: none;
+  }
+}
 @container tile (max-width: 600px) {
   /* The address takes its own line so it stays readable. */
   .browser-toolbar {
@@ -5207,7 +5242,11 @@ button.cite {
   }
 }
 @container tile (max-width: 460px) {
-  /* The toolbar keeps every tool on one row: Auto-study shows its icon. */
+  /* The toolbar keeps every tool on one row: Auto-study shows its icon,
+     and the volume is in Settings. */
+  .browser-toolbar .video-volume {
+    display: none;
+  }
   .browser-toolbar .auto-study {
     padding: 6px 10px;
   }

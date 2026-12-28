@@ -151,6 +151,8 @@ export type Settings = {
   /** Desktop: answer a Study run's short quizzes with AI (default on). */
   studyQuizzes?: boolean;
   speech?: { baseUrl: string; model: string };
+  /** Desktop: volume of ZEN Study videos, 0–1. Unset: as Study plays them. */
+  videoVolume?: { level: number; muted?: boolean };
   theme: "light" | "dark" | "system";
 };
 export type TranscriptionJob = {

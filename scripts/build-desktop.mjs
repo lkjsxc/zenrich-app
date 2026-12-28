@@ -9,15 +9,19 @@ for (const name of await readdir("dist", { recursive: true })) {
 for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"])
   await cp(file, `dist/${file}`);
 
-// The desktop app evaluates this in an isolated world of a university tab
-// (src-tauri/src/browser/study.rs embeds it); it is not a web asset.
+// The desktop app evaluates these in an isolated world of a university tab
+// (src-tauri/src/browser/study.rs embeds them); they are not web assets.
 await mkdir(".cache/desktop", { recursive: true });
-await build({
-  entryPoints: ["companion/tab-runner-entry.ts"],
-  bundle: true,
-  format: "iife",
-  minify: true,
-  outfile: ".cache/desktop/study-runner.js",
-  target: "es2022",
-  legalComments: "none",
-});
+for (const [entry, name] of [
+  ["tab-runner-entry", "study-runner"],
+  ["page-volume-entry", "page-volume"],
+])
+  await build({
+    entryPoints: [`companion/${entry}.ts`],
+    bundle: true,
+    format: "iife",
+    minify: true,
+    outfile: `.cache/desktop/${name}.js`,
+    target: "es2022",
+    legalComments: "none",
+  });

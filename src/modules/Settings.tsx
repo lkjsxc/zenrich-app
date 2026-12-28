@@ -6,6 +6,8 @@ import { Connections } from "../ui/Connections";
 import { SpeechSetup } from "../ui/AiSetup";
 import { AiRoutes, ROUTE_TARGETS } from "../ui/AiRoutes";
 import { LayoutSettings } from "../ui/LayoutSettings";
+import { VideoVolume } from "../ui/VideoVolume";
+import { isDesktop } from "../core/desktop-browser";
 import { updateSettings, resetWorkspaceData } from "../core/db";
 import { forgetAi } from "../ai/forget";
 import { exportWorkspace, importWorkspace } from "../core/portable";
@@ -58,6 +60,23 @@ export function Settings() {
             ))}
           </div>
         </section>
+        {isDesktop() && (
+          <section
+            className="panel settings-section"
+            aria-labelledby="set-volume"
+          >
+            <h2 id="set-volume">Video volume</h2>
+            <p className="muted">
+              Applies to every ZEN Study video and is kept when Zenrich
+              restarts. The same slider is above each Study page.
+            </p>
+            <VideoVolume showValue />
+            <p className="small muted settings-hint">
+              The volume control in Study&rsquo;s own player changes only the
+              video that is open.
+            </p>
+          </section>
+        )}
         <LayoutSettings />
         {settings.modules.includes("review") && <ReviewSettings />}
         <section

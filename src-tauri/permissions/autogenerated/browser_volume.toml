@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-volume"
+description = "Enables the browser_volume command without any pre-configured scope."
+commands.allow = ["browser_volume"]
+
+[[permission]]
+identifier = "deny-browser-volume"
+description = "Denies the browser_volume command without any pre-configured scope."
+commands.deny = ["browser_volume"]

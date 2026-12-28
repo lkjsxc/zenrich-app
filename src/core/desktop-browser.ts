@@ -122,6 +122,9 @@ export interface PageCapture {
 }
 export const browserCapture = (label: string) =>
   invoke<PageCapture>("browser_capture", { label });
+/** Volume of the videos in every Study tab, 0–1; null leaves them alone. */
+export const browserVolume = (volume: number | null) =>
+  invoke<void>("browser_volume", { volume });
 /** One shown tab and its tile's viewport, in CSS (logical) pixels. */
 export interface BrowserPlace {
   label: string;

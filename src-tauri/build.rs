@@ -10,6 +10,7 @@ fn main() {
             "browser_layout",
             "browser_download_read",
             "browser_capture",
+            "browser_volume",
             "workspace_inset",
             "study_attach",
             "study_send",

@@ -50,6 +50,7 @@ import { DownloadImport } from "./DownloadImport";
 import { SavePanel } from "./SavePanel";
 import { autoStudy, StudyPanel } from "./StudyPanel";
 import { TranscriptPanel } from "./TranscriptPanel";
+import { VideoVolume } from "./VideoVolume";
 import { haltDesktopRun, useDesktopStudy } from "../study/desktop";
 import { TabIcon } from "./BrowserTabs";
 import {
@@ -217,6 +218,7 @@ export function PageTile({
           >
             <AudioLines size={18} />
           </button>
+          {siteOf(shown.address) === "study" && <VideoVolume />}
           {siteOf(shown.address) === "study" && (
             <AutoStudyButton
               view={shown}

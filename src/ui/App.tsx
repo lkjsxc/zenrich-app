@@ -59,6 +59,7 @@ import {
 } from "./tiles-state";
 import { Workspace } from "./Tiles";
 import { useStrayDrops } from "./stray-drops";
+import { useVideoVolume } from "../core/video-volume";
 import { corePlaces, isPlace } from "./places";
 const watchDay = (changed: () => void) => {
   const timer = setInterval(changed, 15_000);
@@ -259,6 +260,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => applyTheme(settings.theme), [settings.theme]);
+  useVideoVolume(settings.videoVolume);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 7000);
