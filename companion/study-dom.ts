@@ -219,12 +219,20 @@ function lessonButtons(doc: Document) {
     ),
   ];
 }
+/**
+ * With a material enlarged, Study folds the list beside it to icons: a row
+ * keeps its title only as the button's aria-label, and shows no 視聴済み (from
+ * Study's own code, 2026-12-28). See StudyDOM.unfold.
+ */
+const lessonTitle = (button: HTMLElement) =>
+  normalized(button.innerText) ||
+  normalized(button.getAttribute("aria-label") ?? "");
 function matchesLessons(doc: Document, plan: LessonPlan) {
   const buttons = lessonButtons(doc);
   if (
     chapterPath(doc.location.pathname) !== plan.chapter ||
     buttons.length !== plan.labels.length ||
-    buttons.some((b, i) => normalized(b.innerText) !== plan.labels[i])
+    buttons.some((b, i) => lessonTitle(b) !== plan.labels[i])
   )
     throw new Error(
       "教材の一覧が変わったため、止めました。続けるには「Resume saved run」を押してください。",
@@ -233,7 +241,7 @@ function matchesLessons(doc: Document, plan: LessonPlan) {
 }
 export function lessons(doc = document): Lesson[] {
   return lessonButtons(doc).map((button, index) => {
-    const label = normalized(button.innerText);
+    const label = lessonTitle(button);
     const status = displayedText(
       button.closest("li") ?? button.parentElement,
     ).replace(label, "");
@@ -425,6 +433,14 @@ export class StudyDOM {
     return this.doc.querySelector<HTMLElement>(
       '[role="dialog"][aria-label="教材モーダル"]',
     );
+  }
+  /**
+   * The control that gives the material's window its normal width again, there
+   * only while the list beside it is folded and cannot tell what is finished.
+   */
+  foldedBy() {
+    const modal = this.scope();
+    return modal ? namedButton(modal, ["縮小する"]) : undefined;
   }
   open(plan: LessonPlan, index: number) {
     if (this.doc.location.pathname !== plan.chapter)

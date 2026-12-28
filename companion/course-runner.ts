@@ -526,6 +526,21 @@ export class CourseRunner {
             "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
           );
       };
+      /** Have Study show titles and 視聴済み in the list beside a material. */
+      const unfold = async () => {
+        const button = this.dom.foldedBy();
+        if (!button) return;
+        this.dom.submit(button);
+        const end = Date.now() + 10000;
+        while (this.dom.foldedBy()) {
+          if (Date.now() >= end)
+            throw new Error(
+              "教材の一覧が表示されないため、止めました。教材の「縮小する」を押してから「Resume saved run」を押してください。",
+            );
+          guard();
+          await delay(500, signal);
+        }
+      };
       /** The page is at the saved material's own address. */
       const atSaved = () =>
         !!c.materialUrl &&
@@ -597,6 +612,7 @@ export class CourseRunner {
       }
       if (c.reconciling) {
         const previousPhase = c.reconcilePhase ?? c.phase;
+        await unfold();
         const end = Date.now() + 30000;
         while (!lessons(this.dom.doc).length && Date.now() < end) {
           guard();
@@ -674,25 +690,26 @@ export class CourseRunner {
             c.phase = "submitting";
           }
         } else {
+          // A video whose end was not confirmed is like one still playing: the
+          // list says whether it is finished, else it plays on.
           let confirmedPrevious = -1;
           if (
-            [
-              "video-ended",
-              "passed",
-              "closing",
-              "advancing",
-              "opening-next",
-            ].includes(previousPhase)
+            ["passed", "closing", "advancing", "opening-next"].includes(
+              previousPhase,
+            )
           ) {
             const index = resolveIndex(c.index);
             if (index < 0 || (duplicateSaved && !c.materialUrl))
               throw new Error(
                 "前の教材がまだ完了になっていないため、止めました。ページで完了か合格を確かめてから「Resume saved run」を押してください。",
               );
-            if (!items[index].complete && !failed(c.materialUrl)) {
+            // Study confirmed a video before the run went past it. It stays
+            // finished wherever a replay was left (owner, 2026-12-28).
+            const watched = /\/movie\/\d+$/.test(c.materialUrl);
+            if (!items[index].complete && !failed(c.materialUrl) && !watched) {
               // Study's quiz list can omit the pass text. Inspect the saved
               // material's result without solving or submitting it again.
-              if (previousPhase === "video-ended" || !c.materialUrl)
+              if (!c.materialUrl)
                 throw new Error(
                   "前の教材がまだ完了になっていないため、止めました。ページで完了か合格を確かめてから「Resume saved run」を押してください。",
                 );
@@ -800,6 +817,11 @@ export class CourseRunner {
           throw new Error(
             "この章は今回の自動学習の対象ではないため、止めました。「Start over from another material」で始め直してください。",
           );
+        if (
+          !c.labels.length ||
+          ["video-ended", "passed", "closing", "advancing"].includes(c.phase)
+        )
+          await unfold();
         // A page that was just loaded shows its list a moment later.
         if (!this.dom.scope()) {
           const end = Date.now() + 30000;
@@ -990,6 +1012,7 @@ export class CourseRunner {
             ) {
               guard();
               await delay(1000, signal);
+              await unfold();
             }
             if (
               !lessons(this.dom.doc)[c.index]?.complete ||
