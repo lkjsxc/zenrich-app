@@ -488,56 +488,74 @@ export async function runCollection(
                     "This viewer links back to itself. Import its complete PDF or Office file manually.",
                   );
                 const childPrefix = item.id + "-a";
-                const currentIds = new Set(
+                const retainedIds = new Set(
                   extracted.assets.map((_, a) => childPrefix + a),
                 );
                 const oldChildren = new Map<string, ArchiveItem>();
+                const extraRows = new Map<string, number>();
+                const directId = (id: string) => {
+                  const next = id.indexOf("-a", childPrefix.length);
+                  return next === -1 ? id : id.slice(0, next);
+                };
                 archive.items = archive.items.filter((child) => {
                   const { id } = child;
                   if (!id.startsWith(childPrefix)) return true;
-                  const next = id.indexOf("-a", childPrefix.length);
-                  if (next !== -1) return currentIds.has(id.slice(0, next));
-                  if (!currentIds.has(id)) return false;
-                  // Match the first saved child even if an ID occurs twice.
-                  if (!oldChildren.has(id)) oldChildren.set(id, child);
+                  const key = directId(id);
+                  if (!retainedIds.has(key)) return false;
+                  // Match the first direct child. Count duplicates and descendants separately.
+                  if (id === key && !oldChildren.has(id))
+                    oldChildren.set(id, child);
+                  else extraRows.set(key, (extraRows.get(key) ?? 0) + 1);
                   return true;
                 });
-                for (const [a, url] of extracted.assets.entries()) {
-                  const childId = `${item.id}-a${a}`;
-                  const sourceIdentity = await documentSourceIdentity(url);
-                  sourceCache.set(childId, Promise.resolve(url));
-                  if (archive.items.length >= 10000)
-                    throw new Error(
-                      "The collection exceeds 10,000 sources. Collect fewer chapters.",
-                    );
-                  const oldChild = oldChildren.get(childId);
-                  if (oldChild?.sourceIdentity === sourceIdentity) continue;
-                  if (oldChild)
+                const originalLength = archive.items.length;
+                let removed = 0;
+                try {
+                  for (const [a, url] of extracted.assets.entries()) {
+                    const childId = `${item.id}-a${a}`;
+                    const sourceIdentity = await documentSourceIdentity(url);
+                    sourceCache.set(childId, Promise.resolve(url));
+                    if (archive.items.length - removed >= 10000)
+                      throw new Error(
+                        "The collection exceeds 10,000 sources. Collect fewer chapters.",
+                      );
+                    const oldChild = oldChildren.get(childId);
+                    if (oldChild?.sourceIdentity === sourceIdentity) continue;
+                    if (oldChild) {
+                      retainedIds.delete(childId);
+                      removed += 1 + (extraRows.get(childId) ?? 0);
+                    }
+                    archive.items.push({
+                      ...item,
+                      id: childId,
+                      kind: "document",
+                      materialId: `${item.materialId}-a${a}`,
+                      title: `${item.title} · Attachment`,
+                      heading: undefined,
+                      format: fileFormat(url),
+                      order: item.order + (a + 1) / 100,
+                      sourceUrl: privateSource(
+                        url,
+                        item.courseId,
+                        item.chapterId,
+                      ),
+                      sourceIdentity,
+                      status: "pending",
+                      text: "",
+                      files: [],
+                      noteId: crypto.randomUUID(),
+                      warning: undefined,
+                    });
+                  }
+                } finally {
+                  // Save partial progress on errors. Appended rows reuse the old IDs.
+                  if (removed)
                     archive.items = archive.items.filter(
-                      (i) =>
-                        i.id !== childId && !i.id.startsWith(childId + "-a"),
+                      (child, index) =>
+                        index >= originalLength ||
+                        !child.id.startsWith(childPrefix) ||
+                        retainedIds.has(directId(child.id)),
                     );
-                  archive.items.push({
-                    ...item,
-                    id: childId,
-                    kind: "document",
-                    materialId: `${item.materialId}-a${a}`,
-                    title: `${item.title} · Attachment`,
-                    heading: undefined,
-                    format: fileFormat(url),
-                    order: item.order + (a + 1) / 100,
-                    sourceUrl: privateSource(
-                      url,
-                      item.courseId,
-                      item.chapterId,
-                    ),
-                    sourceIdentity,
-                    status: "pending",
-                    text: "",
-                    files: [],
-                    noteId: crypto.randomUUID(),
-                    warning: undefined,
-                  });
                 }
                 if (!item.text)
                   item.text = `This material contains ${extracted.assets.length} attached document(s), collected separately in full.`;

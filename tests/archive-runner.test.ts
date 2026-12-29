@@ -547,6 +547,59 @@ it("uses the first saved attachment for duplicate IDs and appends replacements i
     "collection-page-a2",
   ]);
 });
+it("checkpoints completed replacements when a later attachment identity fails", async () => {
+  const archive = sample();
+  const page = {
+    ...archive.items[0],
+    id: "page",
+    kind: "document" as const,
+    sourceUrl: "https://www.nnn.ed.nico/page",
+  };
+  const saved = { ...page, selected: false, status: "done" as const };
+  archive.items = [
+    page,
+    { ...saved, id: "page-a0-a2" },
+    { ...saved, id: "page-a1", noteId: "keep" },
+    { ...saved, id: "page-a0", noteId: "old" },
+    { ...saved, id: "page-a1-a0" },
+    { ...saved, id: "page-a0", noteId: "duplicate" },
+  ];
+  await db.courseArchives.add(archive);
+  vi.stubGlobal(
+    "fetch",
+    async () =>
+      new Response('<iframe src="/one"></iframe><iframe src="/two"></iframe>', {
+        headers: { "Content-Type": "text/html" },
+      }),
+  );
+  vi.stubGlobal("crypto", {
+    randomUUID: () => "00000000-0000-4000-a000-000000000001",
+    subtle: {
+      digest: vi
+        .fn()
+        .mockResolvedValueOnce(new ArrayBuffer(32))
+        .mockRejectedValueOnce(new Error("Local identity failure")),
+    },
+  });
+  const now = vi.spyOn(Date, "now").mockReturnValue(123);
+  try {
+    await runCollection(archive.id);
+  } finally {
+    now.mockRestore();
+  }
+  const { items } = (await db.courseArchives.get(archive.id))!;
+  expect(items).toMatchObject([
+    { id: "page", status: "error", error: "Local identity failure" },
+    { id: "page-a1", noteId: "keep" },
+    { id: "page-a1-a0" },
+    {
+      id: "page-a0",
+      status: "pending",
+      sourceIdentity: "0".repeat(64),
+      noteId: "00000000-0000-4000-a000-000000000001",
+    },
+  ]);
+});
 it("stops nested HTML cycles instead of saving a misleading complete source", async () => {
   const archive = sample();
   archive.items = [
