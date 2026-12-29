@@ -104,6 +104,40 @@ describe("material titles", () => {
     expect(retitleMaterials(a)).toEqual([]);
   });
 
+  it("recounts duplicate siblings by exact parent and type on each save", () => {
+    const a = archive([
+      item("L-ref01-a0", "old", { noteId: "nested" }),
+      item("L-ref01", "L", { noteId: "ref" }),
+      item("L-ref0", "L"),
+      item("L-ref0", "L"),
+      item("L-a0", "L"),
+      item("l-ref0", "l"),
+      item("L-Ref2", "unchanged"),
+    ]);
+    expect(retitleMaterials(a).map((change) => change.noteId)).toEqual([
+      "ref",
+      "nested",
+    ]);
+    expect(a.items.map((i) => i.title)).toEqual([
+      "L · Lecture materials 2 of 3 · Attachment",
+      "L · Lecture materials 2 of 3",
+      "L · Lecture materials 1 of 3",
+      "L · Lecture materials 1 of 3",
+      "L · Attachment",
+      "l · Lecture materials",
+      "unchanged",
+    ]);
+
+    a.items.push(item("L-ref01-a1", "old"));
+    expect(retitleMaterials(a)).toEqual([
+      {
+        noteId: "nested",
+        from: "L · Lecture materials 2 of 3 · Attachment",
+        to: "L · Lecture materials 2 of 3 · Attachment 1 of 2",
+      },
+    ]);
+  });
+
   it("names nested attachments under their parent and reads kinds from formats and addresses", () => {
     const a = archive([
       item("L", "Lecture"),

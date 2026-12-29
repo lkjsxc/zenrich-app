@@ -64,18 +64,27 @@ export function documentHeading(html: string) {
   return "";
 }
 
-const siblings = (items: ArchiveItem[], parent: string, pattern: RegExp) =>
-  items.filter((i) => {
-    const m = i.id.match(pattern);
-    return m && m[1] === parent;
-  }).length;
+function countSibling(
+  counts: Map<string, number>,
+  match: RegExpMatchArray | null,
+) {
+  if (match) counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+}
+
 const position = (index: number, count: number) =>
   count > 1 ? ` ${index + 1} of ${count}` : "";
 
 /** Recompute reference and attachment titles in place; returns changed Library note titles. */
 export function retitleMaterials(archive: CourseArchive): TitleChange[] {
   const changes: TitleChange[] = [];
-  const byId = new Map(archive.items.map((i) => [i.id, i]));
+  const byId = new Map<string, ArchiveItem>();
+  const referenceCounts = new Map<string, number>();
+  const attachmentCounts = new Map<string, number>();
+  for (const item of archive.items) {
+    byId.set(item.id, item);
+    countSibling(referenceCounts, item.id.match(REFERENCE));
+    countSibling(attachmentCounts, item.id.match(ATTACHMENT));
+  }
   // Parents first: their IDs are prefixes of their children's.
   const ordered = [...archive.items].sort((a, b) => a.id.length - b.id.length);
   for (const item of ordered) {
@@ -84,7 +93,7 @@ export function retitleMaterials(archive: CourseArchive): TitleChange[] {
     const attachment = item.id.match(ATTACHMENT);
     if (reference) {
       const lecture = byId.get(reference[1]);
-      const count = siblings(archive.items, reference[1], REFERENCE);
+      const count = referenceCounts.get(reference[1])!;
       const prefix = lecture?.title ?? item.title.split(" · ")[0];
       // A heading that only repeats the lecture name says nothing new.
       const heading =
@@ -94,7 +103,7 @@ export function retitleMaterials(archive: CourseArchive): TitleChange[] {
       title = `${prefix} · ${label}`;
     } else if (attachment) {
       const parent = byId.get(attachment[1]);
-      const count = siblings(archive.items, attachment[1], ATTACHMENT);
+      const count = attachmentCounts.get(attachment[1])!;
       const kind =
         materialKind(item.format) ||
         materialKind(item.files[0]) ||
