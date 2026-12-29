@@ -26,12 +26,15 @@ import native_host  # noqa: E402
 
 
 class FixtureAI(local_ai.LocalAI):
-    def info(self):
+    def info(self, model=local_ai.DEFAULT):
+        if model != local_ai.DEFAULT:
+            raise ValueError('Unexpected fixture model.')
         return dict(self.status('ready', local_ai.MODEL, local_ai.MODEL.size), vision=True)
 
-    def run(self, state, request=None, vision=False):
+    def run(self, state, request=None, vision=False, model=local_ai.DEFAULT):
+        status = self.info(model)
         if request is None:
-            return self.info()
+            return status
         if os.environ.get('ZENRICH_FIXTURE_AI') == 'fail':
             raise ValueError('The fixture model failed.')
         if not request.get('schema'):
