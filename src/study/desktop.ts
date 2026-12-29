@@ -1,6 +1,7 @@
 import { logQuiz } from "./quiz-log";
 import { useSyncExternalStore } from "react";
 import { db, getSettings, updateSettings } from "../core/db";
+import { changeSignal, desktopChanges } from "../core/desktop-changes";
 import { browserViews } from "../core/desktop-browser";
 import {
   desktopTask,
@@ -147,8 +148,10 @@ export function useDesktopStudy() {
 }
 export const desktopStudyState = () => state;
 
+// Inspect and the preceding run's final save can reach the bridge together.
+let bridge: Promise<typeof import("@tauri-apps/api/core")> | undefined;
 async function invoke<T>(command: string, args?: Record<string, unknown>) {
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await (bridge ??= import("@tauri-apps/api/core"));
   return invoke<T>(command, args);
 }
 const attach = (label: string) => invoke<PageInfo>("study_attach", { label });
@@ -164,7 +167,6 @@ const tabId = (label: string) => {
 };
 const message = (e: unknown, fallback: string) =>
   typeof e === "string" ? e : e instanceof Error ? e.message : fallback;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A run left running by an earlier app session cannot still be driven. */
 let recovered: Promise<void> | undefined;
@@ -308,10 +310,16 @@ let generation = 0;
  */
 async function idle() {
   const deadline = Date.now() + 10000;
-  while ((await send<PageInfo>({ type: "inspect" })).running) {
-    if (Date.now() > deadline)
-      throw new Error("Study is still finishing in this page. Try again.");
-    await sleep(250);
+  const changes = changeSignal();
+  listeners.add(changes.notify);
+  try {
+    while ((await send<PageInfo>({ type: "inspect" })).running) {
+      if (Date.now() >= deadline)
+        throw new Error("Study is still finishing in this page. Try again.");
+      await changes.wait(deadline - Date.now());
+    }
+  } finally {
+    listeners.delete(changes.notify);
   }
 }
 
@@ -684,37 +692,45 @@ async function reattach(label: string, runId: string) {
     return false;
   }
   const deadline = Date.now() + RELOAD_MS;
-  while (state.active && Date.now() < deadline) {
-    const tab = (await browserViews().catch(() => undefined))?.tabs.find(
-      (t) => t.label === label,
-    );
-    if (!tab) {
-      await cancel(
-        "ZEN Studyのタブが閉じられたため、止めました。コースを開いて「Resume saved run」を押してください。",
+  const current = () =>
+    state.active && state.record?.id === runId && state.label === label;
+  const changes = await desktopChanges("study-page-loaded", label);
+  try {
+    while (current() && Date.now() < deadline) {
+      const tab = (await browserViews().catch(() => undefined))?.tabs.find(
+        (t) => t.label === label,
       );
-      return false;
-    }
-    if (!tab.loading) {
-      const page = await attach(label).catch(() => undefined);
-      if (page && arrivedAt(record.checkpoint.target, page.path)) {
-        patch({ page });
-        await send({
-          type: "start",
-          record: pageRecord(record),
-          reconcile: false,
-        });
-        return true;
-      }
-      if (page && coursePath(page.path) !== record.plan.course) {
+      if (!tab) {
         await cancel(
-          "別のコースに移動したため、止めました。元のコースを開いて「Resume saved run」を押してください。",
+          "ZEN Studyのタブが閉じられたため、止めました。コースを開いて「Resume saved run」を押してください。",
         );
         return false;
       }
+      if (!tab.loading) {
+        const page = await attach(label).catch(() => undefined);
+        if (!current()) return false;
+        if (page && arrivedAt(record.checkpoint.target, page.path)) {
+          patch({ page });
+          await send({
+            type: "start",
+            record: pageRecord(record),
+            reconcile: false,
+          });
+          return true;
+        }
+        if (page && coursePath(page.path) !== record.plan.course) {
+          await cancel(
+            "別のコースに移動したため、止めました。元のコースを開いて「Resume saved run」を押してください。",
+          );
+          return false;
+        }
+      }
+      await changes.wait();
     }
-    await sleep(500);
+  } finally {
+    changes.stop?.();
   }
-  if (state.active)
+  if (current())
     await cancel(
       "続きの章が1分待っても開きませんでした。ログイン画面が出ていればログインしてから「Resume saved run」を押してください。",
     );

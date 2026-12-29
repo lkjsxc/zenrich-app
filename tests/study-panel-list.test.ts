@@ -152,3 +152,15 @@ it("still leaves out a submitted report whose status is inside its button", () =
     "第２回レポート 未提出",
   ]);
 });
+
+it("checks a changed side list before closing the open material", async () => {
+  document.body.innerHTML = materials(["第１回 新章", ""]) + modal;
+  const close = vi.fn(() =>
+    document.querySelector('[role="dialog"]')!.remove(),
+  );
+  document.querySelector<HTMLElement>('[role="dialog"] button')!.onclick =
+    close;
+  await pressStart();
+  expect(await db.studyRuns.toArray()).toEqual([]);
+  expect(close).not.toHaveBeenCalled();
+});

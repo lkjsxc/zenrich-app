@@ -1,3 +1,4 @@
+import { desktopChanges } from "../core/desktop-changes";
 import { db } from "../core/db";
 import type { DesktopTask } from "./desktop-runtime";
 import { isDesktop } from "../core/desktop-browser";
@@ -74,7 +75,9 @@ export async function desktopTask(
     if (started) void stopDesktopCollection().catch(() => {});
   };
   signal?.addEventListener("abort", abort, { once: true });
+  const changes = await desktopChanges("collection-changed");
   try {
+    signal?.throwIfAborted();
     await invoke("desktop_collection_start", { token, task });
     started = true;
     if (signal?.aborted) abort();
@@ -87,9 +90,10 @@ export async function desktopTask(
         if (status.error) throw new Error(status.error);
         return status.archiveId;
       }
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await changes.wait();
     }
   } finally {
+    changes.stop?.();
     signal?.removeEventListener("abort", abort);
     active = undefined;
     for (const idle of idleListeners) idle();

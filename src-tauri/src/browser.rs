@@ -450,6 +450,7 @@ fn on_page_load(app: &AppHandle, label: &str, url: &Url, started: bool) {
     });
     if !started && study::runnable(url) {
         study::page_loaded(app, label);
+        let _ = tauri::Emitter::emit_to(app, "main", "study-page-loaded", label);
     }
 }
 

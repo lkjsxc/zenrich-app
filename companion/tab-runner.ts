@@ -145,7 +145,7 @@ export function createTabRunner(doc: Document = document) {
      * heartbeat also lets pause, navigation and closed-tab checks through
      * the native world's shared evaluation lock. */
     async next() {
-      if (runner.running && !outbox.length)
+      if (!outbox.length)
         await new Promise<void>((resolve) => {
           const wake = () => {
             clearTimeout(timer);

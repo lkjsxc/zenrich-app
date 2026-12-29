@@ -18,6 +18,8 @@ fn modify(app: &AppHandle, token: &str, f: impl FnOnce(&mut Status)) {
     if let Ok(mut s) = app.state::<CollectionState>().0.lock() {
         if s.token == token {
             f(&mut s);
+            drop(s);
+            let _ = tauri::Emitter::emit_to(app, "main", "collection-changed", ());
         }
     }
 }

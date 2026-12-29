@@ -35,6 +35,7 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
     connected = false,
     workspaceConnected = false;
   let port: chrome.runtime.Port | undefined;
+  const waiting = new Set<() => void>();
   const render = (r: RunRecord, running: boolean = runner.running) => {
     saved = r;
     const c = r.checkpoint,
@@ -109,6 +110,7 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
     port = channel;
     const readiness = (ready: boolean) => {
       workspaceConnected = ready;
+      if (ready) for (const wake of waiting) wake();
       connection.textContent = `Page v${STUDY_VERSION} · extension v${STUDY_VERSION} · ${ready ? "background processing ready" : "Background processing starts when you choose Start or Resume."}`;
       if (saved) render(saved);
       else start.disabled = !connected;
@@ -122,18 +124,17 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
       if (port !== channel) return;
       connected = false;
       workspaceConnected = false;
+      for (const wake of waiting) wake();
       const wasRunning = runner.running;
       if (wasRunning) runner.pause("Reconnecting to Study processing…");
       connection.textContent = `v${STUDY_VERSION} · ${wasRunning ? "reconnecting…" : "ready; connects when you start or resume"}`;
       start.disabled = wasRunning;
       resume.disabled = wasRunning || !saved || saved.status === "done";
       if (wasRunning)
-        setTimeout(() => {
-          void connect().catch((e) => {
-            connection.textContent = String(e);
-            start.disabled = false;
-          });
-        }, 1000);
+        void connect().catch((e) => {
+          connection.textContent = String(e);
+          start.disabled = false;
+        });
     });
     const hello = await rpc.call("hello", { version: STUDY_VERSION });
     connected = true;
@@ -151,9 +152,16 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
     if (workspaceConnected || fixture) return;
     status.textContent = "Preparing background Study processing…";
     await chrome.runtime.sendMessage({ type: "zenrich.prepare-study" });
-    const until = Date.now() + 20000;
-    while (!workspaceConnected && Date.now() < until)
-      await new Promise((resolve) => setTimeout(resolve, 200));
+    if (connected && !workspaceConnected)
+      await new Promise<void>((resolve) => {
+        function wake() {
+          clearTimeout(timer);
+          waiting.delete(wake);
+          resolve();
+        }
+        const timer = setTimeout(wake, 20000);
+        waiting.add(wake);
+      });
     if (!workspaceConnected)
       throw new Error(
         "Background Study processing could not connect. Open Zenrich and check Settings, then retry.",
@@ -166,13 +174,13 @@ export function mountStudyPanel(shadow: ShadowRoot, fixture = false) {
       const chapter = chapterPath(location.pathname),
         course = coursePath(location.pathname);
       if (!chapter || !course) throw new Error("Open a chapter first.");
-      if (dom.scope()) {
+      if (dom.scope() && !lessons().length) {
         dom.close();
         const end = Date.now() + 15000;
-        while (dom.scope() && Date.now() < end)
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        if (!select.options.length) refresh();
+        const signal = new AbortController().signal;
+        while (dom.scope() && Date.now() < end) await dom.changed(signal);
       }
+      if (!select.options.length) refresh();
       // Study can open another chapter without reloading the page. A number
       // chosen from the old list must not select a material in the new one.
       if (select.options.length && listed !== currentList()) {

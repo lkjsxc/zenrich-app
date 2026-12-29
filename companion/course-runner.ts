@@ -191,6 +191,8 @@ export class CourseRunner {
               return `動画のプレーヤーが${clock(time)}付近で何度も作り直されました。`;
           } else if (waited >= LOADING_MS)
             return "動画を読み込めませんでした。";
+          else if (video.ended || video.error)
+            await this.dom.changed(signal);
           continue;
         }
         if (video.ended) return;
