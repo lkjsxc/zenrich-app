@@ -12,6 +12,7 @@ export type Route =
   | "collect"
   | "study"
   | "toolkit"
+  | "guide"
   | "settings";
 export type AppContextType = {
   notes: Note[];

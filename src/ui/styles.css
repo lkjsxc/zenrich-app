@@ -4891,6 +4891,240 @@ button.cite {
   cursor: pointer;
 }
 
+/* Guide */
+.guide {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 68ch);
+  gap: 48px;
+  align-items: start;
+}
+.guide-side {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+}
+.guide-side nav,
+.guide-search {
+  width: 100%;
+}
+.guide-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--control-line);
+  border-radius: 8px;
+}
+.guide-search input {
+  min-width: 0;
+  width: 100%;
+  padding: 9px 0;
+  background: none;
+  border: 0;
+}
+.guide-search:focus-within {
+  border-color: var(--action);
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.guide-search input:focus {
+  outline: none;
+}
+.guide-pick {
+  display: none;
+}
+.guide-side ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.guide-side nav button {
+  width: 100%;
+  padding: 8px 10px;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 7px;
+  font-size: 14px;
+  text-align: start;
+}
+.guide-side nav button:hover {
+  color: var(--ink);
+}
+.guide-side nav button[aria-current] {
+  color: var(--ink);
+  background: var(--selection);
+  font-weight: 600;
+}
+.guide article {
+  min-width: 0;
+  outline: 0;
+  line-height: 1.75;
+}
+.guide article h1 {
+  margin: 0;
+}
+.guide article .guide-lede {
+  margin: 6px 0 24px;
+  color: var(--muted);
+}
+.guide article h2 {
+  margin: 40px 0 10px;
+  font-size: 1.25rem;
+}
+.guide article h3 {
+  margin: 28px 0 6px;
+  font-size: 1rem;
+}
+.guide article p,
+.guide article ul,
+.guide article ol {
+  margin: 0 0 14px;
+}
+.guide article li {
+  margin: 4px 0;
+}
+.guide kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--control-line);
+  border-radius: 5px;
+  font: 0.86em/1.5 var(--mono, ui-monospace, monospace);
+  white-space: nowrap;
+}
+.guide-link {
+  display: inline;
+  padding: 0;
+  color: var(--action);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.guide-table {
+  margin: 0 0 18px;
+  overflow-x: auto;
+}
+.guide-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.guide-table th,
+.guide-table td {
+  padding: 8px 16px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.guide article .guide-split {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin: 0 0 28px;
+  padding: 0;
+  list-style: none;
+}
+.guide-split li {
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.guide-split svg {
+  display: block;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.guide-split .win {
+  fill: var(--line);
+  stroke: var(--control-line);
+}
+.guide-split .tab,
+.guide-split .body {
+  fill: var(--surface);
+}
+.guide-split .held {
+  fill: var(--action);
+}
+.guide-split .gone {
+  opacity: 0.35;
+}
+.guide-split .drop {
+  fill: var(--action);
+  opacity: 0.22;
+}
+.guide-split .new {
+  stroke: var(--action);
+}
+.guide-split .hand {
+  fill: var(--ink);
+  stroke: var(--surface);
+}
+.guide article .guide-results {
+  padding: 0;
+  list-style: none;
+}
+.guide-results button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 12px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+}
+.guide-results span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.guide-turn {
+  display: flex;
+  gap: 12px;
+  margin-top: 48px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.guide-turn button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--action);
+  background: none;
+  border: 0;
+}
+.guide-turn .next {
+  margin-inline-start: auto;
+}
+@container tile (max-width: 760px) {
+  .guide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .guide-side {
+    position: static;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    width: 100%;
+    gap: 12px;
+  }
+  .guide-search {
+    grid-column: 1 / -1;
+  }
+  .guide-side nav {
+    display: none;
+  }
+  .guide-pick {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
 /* 6. Responsive --------------------------------------------------------
    The window's width sets the shell (sidebar, drawer, touch sizes). A tile's
    width sets its content: a half-width tile lays out like a narrow window.

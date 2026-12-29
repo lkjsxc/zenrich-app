@@ -98,7 +98,7 @@ describe("where each AI feature runs", () => {
       "Your question and the pages you choose",
     );
     expect(study.issue).toBe(
-      "Study answers only with AI on this computer or a free connection, so runs stop at each quiz.",
+      "Study answers only with AI on this computer or a free connection, so it guesses each quiz without reading the lecture.",
     );
     expect(routeLabel(cards.route)).toBe("example.org · study-model");
     expect(routeSummary(rows)).toBe(

@@ -148,7 +148,7 @@ export function featureRoutes(input: RouteInput): FeatureRoute[] {
       issue: studyOff
         ? ""
         : studyRoute.kind !== "none" && notFree
-          ? "Study answers only with AI on this computer or a free connection, so runs stop at each quiz."
+          ? "Study answers only with AI on this computer or a free connection, so it guesses each quiz without reading the lecture."
           : issueFor(studyRoute, input),
       note: studyOff
         ? "Turned off in Study: runs stop before each quiz."

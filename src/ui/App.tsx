@@ -2,6 +2,7 @@ import { Message } from "./shared";
 import { useState, useEffect, useRef, useSyncExternalStore } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import {
+  BookOpenText,
   Home,
   Settings2,
   PanelsTopLeft,
@@ -26,6 +27,7 @@ import { Review } from "../modules/Review";
 import { Assistant } from "../modules/Assistant";
 import { Lectures } from "../modules/Lectures";
 import { Settings } from "../modules/Settings";
+import { Guide } from "../modules/Guide";
 import { Toolkit } from "../modules/Toolkit";
 import { Archive } from "../modules/Archive";
 import { ArchiveBrowse } from "../modules/ArchiveBrowse";
@@ -90,6 +92,7 @@ const routes: Route[] = [
   "archive",
   "collect",
   "toolkit",
+  "guide",
   "settings",
 ];
 function applyTheme(theme: "light" | "dark" | "system") {
@@ -348,6 +351,8 @@ export function App() {
       <Lectures />
     ) : place === "study" ? (
       <Study />
+    ) : place === "guide" ? (
+      <Guide />
     ) : place === "toolkit" ? (
       <Toolkit />
     ) : (
@@ -528,6 +533,14 @@ export function App() {
             >
               <PanelsTopLeft size={19} aria-hidden="true" />
               <span className="nav-label">Customize tools</span>
+            </button>
+            <button
+              className={"nav-item " + (route === "guide" ? "active" : "")}
+              onClick={() => go("guide")}
+              title={railed ? "Guide" : undefined}
+            >
+              <BookOpenText size={19} aria-hidden="true" />
+              <span className="nav-label">Guide</span>
             </button>
             <button
               className={"nav-item " + (route === "settings" ? "active" : "")}

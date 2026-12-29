@@ -1,5 +1,6 @@
 import {
   Archive as ArchiveIcon,
+  BookOpenText,
   FolderDown,
   Home,
   PanelsTopLeft,
@@ -23,6 +24,7 @@ export const places: Place[] = [
   "archive",
   "collect",
   "toolkit",
+  "guide",
   "settings",
 ];
 
@@ -41,6 +43,7 @@ export const placeNames: Record<Place, string> = {
   archive: "Archive",
   collect: "Collect courses",
   toolkit: "Customize tools",
+  guide: "Guide",
   settings: "Settings",
 };
 
@@ -49,6 +52,7 @@ const fixed: Partial<Record<Place, LucideIcon>> = {
   archive: ArchiveIcon,
   collect: FolderDown,
   toolkit: PanelsTopLeft,
+  guide: BookOpenText,
   settings: Settings2,
 };
 
@@ -62,5 +66,6 @@ export const corePlaces: Place[] = [
   "archive",
   "collect",
   "toolkit",
+  "guide",
   "settings",
 ];
