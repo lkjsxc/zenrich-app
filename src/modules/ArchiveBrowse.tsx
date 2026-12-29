@@ -342,7 +342,7 @@ export function ArchiveBrowse() {
                         void run(
                           () =>
                             db.tasks.update(t.id, { archivedAt: undefined }),
-                          "Task restored to Planner.",
+                          "Task restored.",
                         )
                       }
                     >

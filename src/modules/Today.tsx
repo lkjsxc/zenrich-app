@@ -206,14 +206,16 @@ export function Today() {
         </button>
       )}
       <div className="overview-grid">
-        {enabled("planner") && (
+        {(enabled("planner") || upcoming.length > 0) && (
           <section className="panel">
             <div className="panel-heading">
-              <h2>Next up</h2>
-              <button className="text-link" onClick={() => go("planner")}>
-                Planner
-                <ArrowRight size={15} />
-              </button>
+              <h2>{enabled("planner") ? "Next up" : "Deadlines"}</h2>
+              {enabled("planner") && (
+                <button className="text-link" onClick={() => go("planner")}>
+                  Planner
+                  <ArrowRight size={15} />
+                </button>
+              )}
             </div>
             {upcoming.length ? (
               upcoming.map((t) => <TaskRow key={t.id} task={t} />)
@@ -226,10 +228,12 @@ export function Today() {
                 <p>Add a task or sync deadlines from Study.</p>
               </div>
             )}
-            <button className="text-link" onClick={() => setAdding(true)}>
-              <Plus size={16} />
-              Add task
-            </button>
+            {enabled("planner") && (
+              <button className="text-link" onClick={() => setAdding(true)}>
+                <Plus size={16} />
+                Add task
+              </button>
+            )}
           </section>
         )}
         {enabled("library") && (

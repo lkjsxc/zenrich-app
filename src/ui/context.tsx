@@ -8,7 +8,6 @@ export type Route =
   | "review"
   | "assistant"
   | "lectures"
-  | "focus"
   | "archive"
   | "collect"
   | "study"

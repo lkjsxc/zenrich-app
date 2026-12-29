@@ -155,7 +155,7 @@ it("arranges open tabs by preset: pages left, tools right", () => {
   expect(shape(arrange(root, "side").layout)).toEqual({
     row: ["page:1 [page:2]", "[today] library"],
   });
-  const study = arrange(root, "study", "page:2", (v) => v !== "planner");
+  const study = arrange(root, "study", "page:2", (v) => v !== "assistant");
   expect(shape(study.layout)).toEqual({
     row: ["page:1 [page:2]", "[library] today"],
   });

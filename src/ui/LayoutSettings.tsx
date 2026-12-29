@@ -53,7 +53,7 @@ const presets: { id: Preset; name: string; detail: string }[] = [
   {
     id: "study",
     name: "Study day",
-    detail: "A page, Library and Planner",
+    detail: "A page, Library and AI assistant",
   },
 ];
 

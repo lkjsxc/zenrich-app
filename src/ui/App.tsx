@@ -27,7 +27,6 @@ import { Assistant } from "../modules/Assistant";
 import { Lectures } from "../modules/Lectures";
 import { Settings } from "../modules/Settings";
 import { Toolkit } from "../modules/Toolkit";
-import { Focus } from "../modules/Focus";
 import { Archive } from "../modules/Archive";
 import { ArchiveBrowse } from "../modules/ArchiveBrowse";
 import { StudySyncController } from "../modules/StudySyncStatus";
@@ -56,6 +55,7 @@ import {
   navigate,
   showBrowser,
   useTiles,
+  closeHidden,
 } from "./tiles-state";
 import { Workspace } from "./Tiles";
 import { useStrayDrops } from "./stray-drops";
@@ -66,7 +66,7 @@ const watchDay = (changed: () => void) => {
   return () => clearInterval(timer);
 };
 const currentDay = () => `${localDate()} ${taskToday({ id: "zenstudy:" })}`;
-const toolRoutes = ["collect", "assistant", "lectures", "focus"];
+const toolRoutes = ["collect", "assistant", "lectures"];
 const RAIL_KEY = "zenrich-sidebar";
 /** A saved choice wins; otherwise narrower windows start with the icon rail. */
 function initialRail() {
@@ -86,7 +86,6 @@ const routes: Route[] = [
   "review",
   "assistant",
   "lectures",
-  "focus",
   "study",
   "archive",
   "collect",
@@ -216,6 +215,12 @@ export function App() {
       (await db.settings.get("main")) ?? structuredClone(defaultSettings),
   );
   const settings = loadedSettings ?? defaultSettings;
+  const shownTools = loadedSettings?.modules.join(" ");
+  useEffect(() => {
+    if (shownTools === undefined) return;
+    const on = shownTools.split(" ");
+    closeHidden((p) => corePlaces.includes(p as never) || on.includes(p));
+  }, [shownTools]);
   // Focus can only return once the page behind the drawer is no longer inert.
   function closeMenu() {
     setMenu(false);
@@ -341,8 +346,6 @@ export function App() {
       <Archive />
     ) : place === "lectures" ? (
       <Lectures />
-    ) : place === "focus" ? (
-      <Focus />
     ) : place === "study" ? (
       <Study />
     ) : place === "toolkit" ? (

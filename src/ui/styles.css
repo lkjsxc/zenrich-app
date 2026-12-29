@@ -409,6 +409,8 @@ details > ul {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  /* Same height with and without a link, so neighbouring lists line up. */
+  min-height: 82px;
   padding: 22px 24px 16px;
 }
 .panel-heading h2 {
@@ -4860,60 +4862,6 @@ button.cite {
   font-size: 13px;
   cursor: pointer;
 }
-/* Focus timer */
-.focus-panel {
-  max-width: 800px;
-  margin: 0 auto;
-  padding: 48px;
-  text-align: center;
-}
-.focus-leaf {
-  margin-bottom: 20px;
-  color: var(--action);
-}
-.focus-intention {
-  display: block;
-  color: var(--muted);
-  font-size: 13px;
-}
-.focus-intention span {
-  display: block;
-}
-.focus-intention input {
-  display: block;
-  max-width: 550px;
-  margin: 8px auto 0;
-  padding: 14px 0;
-  background: none;
-  border: 0;
-  border-bottom: 1px solid var(--control-line);
-  border-radius: 0;
-  font-size: 1.1rem;
-  text-align: center;
-}
-.focus-clock {
-  margin: 32px 0;
-  font-size: 5.5rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 300;
-  letter-spacing: -0.03em;
-}
-.focus-clock span {
-  opacity: 0.35;
-}
-.focus-durations {
-  display: inline-flex;
-}
-.focus-actions {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  margin: 28px 0 20px;
-}
-.focus-panel .footnote {
-  max-width: 450px;
-  margin: 28px auto 0;
-}
 
 /* 6. Responsive --------------------------------------------------------
    The window's width sets the shell (sidebar, drawer, touch sizes). A tile's
@@ -5185,12 +5133,6 @@ button.cite {
   }
   .review-question {
     font-size: 1.3rem;
-  }
-  .focus-panel {
-    padding: 32px 20px;
-  }
-  .focus-clock {
-    font-size: 4.5rem;
   }
   .import-form {
     padding: 20px;

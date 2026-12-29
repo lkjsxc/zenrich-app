@@ -284,6 +284,13 @@ export function closeView(view: ViewId) {
   commit({ layout: next });
 }
 
+/** Close the tabs of tools that are turned off. */
+export function closeHidden(available: (place: ViewId) => boolean) {
+  const { layout } = current();
+  const kept = retainViews(layout, (v) => !isPlace(v) || available(v));
+  commit({ layout: kept ?? pane(["today"]) });
+}
+
 export function closeTile(id: string) {
   const next = closePane(current().layout, id);
   if (!next) {

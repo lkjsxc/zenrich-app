@@ -167,7 +167,7 @@ export type TranscriptionJob = {
 };
 export const defaultSettings: Settings = {
   id: "main",
-  modules: ["planner", "library", "review", "assistant", "lectures", "focus"],
+  modules: ["library", "review", "assistant", "lectures"],
   theme: "system",
   provider: localSupported()
     ? { ...localProvider }

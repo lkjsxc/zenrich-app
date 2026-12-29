@@ -4,7 +4,12 @@ import Dexie from "dexie";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { db, newNote, resetWorkspaceData } from "../src/core/db";
+import {
+  db,
+  newNote,
+  resetWorkspaceData,
+  updateSettings,
+} from "../src/core/db";
 import { newRun } from "../src/study/model";
 import { beginRun } from "../src/ai/runs";
 import { App } from "../src/ui/App";
@@ -212,6 +217,7 @@ it.each([
 ] as const)(
   "shows failed %s saves inside their dialog and supports retry",
   async (route, title, opener, table, method) => {
+    await updateSettings({ modules: ["planner", "review"] });
     await render(route, title);
     await click(opener);
     for (const input of host.querySelectorAll<

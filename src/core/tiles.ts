@@ -160,7 +160,7 @@ export type Preset = "single" | "side" | "study";
 /**
  * Arrange the open tabs by a preset. University pages (and New tab pages) go
  * to the left tile; Zenrich places to the right. "study" also opens Library
- * and Planner on the right, one above the other. Returns the layout and the
+ * and AI assistant on the right, one above the other. Returns the layout and the
  * tile to focus (the pages' tile).
  */
 export function arrange(
@@ -196,7 +196,7 @@ export function arrange(
     };
   }
   const left = keep(browse.length ? browse : [newView()], focusView);
-  const [first, second] = ["library", "planner"].filter(available);
+  const [first, second] = ["library", "assistant"].filter(available);
   const rest = places.filter((v) => v !== first && v !== second);
   const upper = [...(first ? [first] : []), ...rest];
   if (!upper.length) upper.push("today");

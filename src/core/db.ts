@@ -59,6 +59,21 @@ db.version(5)
   });
 db.version(6).stores({ decks: "id,name", cards: "id,due,course,deckId" });
 db.version(7).stores({ quizLogs: "id,courseId" });
+// 0.6.44: the Focus timer is gone, and Planner is off until it is turned on in
+// Customize tools. Tasks and synced deadlines stay where they are.
+db.version(8)
+  .stores({})
+  .upgrade(async (tx) => {
+    await tx
+      .table("settings")
+      .toCollection()
+      .modify((s) => {
+        if (Array.isArray(s.modules))
+          s.modules = s.modules.filter(
+            (id: string) => id !== "planner" && id !== "focus",
+          );
+      });
+  });
 
 export async function getSettings() {
   return (await db.settings.get("main")) ?? structuredClone(defaultSettings);

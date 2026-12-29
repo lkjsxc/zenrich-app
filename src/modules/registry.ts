@@ -4,7 +4,6 @@ import {
   Layers3,
   Sparkles,
   AudioLines,
-  Timer,
   PlayCircle,
 } from "lucide-react";
 export const modules = [
@@ -67,15 +66,5 @@ export const modules = [
     icon: AudioLines,
     tag: "Local AI",
     requires: ["library"],
-  },
-  {
-    id: "focus",
-    title: "Focus sessions",
-    nav: "Focus timer",
-    description:
-      "A small, quiet timer to make room for uninterrupted learning.",
-    icon: Timer,
-    tag: "Wellbeing",
-    requires: [],
   },
 ] as const;
