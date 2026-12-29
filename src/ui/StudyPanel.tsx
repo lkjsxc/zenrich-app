@@ -1,3 +1,5 @@
+import { useJobs } from "../ai/queue";
+import { queueLine } from "./queue-line";
 import { Message } from "./shared";
 import { useEffect, useState } from "react";
 import { Pause, Play, RefreshCw, Square } from "lucide-react";
@@ -80,6 +82,13 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
   const elsewhere = study.active && study.label !== view.label;
   const page = study.label === view.label ? study.page : undefined;
   const record = study.record;
+  const jobs = useJobs();
+  const queued = study.active
+    ? queueLine(
+        jobs.find((j) => j.kind === "quiz"),
+        jobs,
+      )
+    : "";
   const here = !!record && !!page && page.course === record.plan.course;
 
   const read = async (refresh = false) => {
@@ -152,7 +161,7 @@ export function StudyPanel({ view }: { view: UniversityBrowserView }) {
           <Message
             tone="plain"
             role="status"
-            text={record.checkpoint.message}
+            text={queued ? `Quiz: ${queued}` : record.checkpoint.message}
           />
           <div className="browser-save-actions">
             {study.active ? (

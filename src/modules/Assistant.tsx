@@ -420,6 +420,7 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
                 notes={byId}
                 focusLabel={focus?.label}
                 clock={e.status === "running" ? ai.clock : undefined}
+                queued={e.status === "running" ? ai.queued : ""}
                 onOpen={open}
                 onCopy={copy}
                 onSave={save}

@@ -14,6 +14,7 @@ import { Library } from "../src/modules/Library";
 import { Review } from "../src/modules/Review";
 import { setDrafts, show } from "../src/ui/review/model";
 import { forgetAi } from "../src/ai/forget";
+import { enqueueJob } from "../src/ai/queue";
 
 vi.mock("../src/ai/useChatFocus", () => ({ useChatFocus: () => undefined }));
 vi.mock("../src/ai/providers", async (original) => ({
@@ -358,4 +359,28 @@ it("stops and forgets everything when the data is erased", async () => {
   expect(source("講演").checked).toBe(false);
   expect(button("Cancel")).toBeUndefined();
   expect(q(".answer-text")).toBeNull();
+});
+
+it("waits behind another request, says so, and then answers", async () => {
+  let done!: () => void;
+  const other = enqueueJob(
+    { key: "quiz", kind: "quiz", lane: "online" },
+    new AbortController().signal,
+    () => new Promise<void>((r) => (done = r)),
+  );
+  const { answer } = pending();
+  await render(<Assistant />);
+  await openSummaries();
+  await click(source("講演"));
+  await click(button("Summarize"));
+  expect(host.textContent).toContain("Queued, 1 ahead: a Study quiz");
+  expect(button("Cancel")).toBeTruthy();
+  expect(toasts).toEqual([]);
+  await act(async () => done());
+  await other;
+  await settle();
+  expect(host.textContent).not.toContain("Queued");
+  await answer("要点 [S1]");
+  await settle();
+  expect(host.textContent).toContain("要点 [S1]");
 });

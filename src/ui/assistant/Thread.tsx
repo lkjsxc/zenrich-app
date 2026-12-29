@@ -12,6 +12,7 @@ import {
   CornerDownRight,
   FileSearch,
   FileText,
+  Hourglass,
   List,
   LoaderCircle,
   NotebookPen,
@@ -379,6 +380,7 @@ export const TurnView = memo(function TurnView({
   notes,
   focusLabel,
   clock,
+  queued = "",
   onOpen,
   onCopy,
   onSave,
@@ -388,6 +390,8 @@ export const TurnView = memo(function TurnView({
   focusLabel?: string;
   /** Elapsed time, only for the running turn. */
   clock?: string;
+  /** Its place in the queue while other requests go first. */
+  queued?: string;
   onOpen: Open;
   onCopy: (turn: Turn) => void;
   onSave: (turn: Turn) => void;
@@ -519,9 +523,13 @@ export const TurnView = memo(function TurnView({
           )}
           {running && (
             <p className="chat-status" role="status">
-              <LoaderCircle size={14} className="spin" aria-hidden="true" />
-              <span>{doing(turn, notes)}</span>
-              {clock && (
+              {queued ? (
+                <Hourglass size={14} aria-hidden="true" />
+              ) : (
+                <LoaderCircle size={14} className="spin" aria-hidden="true" />
+              )}
+              <span>{queued || doing(turn, notes)}</span>
+              {clock && !queued && (
                 <span className="muted" role="timer" aria-live="off">
                   {clock}
                 </span>

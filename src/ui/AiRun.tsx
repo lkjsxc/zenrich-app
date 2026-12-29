@@ -11,6 +11,8 @@ import type { Provider } from "../core/schema";
 import { isLocalProvider } from "../ai/local";
 import { localAiReady, useLocalAi } from "../ai/useLocalAi";
 import { beginRun, endRun, useRun } from "../ai/runs";
+import { enqueueJob, useJobs } from "../ai/queue";
+import { queueLine } from "./queue-line";
 import { LOCAL_MODEL_NAME, LocalAiPanel } from "./AiSetup";
 
 // An online provider answers in seconds; the local model can need minutes on
@@ -34,6 +36,9 @@ export function useAiRun(key: string, chosen?: Provider) {
   const ready = !local || localAiReady(localAi);
   const current = useRun(key);
   const busy = !!current;
+  const jobs = useJobs();
+  const job = jobs.find((j) => j.key === key);
+  const queued = current ? queueLine(job, jobs) : "";
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     if (!current) return;
@@ -57,6 +62,11 @@ export function useAiRun(key: string, chosen?: Provider) {
    * from the last `alive()` call instead of the start, so a streaming answer
    * that keeps arriving (several tool rounds, queued follow-ups) is not cut
    * off while a stalled one still is.
+   *
+   * Waiting for another request does not count towards the limit. A summary
+   * or cards take their place in the queue here. The chat takes its own, so
+   * the question is in the thread while it waits: its limit starts with the
+   * first `alive()`, when its turn comes.
    */
   async function start(
     work: (signal: AbortSignal, alive: () => void) => Promise<void>,
@@ -77,7 +87,6 @@ export function useAiRun(key: string, chosen?: Provider) {
         c.abort(new DOMException("No progress", "TimeoutError"));
       }, limit);
     };
-    arm();
     const alive = () => {
       if (idle && !c.signal.aborted) arm();
     };
@@ -85,7 +94,20 @@ export function useAiRun(key: string, chosen?: Provider) {
       await run(async () => {
         if (!local) endpoint(provider.baseUrl);
         try {
-          await work(c.signal, alive);
+          if (idle) await work(c.signal, alive);
+          else
+            await enqueueJob(
+              {
+                key,
+                lane: local ? "local" : "online",
+                kind: key === "cards" ? "cards" : "summary",
+              },
+              c.signal,
+              async (signal) => {
+                arm();
+                await work(signal, alive);
+              },
+            );
         } catch (e) {
           if (timedOut)
             throw new Error(
@@ -102,7 +124,10 @@ export function useAiRun(key: string, chosen?: Provider) {
   }
 
   const elapsed = current
-    ? Math.max(0, Math.floor((Date.now() - current.startedAt) / 1000))
+    ? Math.max(
+        0,
+        Math.floor((Date.now() - (job?.startedAt ?? current.startedAt)) / 1000),
+      )
     : 0;
   const clock = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
   return {
@@ -116,6 +141,8 @@ export function useAiRun(key: string, chosen?: Provider) {
     /** Where the running request went, else where the next one goes. */
     runsLocal: current?.local ?? local,
     clock,
+    /** "Queued, 1 ahead: …" while other requests go first, else empty. */
+    queued,
     limit: local ? LIMIT.local : LIMIT.online,
     start,
     cancel: () => current?.control.abort(),
@@ -209,7 +236,7 @@ export function AiActions({
         onClick={onSend}
       >
         {icon}
-        {ai.busy ? "Thinking…" : label}
+        {ai.queued ? "Queued" : ai.busy ? "Thinking…" : label}
       </button>
       {ai.busy ? (
         <>
@@ -217,12 +244,18 @@ export function AiActions({
             <Square size={14} />
             Cancel
           </button>
-          <span className="muted small" role="timer" aria-live="off">
-            {ai.runsLocal
-              ? "Thinking on this computer"
-              : "Waiting for the answer"}{" "}
-            · {ai.clock}
-          </span>
+          {ai.queued ? (
+            <span className="muted small" role="status">
+              {ai.queued}
+            </span>
+          ) : (
+            <span className="muted small" role="timer" aria-live="off">
+              {ai.runsLocal
+                ? "Thinking on this computer"
+                : "Waiting for the answer"}{" "}
+              · {ai.clock}
+            </span>
+          )}
         </>
       ) : (
         <span className="muted small" role="status">
