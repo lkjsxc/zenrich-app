@@ -259,6 +259,53 @@ it("uses the first saved item when multiple items share an ID", () => {
   expect(merged.items[0].files).toBe(first.files);
 });
 
+it("keeps nested attachments of listed items and restored audio in saved order", () => {
+  const listed = item("part-a-ref", 1);
+  const direct = item("part-a-ref-a", 2);
+  const audio = item("lecture", 3, "audio");
+  const nested = item("part-a-ref-refnotes-a", 4);
+  const duplicate = item(nested.id, 5);
+  const child = item("lecture-aextra-ref", 6);
+  const discovered = {
+    ...archive(),
+    chapters: [{ id: "2", title: "Chapter 2", order: 1 }],
+    items: [listed, direct],
+  };
+  const previous = {
+    ...archive(),
+    items: [
+      nested,
+      item("part-a-ref-re", 7),
+      child,
+      item("gone", 8),
+      item("gone-ref", 9),
+      audio,
+      { ...item("removed", 10, "audio"), chapterId: "3" },
+      item("removed-a", 11),
+      direct,
+      duplicate,
+    ],
+  };
+  const { items } = refreshArchive(discovered, previous);
+  expect(items).toEqual([listed, direct, audio, nested, child, duplicate]);
+  expect(items[0]).toBe(listed);
+  expect(items[1]).not.toBe(direct);
+  expect(items[2]).toBe(audio);
+  expect(items[3]).toBe(nested);
+  expect(items[4]).toBe(child);
+  expect(items[5]).toBe(duplicate);
+});
+
+it("allows an empty parent ID before a leading attachment marker", () => {
+  const parent = item("", 1);
+  const child = item("-ref", 2);
+  const { items } = refreshArchive(
+    { ...archive(), items: [parent] },
+    { ...archive(), items: [child, item("-A", 3)] },
+  );
+  expect(items).toEqual([parent, child]);
+});
+
 it("refreshes a course without losing completed text, files, or derived attachments", () => {
   const fixture = {
     id: "new",

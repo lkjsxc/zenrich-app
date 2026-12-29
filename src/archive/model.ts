@@ -135,15 +135,20 @@ export function refreshArchive(
     )
       items.push(item);
   const parents = new Set(items.map((i) => i.id));
-  for (const item of previous.items)
-    if (
-      !parents.has(item.id) &&
-      [...parents].some(
-        (id) =>
-          item.id.startsWith(id + "-ref") || item.id.startsWith(id + "-a"),
-      )
-    )
-      items.push(item);
+  for (const item of previous.items) {
+    const { id } = item;
+    if (parents.size === 0 || parents.has(id)) continue;
+    // A parent ID may itself contain attachment markers.
+    for (let at = id.indexOf("-"); at !== -1; at = id.indexOf("-", at + 1)) {
+      if (
+        (id.startsWith("-ref", at) || id.startsWith("-a", at)) &&
+        parents.has(id.slice(0, at))
+      ) {
+        items.push(item);
+        break;
+      }
+    }
+  }
   return {
     ...discovered,
     id: previous.id,
