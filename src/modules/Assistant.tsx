@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   ArrowLeft,
+  Brain,
   CornerDownRight,
   FileUp,
   Info,
@@ -21,12 +22,12 @@ import {
 } from "lucide-react";
 import { useApp } from "../ui/context";
 import { MenuButton } from "../ui/Menu";
-import { db, newNote } from "../core/db";
+import { db, newNote, updateSettings } from "../core/db";
 import { AiDestination, AiResult, useAiRun, type AiAnswer } from "../ui/AiRun";
 import { SummaryForm } from "../ui/Summary";
 import { useChatFocus } from "../ai/useChatFocus";
 import { useHeld } from "../ai/runs";
-import { agentInstruction, definitions } from "../ai/agent";
+import { agentInstruction, canThink, definitions } from "../ai/agent";
 import type { Provider } from "../core/schema";
 import {
   addFiles,
@@ -179,12 +180,14 @@ function Panel({
 }
 
 function Chat({ onSummarize }: { onSummarize: () => void }) {
-  const { notes, run, notify, go } = useApp();
+  const { notes, settings, run, notify, go } = useApp();
   const chat = useAssistant();
   const pinned = chat.pins;
   const focus = useChatFocus();
   const ai = useAiRun("chat");
   const p = ai.provider;
+  // On unless switched off. Without a switch the service decides by itself.
+  const think = settings.assistantThinking !== false;
   const [draft, setDraft] = useHeld("chat-draft", "");
   const [panel, setPanel] = useState<"pins" | "about" | null>(null);
   const [viewing, setViewing] = useState<Target | null>(null);
@@ -247,6 +250,7 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
         ask(message, {
           provider: p,
           model: ai.model,
+          think,
           notes: usable,
           pinned,
           focus,
@@ -347,6 +351,23 @@ function Chat({ onSummarize }: { onSummarize: () => void }) {
               icon: <ScrollText size={16} />,
               run: onSummarize,
             },
+            ...(canThink(p)
+              ? [
+                  {
+                    label: think
+                      ? "Answer without thinking first"
+                      : "Think before answering",
+                    icon: <Brain size={16} />,
+                    run: () =>
+                      void run(
+                        () => updateSettings({ assistantThinking: !think }),
+                        think
+                          ? "From the next message, answers come without thinking first."
+                          : "From the next message, the assistant thinks first and you can watch it.",
+                      ),
+                  },
+                ]
+              : []),
             ...(chat.memory > 2 && !busy
               ? [
                   {
