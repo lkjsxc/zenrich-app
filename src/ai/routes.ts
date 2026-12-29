@@ -81,8 +81,7 @@ function localIssue(native: boolean, state?: LocalStatus["state"]) {
     return "AI on this computer is not available here.";
   if (state === "downloading" || state === "verifying")
     return "Waiting for the study model download.";
-  if (state === "missing")
-    return "The model is not downloaded yet.";
+  if (state === "missing") return "The model is not downloaded yet.";
   return "";
 }
 
