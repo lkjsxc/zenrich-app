@@ -250,6 +250,32 @@ it("carries tests through a workspace backup", async () => {
   expect(await db.quizLogs.toArray()).toEqual([log]);
 });
 
+it("says so when only the overview of a report was collected", async () => {
+  const [archive] = await db.courseArchives.toArray();
+  const report = item({
+    id: "r",
+    title: "レポート",
+    kind: "report",
+    order: 4,
+    status: "pending",
+    text: "章の概要",
+    outline: "章の概要",
+  });
+  await db.courseArchives.update(archive.id, {
+    items: [...archive.items, report],
+  });
+  const courses = (await readCourses()).filter((c) => c.title === "倫理");
+  const { texts } = layOut(courses);
+  const read = (end: string) => texts.find((t) => t.name.endsWith(end))!.text;
+  expect(read("Contents.md")).toContain(
+    "04 レポート (report): only part saved. The rest has not been collected yet.",
+  );
+  expect(read("04 レポート.md")).toContain(
+    "> Incomplete: only part saved. The rest has not been collected yet.",
+  );
+  expect(read("Contents.md")).toContain("- 02 配布資料 (material)\n");
+});
+
 it("exports a test once when a restored backup repeats its course", async () => {
   const backup = await createWorkspaceArchive();
   await importWorkspace(new File([backup.buffer as ArrayBuffer], "w.zenrich"));

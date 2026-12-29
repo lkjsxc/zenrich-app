@@ -242,19 +242,25 @@ export function courseFiles(c: CourseData, folder: string): CourseExport {
         const name = inside(`${two(k + 1)} ${safeName(item.title)}`);
         const text = textOf(item);
         const link = safeSourceUrl(item.sourceUrl);
+        // A report has its chapter's overview before its page is collected.
+        const gap =
+          item.status === "done"
+            ? ""
+            : `only part saved. ${item.error || "The rest has not been collected yet."}`;
         if (text.trim())
           write(
             `${dir}/${name}.md`,
             [
               `# ${item.title}`,
               [KIND[item.kind], link].filter(Boolean).join(" · "),
+              ...(gap ? [`> Incomplete: ${gap}`] : []),
               ...(item.warning ? [`> ${item.warning}`] : []),
               text,
             ].join("\n\n"),
           );
         lines.push(
           text.trim()
-            ? `- ${name} (${KIND[item.kind]})`
+            ? `- ${name} (${KIND[item.kind]})${gap && ": " + gap}`
             : `- ${name} (${KIND[item.kind]}): not saved. ${item.error || "Not collected yet."}`,
         );
         const at = `${folder}/${dir}/${name}`;
