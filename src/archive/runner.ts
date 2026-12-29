@@ -491,10 +491,16 @@ export async function runCollection(
                 const currentIds = new Set(
                   extracted.assets.map((_, a) => childPrefix + a),
                 );
-                archive.items = archive.items.filter(({ id }) => {
+                const oldChildren = new Map<string, ArchiveItem>();
+                archive.items = archive.items.filter((child) => {
+                  const { id } = child;
                   if (!id.startsWith(childPrefix)) return true;
                   const next = id.indexOf("-a", childPrefix.length);
-                  return currentIds.has(next === -1 ? id : id.slice(0, next));
+                  if (next !== -1) return currentIds.has(id.slice(0, next));
+                  if (!currentIds.has(id)) return false;
+                  // Match the first saved child even if an ID occurs twice.
+                  if (!oldChildren.has(id)) oldChildren.set(id, child);
+                  return true;
                 });
                 for (const [a, url] of extracted.assets.entries()) {
                   const childId = `${item.id}-a${a}`;
@@ -504,34 +510,34 @@ export async function runCollection(
                     throw new Error(
                       "The collection exceeds 10,000 sources. Collect fewer chapters.",
                     );
-                  const oldChild = archive.items.find((i) => i.id === childId);
-                  if (oldChild && oldChild.sourceIdentity !== sourceIdentity)
+                  const oldChild = oldChildren.get(childId);
+                  if (oldChild?.sourceIdentity === sourceIdentity) continue;
+                  if (oldChild)
                     archive.items = archive.items.filter(
                       (i) =>
                         i.id !== childId && !i.id.startsWith(childId + "-a"),
                     );
-                  if (!archive.items.some((i) => i.id === childId))
-                    archive.items.push({
-                      ...item,
-                      id: childId,
-                      kind: "document",
-                      materialId: `${item.materialId}-a${a}`,
-                      title: `${item.title} · Attachment`,
-                      heading: undefined,
-                      format: fileFormat(url),
-                      order: item.order + (a + 1) / 100,
-                      sourceUrl: privateSource(
-                        url,
-                        item.courseId,
-                        item.chapterId,
-                      ),
-                      sourceIdentity,
-                      status: "pending",
-                      text: "",
-                      files: [],
-                      noteId: crypto.randomUUID(),
-                      warning: undefined,
-                    });
+                  archive.items.push({
+                    ...item,
+                    id: childId,
+                    kind: "document",
+                    materialId: `${item.materialId}-a${a}`,
+                    title: `${item.title} · Attachment`,
+                    heading: undefined,
+                    format: fileFormat(url),
+                    order: item.order + (a + 1) / 100,
+                    sourceUrl: privateSource(
+                      url,
+                      item.courseId,
+                      item.chapterId,
+                    ),
+                    sourceIdentity,
+                    status: "pending",
+                    text: "",
+                    files: [],
+                    noteId: crypto.randomUUID(),
+                    warning: undefined,
+                  });
                 }
                 if (!item.text)
                   item.text = `This material contains ${extracted.assets.length} attached document(s), collected separately in full.`;

@@ -495,6 +495,58 @@ it("keeps only the exact surviving attachment subtrees in archive order on refre
     "page-a0-a0-a2-a3",
   ]);
 });
+it("uses the first saved attachment for duplicate IDs and appends replacements in source order", async () => {
+  const archive = sample();
+  const page = {
+    ...archive.items[0],
+    id: "page",
+    kind: "document" as const,
+    sourceUrl: "https://www.nnn.ed.nico/page",
+  };
+  const first = await documentSourceIdentity("https://www.nnn.ed.nico/one");
+  const second = await documentSourceIdentity("https://www.nnn.ed.nico/two");
+  const saved = { ...page, selected: false, status: "done" as const };
+  archive.items = [
+    page,
+    { ...saved, id: "page-a0", sourceIdentity: first, noteId: "keep" },
+    { ...saved, id: "page-a1", sourceIdentity: first, noteId: "replace" },
+    { ...saved, id: "page-a0", sourceIdentity: second, noteId: "duplicate" },
+    { ...saved, id: "page-a1", sourceIdentity: second, noteId: "stale" },
+    { ...saved, id: "page-a1-a0" },
+    { ...saved, id: "page-a0-a0" },
+  ];
+  await db.courseArchives.add(archive);
+  vi.stubGlobal(
+    "fetch",
+    async (url: string) =>
+      new Response(
+        url.endsWith("/page")
+          ? '<iframe src="/one"></iframe><iframe src="/two"></iframe><iframe src="/three"></iframe>'
+          : "<main>New document</main>",
+        { headers: { "Content-Type": "text/html" } },
+      ),
+  );
+  await runCollection(archive.id);
+  const { items } = (await db.courseArchives.get(archive.id))!;
+  expect(items.map((item) => item.id)).toEqual([
+    "page",
+    "page-a0",
+    "page-a0",
+    "page-a0-a0",
+    "page-a1",
+    "page-a2",
+  ]);
+  expect(items.slice(1, 3).map((item) => item.noteId)).toEqual([
+    "keep",
+    "duplicate",
+  ]);
+  expect(items[4].sourceIdentity).toBe(second);
+  expect(state.uploaded).toEqual([
+    "collection-page",
+    "collection-page-a1",
+    "collection-page-a2",
+  ]);
+});
 it("stops nested HTML cycles instead of saving a misleading complete source", async () => {
   const archive = sample();
   archive.items = [
