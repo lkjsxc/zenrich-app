@@ -81,6 +81,11 @@ function pattern(query: string) {
   }
 }
 
+/** `at`, or one less where that would cut a character in half. */
+const between = (s: string, at: number) =>
+  /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(s.slice(Math.max(0, at - 1), at + 1))
+    ? at - 1
+    : at;
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
 type Hit = { material: Material; index: number; offset: number; score: number };
 type Candidate = Hit & { found: number[]; named: number[] };
@@ -588,10 +593,10 @@ export class StudyTools {
                 i === index
                   ? offset - (material.lines[i].length - line.length)
                   : 0;
-              const begin = Math.max(0, at - 80);
+              const begin = between(line, Math.max(0, at - 80));
               const excerpt =
                 (begin ? "…" : "") +
-                line.slice(begin, begin + HIT_CHARS) +
+                line.slice(begin, between(line, begin + HIT_CHARS)) +
                 (line.length > begin + HIT_CHARS ? "…" : "");
               if (!append(heading + `L${n}: ${excerpt}\n`)) {
                 if (range.endLine >= range.startLine) result.ranges.push(range);
@@ -664,13 +669,19 @@ export class StudyTools {
         result.truncated = true;
         break;
       }
+      // The model must know that text is missing, and where the page goes on.
+      const note =
+        `Only the start of L${n} is shown.\n` + (n < last ? more(n + 1) : "");
+      const tail = note.length < room / 2 ? note : "";
+      const cut = partial && value.length > room - (n < last ? tail.length : 0);
       append(
         prefix +
-          (value.length > room ? value.slice(0, room - 1) + "…" : value) +
-          "\n",
+          (cut
+            ? `${value.slice(0, between(value, room - tail.length - 1))}…\n${tail}`
+            : value + "\n"),
       );
       endLine = n;
-      if (value.length > room) {
+      if (cut) {
         result.truncated = true;
         result.cut = n;
         this.stopped.set(target.note.id, n + 1);

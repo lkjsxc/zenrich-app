@@ -201,6 +201,28 @@ describe("model-driven study session", () => {
     expect(types().at(-1)).toBe("error");
     expect(agent.messages).toEqual([]);
   });
+  it("tells the model that a long first line was cut and where the file goes on", async () => {
+    const file = {
+      ...note,
+      id: "file",
+      title: "memo.txt",
+      // The emoji takes two code units; one of the two bodies is cut inside one.
+      body: "あ" + "😀".repeat(3000) + "\n締切は1月20日",
+    };
+    for (const text of [file.body, file.body.slice(1)]) {
+      http.mockReset();
+      reply(answer("ok"));
+      await new StudyAgent({ ...p, contextChars: 16000 }).run("締切は？", {
+        notes: [{ ...file, body: text }],
+        attached: ["file"],
+      });
+      const sent: string = body(0).messages.at(-1).content;
+      expect(sent).toContain("Only the start of L1 is shown.");
+      expect(sent).toContain("To continue, read from startLine 2.");
+      expect(sent).not.toMatch(/\p{Surrogate}/u);
+    }
+  });
+
   it("rejects over-budget questions before dispatch", async () => {
     await expect(
       new StudyAgent({ ...p, contextChars: 4 }).run("hello", library),

@@ -545,7 +545,11 @@ export async function ask(message: string, o: AskOptions) {
       }
       const lost = state.entries.flatMap((e) =>
         e.kind === "turn" && e.id >= first.id && e.status !== "done"
-          ? [e.question]
+          ? [
+              e.question,
+              // Corrections it had already taken were not answered either.
+              ...e.steps.flatMap((s) => (s.kind === "steer" ? [s.text] : [])),
+            ]
           : [],
       );
       o.unanswered?.(lost, state.steering);

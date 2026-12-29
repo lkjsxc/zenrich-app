@@ -647,6 +647,28 @@ describe("Assistant chat on the study agent", () => {
     expect(q(".file-chip")).toBeNull();
   });
 
+  it("returns a correction the answer had taken when it is stopped", async () => {
+    const box = () => (q("textarea") as HTMLTextAreaElement).value;
+    const first = held();
+    const second = held();
+    http
+      .mockResolvedValueOnce(first.response)
+      .mockResolvedValueOnce(second.response);
+    await render();
+    await typeIn("要約して");
+    await sendKey();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(1));
+    await typeIn("英語で");
+    await sendKey();
+    first.push(call("list_materials", {}));
+    first.end();
+    await vi.waitFor(() => expect(http).toHaveBeenCalledTimes(2));
+    expect(sent(1).messages.at(-1)?.content).toBe("英語で");
+    await click(button("Stop"));
+    await vi.waitFor(() => expect(q(".chat-error.stopped")).toBeTruthy());
+    expect(box()).toBe("要約して\n\n英語で");
+  });
+
   it("says when only a part of an added file was read", async () => {
     http.mockResolvedValueOnce(sse(text("要約です。"), stop));
     await render([other]);
