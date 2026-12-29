@@ -30,6 +30,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub(crate) mod study;
+pub(crate) mod volume;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn profile_identifier() -> [u8; 16] {
@@ -76,6 +77,12 @@ pub struct BrowserView {
     created: bool,
     /// The last file this page saved, offered for import into Library.
     download: Option<SavedDownload>,
+    /// The tab's volume, 0 to 1, kept while it is muted.
+    volume: f64,
+    muted: bool,
+    /// The tab a pop-up belongs to: they share their volume.
+    #[serde(skip)]
+    opener: Option<String>,
 }
 
 /// A finished download in Downloads/Zenrich. The workspace sees an id and a
@@ -113,6 +120,8 @@ struct Tabs {
     pending: BTreeMap<String, (u64, Download)>,
     /// Finished downloads the workspace may read back, oldest first.
     saved: BTreeMap<u64, Download>,
+    /// The volume of a new tab: the last one chosen, 1 until then.
+    start: Option<f64>,
 }
 
 #[derive(Default)]
@@ -421,7 +430,7 @@ fn on_new_window(
         // Pop-ups stay windows: OAuth/SAML flows need the opener relationship,
         // and Tauri can satisfy window.open only with a window.
         let label = format!("{POPUP}{}", NEXT.fetch_add(1, Ordering::Relaxed));
-        match create_popup(app, &label, url, features) {
+        match create_popup(app, opener, &label, url, features) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(_e) => {
                 #[cfg(all(debug_assertions, feature = "browser-fixture"))]
@@ -448,8 +457,8 @@ fn on_page_load(app: &AppHandle, label: &str, url: &Url, started: bool) {
             view.title = "Sign in".into();
         }
     });
+    volume::page_loaded(app, label);
     if !started && study::runnable(url) {
-        study::page_loaded(app, label);
         let _ = tauri::Emitter::emit_to(app, "main", "study-page-loaded", label);
     }
 }
@@ -529,12 +538,26 @@ fn profile_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 /// Reserve a slot and record the view before its engine exists.
-fn register(app: &AppHandle, label: &str, kind: Kind, url: &Url) -> Result<(), String> {
+///
+/// Returns the volume its pages start at: a pop-up belongs to the page that
+/// opened it, so it is as loud as that tab.
+fn register(
+    app: &AppHandle,
+    label: &str,
+    kind: Kind,
+    url: &Url,
+    opener: Option<&str>,
+) -> Result<f64, String> {
     let state = app.state::<BrowserState>();
     let mut tabs = state.0.lock().map_err(|_| "Browser state unavailable.")?;
     if tabs.views.len() >= LIMIT {
         return Err("Close a university tab first.".into());
     }
+    let from = opener.and_then(|label| tabs.views.get(label));
+    let (volume, muted) = from
+        .map(|view| (view.volume, view.muted))
+        .unwrap_or((tabs.start.unwrap_or(1.0), false));
+    let opener = from.map(|view| view.opener.clone().unwrap_or(view.label.clone()));
     tabs.views.insert(
         label.into(),
         BrowserView {
@@ -546,13 +569,16 @@ fn register(app: &AppHandle, label: &str, kind: Kind, url: &Url) -> Result<(), S
             status: String::new(),
             created: false,
             download: None,
+            volume,
+            muted,
+            opener,
         },
     );
     tabs.order.push(label.into());
     if kind == Kind::Tab {
         tabs.active = Some(label.into());
     }
-    Ok(())
+    Ok(volume::heard(volume, muted))
 }
 
 fn mark_created(app: &AppHandle, label: &str) {
@@ -574,7 +600,7 @@ pub(crate) fn open_tab(app: &AppHandle, url: Url) -> Result<String, String> {
     let main = app.get_window("main").ok_or("Workspace unavailable.")?;
     let profile = profile_dir(app)?;
     let label = format!("{TAB}{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    register(app, &label, Kind::Tab, &url)?;
+    let level = register(app, &label, Kind::Tab, &url, None)?;
     let (nav, new, load, title, download) = (
         app.clone(),
         app.clone(),
@@ -584,6 +610,7 @@ pub(crate) fn open_tab(app: &AppHandle, url: Url) -> Result<String, String> {
     );
     let (l_nav, l_new) = (label.clone(), label.clone());
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(url))
+        .initialization_script_for_all_frames(volume::script(level))
         .data_directory(profile)
         .devtools(false)
         .on_permission_request(|view, kind| on_permission(&view, kind));
@@ -640,12 +667,13 @@ pub(crate) fn open_tab(app: &AppHandle, url: Url) -> Result<String, String> {
 
 pub(crate) fn create_popup(
     app: &AppHandle,
+    opener: &str,
     label: &str,
     url: Url,
     features: NewWindowFeatures,
 ) -> Result<WebviewWindow, String> {
     let profile = profile_dir(app)?;
-    register(app, label, Kind::Popup, &url)?;
+    let level = register(app, label, Kind::Popup, &url, Some(opener))?;
     let (nav, new, load, title, download) = (
         app.clone(),
         app.clone(),
@@ -664,6 +692,7 @@ pub(crate) fn create_popup(
     .title("ZEN University — Zenrich")
     .inner_size(720.0, 720.0)
     .min_inner_size(360.0, 450.0)
+    .initialization_script_for_all_frames(volume::script(level))
     .data_directory(profile)
     .devtools(false)
     .window_features(features)

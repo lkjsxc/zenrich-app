@@ -44,6 +44,9 @@ export interface UniversityBrowserView {
   status: string;
   /** The last file this page saved to Downloads/Zenrich (never its path). */
   download?: SavedDownload | null;
+  /** The tab's volume, 0–1, kept while it is muted (unset: 1). */
+  volume?: number;
+  muted?: boolean;
 }
 export interface SavedDownload {
   id: number;
@@ -122,9 +125,15 @@ export interface PageCapture {
 }
 export const browserCapture = (label: string) =>
   invoke<PageCapture>("browser_capture", { label });
-/** Volume of the videos in every Study tab, 0–1; null leaves them alone. */
-export const browserVolume = (volume: number | null) =>
-  invoke<void>("browser_volume", { volume });
+/**
+ * Volume, 0–1, of one tab (its label), of "all" open and new tabs, or of new
+ * tabs only ("start"). Without `muted`, each tab stays muted or not.
+ */
+export const browserVolume = (
+  target: string,
+  volume: number,
+  muted?: boolean,
+) => invoke<void>("browser_volume", { target, volume, muted: muted ?? null });
 /** One shown tab and its tile's viewport, in CSS (logical) pixels. */
 export interface BrowserPlace {
   label: string;

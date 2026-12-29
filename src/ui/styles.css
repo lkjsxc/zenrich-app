@@ -1183,6 +1183,7 @@ main#main:focus {
   padding: 0;
 }
 .tile.upright .tile-tab-title,
+.tile.upright .tile-tab-silent,
 .tile.upright .tile-tab-close,
 .tile.upright .tile-new {
   display: none;
@@ -1288,6 +1289,9 @@ main#main:focus {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tile-tab-silent {
+  color: var(--muted);
 }
 .tile-tab-close {
   display: flex;
@@ -1498,13 +1502,13 @@ main#main:focus {
   font-variant-numeric: tabular-nums;
   opacity: 0.8;
 }
-/* Volume of the lesson videos: above each Study page and in Settings. */
-.video-volume {
+/* The volume of a tab: above each page, and for all tabs in Settings. */
+.tab-volume {
   display: flex;
   align-items: center;
   gap: 2px;
 }
-.video-volume input[type="range"] {
+.tab-volume input[type="range"] {
   width: 88px;
   min-height: 0;
   height: 24px;
@@ -1515,15 +1519,15 @@ main#main:focus {
   accent-color: var(--action);
   cursor: pointer;
 }
-.settings-section .video-volume {
+.settings-section .tab-volume {
   gap: 8px;
-  margin: 12px 0 0 -10px;
+  margin: 12px 0 0;
 }
-.settings-section .video-volume input[type="range"] {
+.settings-section .tab-volume input[type="range"] {
   flex: 0 1 280px;
   min-width: 0;
 }
-.video-volume-value {
+.tab-volume-value {
   min-width: 5ch;
   font-variant-numeric: tabular-nums;
 }
@@ -5590,13 +5594,13 @@ button.cite {
   }
 }
 @container tile (max-width: 760px) {
-  /* The address needs the room: the speaker button stays, to mute. */
-  .browser-toolbar .video-volume input {
-    display: none;
+  /* The address needs the room. */
+  .browser-toolbar .tab-volume input[type="range"] {
+    width: 60px;
   }
 }
-@container tile (max-width: 600px) {
-  /* The address takes its own line so it stays readable. */
+@container tile (max-width: 720px) {
+  /* The address takes its own line, with the volume, so it stays readable. */
   .browser-toolbar {
     flex-wrap: wrap;
     row-gap: 4px;
@@ -5608,16 +5612,18 @@ button.cite {
   }
   .browser-address {
     order: 3;
-    flex-basis: 100%;
+    flex-basis: 50%;
     height: 40px;
+  }
+  .browser-toolbar .tab-volume {
+    order: 4;
+  }
+  .browser-toolbar .tab-volume input[type="range"] {
+    width: 88px;
   }
 }
 @container tile (max-width: 460px) {
-  /* The toolbar keeps every tool on one row: Auto-study shows its icon,
-     and the volume is in Settings. */
-  .browser-toolbar .video-volume {
-    display: none;
-  }
+  /* The toolbar keeps every tool on one row: Auto-study shows its icon. */
   .browser-toolbar .auto-study {
     padding: 6px 10px;
   }

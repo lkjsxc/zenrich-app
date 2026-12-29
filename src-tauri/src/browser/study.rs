@@ -13,15 +13,10 @@
 use super::{allowed, sign_in_host, study_host, TAB};
 use crate::collection::{Isolated, World};
 use serde_json::{json, Value};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, State, Url, Webview};
 
 const BUNDLE: &str = include_str!("../../../.cache/desktop/study-runner.js");
-/// companion/page-volume.ts, for the same world of every Study tab.
-const VOLUME: &str = include_str!("../../../.cache/desktop/page-volume.js");
 /// Messages carry a run record (labels of at most 1,000 materials); lecture
 /// prompts never cross.
 const MESSAGE_BYTES: usize = 4 * 1024 * 1024;
@@ -35,72 +30,6 @@ struct Attached {
 /// The one tab a Study run may drive.
 #[derive(Default)]
 pub struct StudyRunner(Mutex<Option<Arc<Mutex<Attached>>>>);
-
-/// The student's video volume, 0 to 1. None until they first choose one:
-/// Study's players are then left as they are.
-#[derive(Default)]
-pub struct PageVolume {
-    level: Mutex<Option<f64>>,
-    /// One world is made at a time in each tab. On Windows making one resets
-    /// the debugging session a second one would be waiting on.
-    gates: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-}
-
-fn gate(app: &AppHandle, label: &str) -> Result<Arc<Mutex<()>>, String> {
-    let state = app.state::<PageVolume>();
-    let mut gates = state.gates.lock().map_err(|_| "Study state unavailable.")?;
-    Ok(gates.entry(label.into()).or_default().clone())
-}
-
-/// Give the volume to one Study page. The caller holds the tab's gate. A tab
-/// with the runner is asked through the runner's own world.
-fn apply_volume(app: &AppHandle, label: &str) -> Result<(), String> {
-    let level = *app
-        .state::<PageVolume>()
-        .level
-        .lock()
-        .map_err(|_| "Study state unavailable.")?;
-    let view = app.get_webview(label).ok_or("Browser is closed.")?;
-    if !view.url().is_ok_and(|url| runnable(&url)) {
-        return Ok(());
-    }
-    let script = format!(
-        "{VOLUME}\nreturn globalThis.__zenrichVolume.set({});",
-        json!(level)
-    );
-    if let Some(attached) = slot(app)? {
-        let mut attached = attached.lock().map_err(|_| "Study state unavailable.")?;
-        if attached.label == label && attached.world.evaluate(script.clone()).is_ok() {
-            return Ok(());
-        }
-    }
-    Isolated::new(view, World::Runner)
-        .evaluate(script)
-        .map(|_| ())
-}
-
-/// A Study page has loaded: its new document needs the volume again.
-pub(crate) fn page_loaded(app: &AppHandle, label: &str) {
-    let chosen = app
-        .state::<PageVolume>()
-        .level
-        .lock()
-        .is_ok_and(|level| level.is_some());
-    if !chosen {
-        return;
-    }
-    let (app, label) = (app.clone(), label.to_string());
-    tauri::async_runtime::spawn_blocking(move || {
-        if let Ok(gate) = gate(&app, &label) {
-            let _held = gate.lock();
-            let _ = apply_volume(&app, &label);
-        }
-    });
-}
-
-fn valid_volume(volume: Option<f64>) -> bool {
-    volume.is_none_or(|v| (0.0..=1.0).contains(&v))
-}
 
 /// Study pages only: never a sign-in page, the Portal or another site.
 pub(crate) fn runnable(url: &Url) -> bool {
@@ -148,8 +77,6 @@ fn attach(app: &AppHandle, label: &str) -> Result<Value, String> {
     if !runnable(&url) {
         return Err("Open a ZEN Study chapter in this tab.".into());
     }
-    let gate = gate(app, label)?;
-    let _held = gate.lock().map_err(|_| "Study state unavailable.")?;
     // The runner already in this document keeps its run: reuse its world.
     if let Some(attached) = slot(app)? {
         let mut attached = attached.lock().map_err(|_| "Study state unavailable.")?;
@@ -179,15 +106,6 @@ fn attach(app: &AppHandle, label: &str) -> Result<Value, String> {
         .0
         .lock()
         .map_err(|_| "Study state unavailable.")? = Some(attached);
-    // A run may play a video at once: do not wait for the load event.
-    let chosen = app
-        .state::<PageVolume>()
-        .level
-        .lock()
-        .is_ok_and(|level| level.is_some());
-    if chosen {
-        let _ = apply_volume(app, label);
-    }
     Ok(hello)
 }
 
@@ -220,7 +138,8 @@ fn take(app: &AppHandle) -> Result<Value, String> {
     Ok(attached
         .world
         .evaluate(
-            "return JSON.stringify((await globalThis.__zenrichRunner?.next()) ?? {lost: true});".into(),
+            "return JSON.stringify((await globalThis.__zenrichRunner?.next()) ?? {lost: true});"
+                .into(),
         )
         .unwrap_or_else(|_| json!({"lost": true})))
 }
@@ -257,41 +176,12 @@ pub async fn study_take(webview: Webview, app: AppHandle) -> Result<Value, Strin
     blocking(move || take(&app)).await
 }
 
-/// Set the volume of the videos in every open Study page and in the pages
-/// loaded later. The workspace saves it and sends it at each start.
-#[tauri::command]
-pub async fn browser_volume(
-    webview: Webview,
-    app: AppHandle,
-    volume: Option<f64>,
-) -> Result<(), String> {
-    super::require_workspace(&webview)?;
-    if !valid_volume(volume) {
-        return Err("Invalid volume.".into());
-    }
-    *app.state::<PageVolume>()
-        .level
-        .lock()
-        .map_err(|_| "Study state unavailable.")? = volume;
-    let labels: Vec<String> = app
-        .webviews()
-        .into_keys()
-        .filter(|label| label.starts_with(super::PREFIX))
-        .collect();
-    let mut work = Vec::new();
-    for label in labels {
-        let app = app.clone();
-        work.push(tauri::async_runtime::spawn_blocking(move || {
-            let gate = gate(&app, &label)?;
-            let _held = gate.lock().map_err(|_| "Study state unavailable.")?;
-            apply_volume(&app, &label)
-        }));
-    }
-    // A page that is still loading gets it when it has loaded.
-    for task in work {
-        let _ = task.await;
-    }
-    Ok(())
+/// The fixture reads the page as the engine has it, through the runner's world.
+#[cfg(all(debug_assertions, feature = "browser-fixture"))]
+pub(crate) fn probe(app: &AppHandle, script: &str) -> Option<Value> {
+    let attached = slot(app).ok()??;
+    let mut attached = attached.lock().ok()?;
+    attached.world.evaluate(script.into()).ok()
 }
 
 /// Forget the tab. The workspace pauses the runner first.
@@ -322,16 +212,6 @@ mod tests {
             "https://example.com/courses/1/chapters/2",
         ] {
             assert!(!runnable(&Url::parse(refused).unwrap()), "{refused}");
-        }
-    }
-
-    #[test]
-    fn volumes_are_a_share_or_nothing() {
-        for ok in [None, Some(0.0), Some(0.35), Some(1.0)] {
-            assert!(valid_volume(ok), "{ok:?}");
-        }
-        for refused in [-0.1, 1.01, f64::NAN, f64::INFINITY] {
-            assert!(!valid_volume(Some(refused)), "{refused}");
         }
     }
 

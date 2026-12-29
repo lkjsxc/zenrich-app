@@ -74,6 +74,20 @@ db.version(8)
           );
       });
   });
+// 0.6.48: the volume belongs to each tab, not to ZEN Study's videos. The
+// chosen level is where new tabs start; a mute was for that sitting.
+db.version(9)
+  .stores({})
+  .upgrade(async (tx) => {
+    await tx
+      .table("settings")
+      .toCollection()
+      .modify((s) => {
+        const level = s.videoVolume?.level;
+        if (level > 0 && level <= 1) s.tabVolume = level;
+        delete s.videoVolume;
+      });
+  });
 
 export async function getSettings() {
   return (await db.settings.get("main")) ?? structuredClone(defaultSettings);

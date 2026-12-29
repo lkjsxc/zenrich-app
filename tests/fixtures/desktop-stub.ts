@@ -14,6 +14,8 @@ if (params.has("desktop")) {
     loading: false,
     status: "",
     download: null,
+    volume: 1,
+    muted: false,
   };
   // `&tabs=0` starts with none, `&tabs=2` adds ZEN Portal.
   const portal = {
@@ -266,6 +268,19 @@ if (params.has("desktop")) {
     browser_action: (args) => {
       if (args?.action === "close")
         tabs = tabs.filter((t) => t.label !== args.label);
+      return null;
+    },
+    browser_volume: (args) => {
+      const { target, volume, muted } = args as {
+        target: string;
+        volume: number;
+        muted: boolean | null;
+      };
+      tabs = tabs.map((t) =>
+        target === "all" || target === t.label
+          ? { ...t, volume, muted: muted ?? t.muted }
+          : t,
+      );
       return null;
     },
     study_attach: () => page,

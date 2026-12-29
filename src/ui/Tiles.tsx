@@ -22,6 +22,7 @@ import {
   SquareArrowRight,
   UnfoldHorizontal,
   UnfoldVertical,
+  VolumeX,
   X,
 } from "lucide-react";
 import {
@@ -72,6 +73,7 @@ import {
   type BrowserState,
 } from "./browser-state";
 import { TabIcon } from "./BrowserTabs";
+import { tabHeard } from "./TabVolume";
 import { popupMenu } from "./native-menu";
 import { NewTabPage, PageTile } from "./Browser";
 import { isPlace, placeIcon, placeNames } from "./places";
@@ -135,6 +137,7 @@ function describe(view: ViewId, pages: Map<string, UniversityBrowserView>) {
       ? {
           title: tabTitle(page),
           icon: <TabIcon view={page} />,
+          silent: tabHeard(page) === 0,
           popup: page.kind === "popup",
         }
       : {
@@ -519,7 +522,7 @@ function TabRow({ node }: { node: PaneNode }) {
     >
       {node.tabs.map((view) => {
         const selected = view === node.active;
-        const { title, icon, popup } = describe(view, env.pages);
+        const { title, icon, popup, silent } = describe(view, env.pages);
         return (
           <div
             className="tile-tab"
@@ -550,6 +553,14 @@ function TabRow({ node }: { node: PaneNode }) {
             >
               {icon}
               <span className="tile-tab-title">{title}</span>
+              {silent && (
+                <VolumeX
+                  className="tile-tab-silent"
+                  size={14}
+                  role="img"
+                  aria-label="Muted"
+                />
+              )}
             </button>
             <button
               type="button"

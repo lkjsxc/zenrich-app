@@ -7,7 +7,7 @@ import { SpeechSetup } from "../ui/AiSetup";
 import { AiRoutes, ROUTE_TARGETS } from "../ui/AiRoutes";
 import { MeaningSettings } from "../ui/MeaningSearch";
 import { LayoutSettings } from "../ui/LayoutSettings";
-import { VideoVolume } from "../ui/VideoVolume";
+import { AllTabsVolume } from "../ui/TabVolume";
 import { isDesktop } from "../core/desktop-browser";
 import { updateSettings, resetWorkspaceData } from "../core/db";
 import { forgetAi } from "../ai/forget";
@@ -67,15 +67,14 @@ export function Settings() {
             className="panel settings-section"
             aria-labelledby="set-volume"
           >
-            <h2 id="set-volume">Video volume</h2>
+            <h2 id="set-volume">Tab volume</h2>
             <p className="muted">
-              Applies to every ZEN Study video and is kept when Zenrich
-              restarts. The same slider is above each Study page.
+              Sets every open university tab and the tabs you open later. To
+              change one tab, use the speaker and slider above its page.
             </p>
-            <VideoVolume showValue />
+            <AllTabsVolume />
             <p className="small muted settings-hint">
-              The volume control in Study&rsquo;s own player changes only the
-              video that is open.
+              Covers every sound a page makes. A tab you muted stays muted.
             </p>
           </section>
         )}

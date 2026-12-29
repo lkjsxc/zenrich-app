@@ -105,7 +105,9 @@ The toolbar above a university page opens one helper at a time beside the page:
 - **Save**: saves a selected passage or a bookmark to **Library**, with a video's playback position and an optional deadline task.
 - **Transcript**: controls for saving transcripts while you study.
 
-Above a **ZEN Study** page, the speaker button and slider set the volume for all later videos and keep that level after a restart.
+The speaker button and slider above a page set the volume of that tab: everything its pages play, not only videos. Each tab has its own level, and the button mutes only that tab. A muted tab shows a crossed-out speaker beside its title. A new tab starts at the level you chose last, also after a restart; a mute is not kept.
+
+A player's own volume control still works. What you hear is the player's volume scaled by the tab's, so a player at 50% in a tab at 50% plays at 25%. Zenrich does not change the sound of sign-in pages, and a sentence a page is already reading aloud finishes at its old volume.
 
 ## Narrow window limit
 
@@ -427,7 +429,7 @@ Choose **Make cards from pages** to generate suggested question-and-answer cards
 
 - **AI and transcription**: see **Where each feature runs**, download local AI and the speech model, or set up an online service and its key. See [AI and transcription](#ai).
 - **Appearance**: **Match system**, **Light**, or **Dark**.
-- **Video volume**: the volume of every **ZEN Study** video, kept after a restart. The same slider is above each **ZEN Study** page. The volume control in Study's own player changes only the open video.
+- **Tab volume**: one slider for every open university tab and the tabs you open later. A tab you muted stays muted. To change a single tab, use the speaker and slider above its page. See [Tiles and tabs](#tiles).
 - **Tiles and tabs**: **Arrange the open tabs** and **Where new tabs open**. See [Tiles and tabs](#tiles).
 - **Review**: how much you want to still remember when a card comes back: 80%, 85%, 90% (default), or 95%. Higher means more reviews each day.
 - **Your data on this device**: backups, importing, and erasing.

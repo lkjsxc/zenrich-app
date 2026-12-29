@@ -174,12 +174,12 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     if wait(main, "JSON.stringify(window.__seeded)")? != true {
         return Err("seed lecture failed".into());
     }
-    // The student's volume, set in Settings before any lesson is open.
+    // The volume of new tabs, set in Settings before any lesson is open.
     main.eval("location.hash='#/settings'")
         .map_err(|_| "open settings")?;
     wait(
         main,
-        "JSON.stringify((i=>{if(!i)return null;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'35');i.dispatchEvent(new Event('input',{bubbles:true}));return true})(document.querySelector('.settings-section .video-volume input')))",
+        "JSON.stringify((i=>{if(!i)return null;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'35');i.dispatchEvent(new Event('input',{bubbles:true}));return true})(document.querySelector('.settings-section .tab-volume input')))",
     )
     .map_err(|e| format!("volume in Settings: {e}"))?;
     thread::sleep(Duration::from_secs(1));
@@ -228,8 +228,18 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     // Pacing keeps 10 s between page actions: course page, chapter, video,
     // quiz, answer. Allow for all of them and the lecture preparation.
     let mut runs = Value::Null;
+    let mut heard = Value::Null;
     for _ in 0..480 {
         thread::sleep(Duration::from_secs(1));
+        // What the engine plays at; the page only sees its own 0.8.
+        if let Some(volume) = browser::study::probe(
+            app,
+            "const v=[...document.querySelectorAll('iframe')].map(f=>f.contentDocument?.querySelector('video')).find(Boolean);return JSON.stringify(v&&v.currentTime>0.5?v.volume.toFixed(2):null);",
+        )
+        .filter(|v| !v.is_null())
+        {
+            heard = volume;
+        }
         runs = study_runs(main)?;
         if runs[0]["status"] != "running" && !runs[0]["status"].is_null() {
             break;
@@ -285,12 +295,13 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
         || seen["stuck"] != "halted"
-        || seen["volume"] != "0.35"
+        || seen["volume"] != "0.80"
+        || heard != "0.28"
         || seen["counts"] != format!("Submissions: {submissions}")
         || seen["watched"] != "視聴済み"
         || seen["path"] != "/courses/1/chapters/2"
     {
-        return Err(format!("study page: {seen}"));
+        return Err(format!("study page: {seen}; heard at {heard}"));
     }
     // The run is finished: the panel shows it and offers neither Pause nor Resume.
     let panel = wait(

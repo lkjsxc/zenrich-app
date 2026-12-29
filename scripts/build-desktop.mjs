@@ -9,12 +9,13 @@ for (const name of await readdir("dist", { recursive: true })) {
 for (const file of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"])
   await cp(file, `dist/${file}`);
 
-// The desktop app evaluates these in an isolated world of a university tab
-// (src-tauri/src/browser/study.rs embeds them); they are not web assets.
+// The desktop app runs these in university tabs: the Study runner in an isolated
+// world (browser/study.rs), the volume in every page (browser/volume.rs).
+// They are not web assets.
 await mkdir(".cache/desktop", { recursive: true });
 for (const [entry, name] of [
   ["tab-runner-entry", "study-runner"],
-  ["page-volume-entry", "page-volume"],
+  ["tab-volume-entry", "tab-volume"],
 ])
   await build({
     entryPoints: [`companion/${entry}.ts`],
