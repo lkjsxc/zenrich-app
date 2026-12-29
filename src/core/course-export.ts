@@ -230,7 +230,8 @@ export function courseFiles(c: CourseData, folder: string): CourseExport {
       const items = archive.items
         .filter((i) => i.chapterId === chapter.id)
         .sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
-      const tests = c.quizzes.filter((q) =>
+      // A restored backup can hold the same course twice; its tests are one.
+      const tests = [...left].filter((q) =>
         q.id.startsWith(`/courses/${archive.courseId}/chapters/${chapter.id}/`),
       );
       if (!items.length && !tests.length) continue;

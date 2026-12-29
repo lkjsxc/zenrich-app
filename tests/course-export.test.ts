@@ -249,3 +249,13 @@ it("carries tests through a workspace backup", async () => {
   await importWorkspace(file);
   expect(await db.quizLogs.toArray()).toEqual([log]);
 });
+
+it("exports a test once when a restored backup repeats its course", async () => {
+  const backup = await createWorkspaceArchive();
+  await importWorkspace(new File([backup.buffer as ArrayBuffer], "w.zenrich"));
+  expect(await db.courseArchives.count()).toBe(2);
+  expect(await db.quizLogs.count()).toBe(1);
+  const courses = (await readCourses()).filter((c) => c.title === "倫理");
+  const tests = layOut(courses).texts.filter((t) => t.name.includes("/Test "));
+  expect(tests.map((t) => t.name)).toHaveLength(1);
+});
