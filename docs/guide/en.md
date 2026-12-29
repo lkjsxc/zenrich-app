@@ -20,7 +20,7 @@ Desktop packages include everything needed for local transcription and text extr
 
 From top to bottom, the sidebar on the left holds:
 
-- **Search your library**: finds saved pages as you type.
+- **Search your library**: finds passages in your saved pages as you type.
 - **University**: **ZEN Study** and **ZEN Portal**. A dot marks a site that is open.
 - **Workspace**: **Today**, **Library**, **Review**, and **Archive**, plus **Study** and **Planner** once you switch them on.
 - **More tools**: **Collect courses**, **AI assistant**, and **Transcripts**.
@@ -234,12 +234,20 @@ When a university page downloads a PDF, Office document, image, or text file to 
 
 - **New page**: write a note of your own. Edits are saved as you type.
 - **Import document or image**: add a text, PDF, subtitle, Office, or image file here, in **Transcripts**, or from a page's download notice. Scanned PDF pages and PNG, JPEG, WebP, BMP, GIF, and SVG images run on-device Japanese and English OCR. See [Transcripts and course collection](#transcripts) for formats and limits.
-- **Search**: type words from a title, course, or text in the search field above the list or in the sidebar.
+- **Search**: type words from a title, course, or text in the search field above the list or in the sidebar; see **Searching your pages** below.
 - **Pin note**: keeps a page at the top of the list. To have **AI assistant** read a page with every message, use **Pin pages** in the assistant's **Options**; see [AI assistant](#assistant).
 - **Summarize**: each **Library** page has a **Summarize** button with **Short**, **Medium**, or **Detailed** length, in the language of the page (**Same as the sources**), **Japanese**, or **English**. You can switch to another tab while a summary runs and return when it finishes.
 - **Make cards**: turn the page into review cards; see [Review](#review).
 - **Export Markdown**: save the page as a `.md` file.
 - **Archive page** and **Delete page**: an archived page can be restored in **Archive**; a deleted page cannot.
+
+## Searching your pages
+
+The results are the passages themselves, grouped by page, with the matching words marked. A transcript passage shows its time in the lecture and a document passage its page number. Click a passage to open its page at that place, shaded until you edit the page. **All pages** returns to the results.
+
+**Search by meaning** also finds passages that say the same thing in other words or in another language: a search for 録音の同意 can find an English slide about informed consent. They are listed under **In other words**. To set it up, press **Turn on search by meaning** under the results of a search, or **Turn on** in **Settings** → **AI and transcription** → **Search by meaning**. The first time, it downloads a small extra model (639 MB), which then reads all your pages on this computer, and new pages as you add them. Until it has finished, and with it turned off, search finds words.
+
+**AI assistant** uses search by meaning too when it looks something up in your lectures. If results look wrong, press **Read all pages again** in the same section.
 
 ## Today and Deadlines
 
@@ -266,6 +274,8 @@ Press `Ctrl+Enter` (`Cmd+Enter` on macOS) to send a message, and `Enter` to star
 When you ask about a course, the assistant opens your lectures itself without requiring you to pick sources first. It knows which lecture is open in a **ZEN Study** tab and reads any pages you pinned. Both local AI on this computer and an online AI service can look up and cite your lectures. You can watch each lookup as it runs and the answer as it is written.
 
 When the model thinks before it answers and its service passes that text on, a **Thinking** line above the answer shows the sentence it is on. Click the line to open the full text in place and follow it. Afterwards the line says how long the model thought. Some models and services send no thinking, and then no line appears.
+
+Thinking first takes extra time. To get answers sooner, open **Options** and choose **Answer without thinking first**; **Think before answering** turns it back on. The choice is not offered for a service that Zenrich cannot ask to think.
 
 Under a finished answer, **Copy** copies it and **Save as a page** keeps it in **Library** with its sources.
 
