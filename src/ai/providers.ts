@@ -1,3 +1,4 @@
+import { enqueueJob, jobSignal } from "./queue";
 import { isLocalProvider } from "./local-provider";
 import type { Provider } from "../core/schema";
 import { pictureLabel, pictureUrl, type Picture } from "./pictures";
@@ -287,7 +288,7 @@ export function bindProvider(
   const unsubscribe = credentials.onInvalidate((id) => {
     if (bindings.includes(id)) revoked.abort();
   });
-  const signal = AbortSignal.any([parentSignal, revoked.signal]);
+  const signal = jobSignal(parentSignal, revoked.signal);
   return {
     request,
     signal,
@@ -315,14 +316,20 @@ export async function generate(
   pictures: Picture[] = [],
 ) {
   if (isLocalProvider(p)) {
-    const { generateLocal } = await import("./local");
-    return generateLocal(
-      instruction ?? systemPrompt(p),
-      prompt,
-      p.maxTokens,
+    return enqueueJob(
+      { key: "generate", kind: "other", lane: "local" },
       parentSignal,
-      schema,
-      pictures,
+      async (parentSignal) => {
+        const { generateLocal } = await import("./local");
+        return generateLocal(
+          instruction ?? systemPrompt(p),
+          prompt,
+          p.maxTokens,
+          parentSignal,
+          schema,
+          pictures,
+        );
+      },
     );
   }
   const {
@@ -332,75 +339,81 @@ export async function generate(
     redact,
   } = bindProvider(p, prompt, parentSignal, instruction, credential, pictures);
   try {
-    let response: Response;
-    try {
-      response = await transport(r.url, {
-        method: "POST",
-        headers: r.headers,
-        body: JSON.stringify(r.body),
-        signal,
-        credentials: "omit",
-        redirect: "error",
-      });
-    } catch (e) {
-      if (signal.aborted) throw new Error("Request cancelled.");
-      throw new ProviderError(
-        "Could not reach this provider. Check the endpoint and connection. Browser providers must allow CORS; the desktop app can make direct requests.",
-        0,
-        "transient",
-      );
-    }
-    if (!response.ok) {
-      let detail = "";
-      let daily = false;
-      const hint = response.headers.get("Retry-After");
-      let retryAt = hint
-        ? /^\d+(\.\d+)?$/.test(hint)
-          ? Date.now() + Number(hint) * 1000
-          : Date.parse(hint)
-        : 0;
-      const reset = Number(response.headers.get("X-RateLimit-Reset"));
-      if (Number.isFinite(reset) && reset > Date.now() / 1000)
-        retryAt = Math.max(retryAt || 0, reset * 1000);
-      try {
-        const data = await response.json();
-        daily = /per.?day|daily|per_day/i.test(
-          JSON.stringify(data?.error ?? {}).slice(0, 16000),
-        );
-        const retry = data?.error?.details?.find(
-          (d: any) => typeof d.retryDelay === "string",
-        )?.retryDelay;
-        if (/^\d+(\.\d+)?s$/.test(retry ?? ""))
-          retryAt = Math.max(
-            retryAt || 0,
-            Date.now() + parseFloat(retry) * 1000,
+    return await enqueueJob(
+      { key: "generate", kind: "other", lane: "online" },
+      signal,
+      async (signal) => {
+        let response: Response;
+        try {
+          response = await transport(r.url, {
+            method: "POST",
+            headers: r.headers,
+            body: JSON.stringify(r.body),
+            signal,
+            credentials: "omit",
+            redirect: "error",
+          });
+        } catch (e) {
+          if (signal.aborted) throw new Error("Request cancelled.");
+          throw new ProviderError(
+            "Could not reach this provider. Check the endpoint and connection. Browser providers must allow CORS; the desktop app can make direct requests.",
+            0,
+            "transient",
           );
-        if (typeof data?.error?.message === "string")
-          detail = data.error.message.replace(
-            /sk-[A-Za-z0-9_-]+/g,
-            "[credential]",
+        }
+        if (!response.ok) {
+          let detail = "";
+          let daily = false;
+          const hint = response.headers.get("Retry-After");
+          let retryAt = hint
+            ? /^\d+(\.\d+)?$/.test(hint)
+              ? Date.now() + Number(hint) * 1000
+              : Date.parse(hint)
+            : 0;
+          const reset = Number(response.headers.get("X-RateLimit-Reset"));
+          if (Number.isFinite(reset) && reset > Date.now() / 1000)
+            retryAt = Math.max(retryAt || 0, reset * 1000);
+          try {
+            const data = await response.json();
+            daily = /per.?day|daily|per_day/i.test(
+              JSON.stringify(data?.error ?? {}).slice(0, 16000),
+            );
+            const retry = data?.error?.details?.find(
+              (d: any) => typeof d.retryDelay === "string",
+            )?.retryDelay;
+            if (/^\d+(\.\d+)?s$/.test(retry ?? ""))
+              retryAt = Math.max(
+                retryAt || 0,
+                Date.now() + parseFloat(retry) * 1000,
+              );
+            if (typeof data?.error?.message === "string")
+              detail = data.error.message.replace(
+                /sk-[A-Za-z0-9_-]+/g,
+                "[credential]",
+              );
+            detail = redact(detail);
+            detail = detail.replace(/AIza[A-Za-z0-9_-]+/g, "[credential]");
+            detail = detail.slice(0, 500);
+          } catch {
+            /* Status alone is enough if the server returned a non-JSON error. */
+          }
+          throw new ProviderError(
+            `Provider returned HTTP ${response.status}. ${detail || statusHint(response.status)}`,
+            response.status,
+            response.status === 429 && daily
+              ? "daily"
+              : [429, 502, 503, 504].includes(response.status)
+                ? "transient"
+                : "permanent",
+            Number.isFinite(retryAt) ? retryAt : 0,
           );
-        detail = redact(detail);
-        detail = detail.replace(/AIza[A-Za-z0-9_-]+/g, "[credential]");
-        detail = detail.slice(0, 500);
-      } catch {
-        /* Status alone is enough if the server returned a non-JSON error. */
-      }
-      throw new ProviderError(
-        `Provider returned HTTP ${response.status}. ${detail || statusHint(response.status)}`,
-        response.status,
-        response.status === 429 && daily
-          ? "daily"
-          : [429, 502, 503, 504].includes(response.status)
-            ? "transient"
-            : "permanent",
-        Number.isFinite(retryAt) ? retryAt : 0,
-      );
-    }
-    const raw = await response.text();
-    if (raw.length > 2_000_000)
-      throw new Error("Provider response is too large.");
-    return extractAnswer(JSON.parse(raw), p.protocol);
+        }
+        const raw = await response.text();
+        if (raw.length > 2_000_000)
+          throw new Error("Provider response is too large.");
+        return extractAnswer(JSON.parse(raw), p.protocol);
+      },
+    );
   } finally {
     unsubscribe();
   }

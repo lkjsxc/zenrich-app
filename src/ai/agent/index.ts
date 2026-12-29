@@ -1,3 +1,4 @@
+import { enqueueJob, jobSignal } from "../queue";
 import type { Provider } from "../../core/schema";
 import type { ChatTurn } from "../chat";
 import { parseCitations, type Citation, type Evidence } from "../citations";
@@ -165,7 +166,10 @@ export class StudyAgent {
   private read: (Evidence & { updatedAt: number })[] = [];
   private steering: string[] = [];
   private followups: string[] = [];
-  private active?: AbortController;
+  private requests = new Set<AbortController>();
+  private get active(): AbortController | undefined {
+    return this.requests.values().next().value;
+  }
 
   constructor(provider: Provider, { history = [] }: AgentOptions = {}) {
     this.provider = { ...provider };
@@ -183,7 +187,7 @@ export class StudyAgent {
     this.provider = { ...provider };
   }
   abort() {
-    this.active?.abort();
+    for (const request of this.requests) request.abort();
   }
   reset() {
     if (this.busy) throw new Error("busy");
@@ -224,44 +228,54 @@ export class StudyAgent {
     library: Library,
     { signal, onEvent = () => {} }: RunOptions = {},
   ): Promise<Answer[]> {
-    if (this.busy) throw new Error("busy");
-    const active = (this.active = new AbortController());
-    const parent = signal
-      ? AbortSignal.any([signal, active.signal])
-      : active.signal;
+    const active = new AbortController();
+    this.requests.add(active);
+    const parent = signal ? jobSignal(signal, active.signal) : active.signal;
     let connection: ReturnType<typeof connect> | undefined;
     try {
       parent.throwIfAborted();
       if (!message.trim()) throw new Error("empty_message");
       const local = isLocalProvider(this.provider);
-      const tools = new StudyTools(library, this.labels, local);
-      this.forget(tools);
-      // Behind the instruction, the list of pages stays in the local server's
-      // cache from one turn to the next. A service gets titles only from a lookup.
-      const catalog = tools.catalog(local ? 2000 : 0);
-      connection = connect(
-        this.provider,
-        `${agentInstruction(this.provider)}\n\n${catalog}`,
+      return await enqueueJob(
+        { key: "chat", kind: "chat", lane: local ? "local" : "online" },
         parent,
-        local ? LIMITS.local.tokens : undefined,
+        async (signal) => {
+          try {
+            const tools = new StudyTools(library, this.labels, local);
+            this.forget(tools);
+            // Behind the instruction, the list of pages stays in the local server's
+            // cache from one turn to the next. A service gets titles only from a lookup.
+            const catalog = tools.catalog(local ? 2000 : 0);
+            connection = connect(
+              this.provider,
+              `${agentInstruction(this.provider)}\n\n${catalog}`,
+              signal,
+              local ? LIMITS.local.tokens : undefined,
+            );
+            const answers: Answer[] = [];
+            let next: string | undefined = message.trim();
+            while (next) {
+              connection.signal.throwIfAborted();
+              onEvent({ type: "turn_start", message: next });
+              const answer = await this.turn(
+                next,
+                tools,
+                connection,
+                catalog.length,
+                onEvent,
+              );
+              answers.push(answer);
+              onEvent({ type: "turn_end", answer });
+              next = this.steering.shift() ?? this.followups.shift();
+            }
+            return answers;
+          } finally {
+            this.requests.delete(active);
+            this.steering = [];
+            this.followups = [];
+          }
+        },
       );
-      const answers: Answer[] = [];
-      let next: string | undefined = message.trim();
-      while (next) {
-        connection.signal.throwIfAborted();
-        onEvent({ type: "turn_start", message: next });
-        const answer = await this.turn(
-          next,
-          tools,
-          connection,
-          catalog.length,
-          onEvent,
-        );
-        answers.push(answer);
-        onEvent({ type: "turn_end", answer });
-        next = this.steering.shift() ?? this.followups.shift();
-      }
-      return answers;
     } catch (error) {
       const cause = connection?.signal ?? parent;
       if (cause.aborted) {
@@ -272,9 +286,11 @@ export class StudyAgent {
       throw error;
     } finally {
       connection?.close();
-      this.active = undefined;
-      this.steering = [];
-      this.followups = [];
+      this.requests.delete(active);
+      if (!this.busy) {
+        this.steering = [];
+        this.followups = [];
+      }
     }
   }
 

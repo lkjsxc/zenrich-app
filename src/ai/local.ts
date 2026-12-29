@@ -1,3 +1,4 @@
+import { enqueueJob } from "./queue";
 import type { Picture } from "./pictures";
 import { localProvider, localSupported } from "./local-provider";
 export {
@@ -55,32 +56,46 @@ function operation<T>(
   progress?: (s: LocalStatus) => void,
   partial?: (snapshot: LocalSnapshot) => void,
 ) {
-  signal.throwIfAborted();
-  return withHelper<T>(async (call) => {
-    signal.throwIfAborted();
-    const job = crypto.randomUUID();
-    let running = false;
-    try {
-      let reply = await call(method, { job, ...params });
-      running = true;
-      while (reply.state === "running") {
+  return enqueueJob(
+    { key: method, kind: "other", lane: "local" },
+    signal,
+    (signal) =>
+      withHelper<T>(async (call) => {
         signal.throwIfAborted();
-        if (reply.progress) progress?.(reply.progress);
-        if (reply.partial) partial?.(reply.partial);
-        signal.throwIfAborted();
-        await new Promise((resolve) => setTimeout(resolve, partial ? 80 : 250));
-        signal.throwIfAborted();
-        reply = await call("status", { job });
-      }
-      running = false;
-      signal.throwIfAborted();
-      if (reply.state !== "done")
-        throw new Error(reply.error || "Local AI failed.");
-      return reply.result;
-    } finally {
-      if (running) await call("cancel", { job }).catch(() => {});
-    }
-  });
+        const job = crypto.randomUUID();
+        let running = false;
+        try {
+          let reply = await call(method, { job, ...params });
+          // A reload or recent cancellation can leave a previous helper
+          // draining. It owns the old job. Never cancel it on this one's behalf.
+          while (reply.state === "draining") {
+            signal.throwIfAborted();
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            signal.throwIfAborted();
+            reply = await call(method, { job, ...params });
+          }
+          running = true;
+          while (reply.state === "running") {
+            signal.throwIfAborted();
+            if (reply.progress) progress?.(reply.progress);
+            if (reply.partial) partial?.(reply.partial);
+            signal.throwIfAborted();
+            await new Promise((resolve) =>
+              setTimeout(resolve, partial ? 80 : 250),
+            );
+            signal.throwIfAborted();
+            reply = await call("status", { job });
+          }
+          running = false;
+          signal.throwIfAborted();
+          if (reply.state !== "done")
+            throw new Error(reply.error || "Local AI failed.");
+          return reply.result;
+        } finally {
+          if (running) await call("cancel", { job }).catch(() => {});
+        }
+      }),
+  );
 }
 
 export async function prepareLocal(

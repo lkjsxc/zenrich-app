@@ -37,7 +37,7 @@ pub async fn desktop_local_ai(
                         match helper.call_ai("status", &serde_json::json!({"job": id})) {
                             Ok(s) if s["state"] == "running" => {
                                 *active = Some((id, helper));
-                                return Err("Local AI is busy.".into());
+                                return Ok(serde_json::json!({"state":"draining"}));
                             }
                             Ok(_) => Some(helper),
                             Err(_) => None,

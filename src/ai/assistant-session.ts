@@ -347,7 +347,11 @@ export type AskOptions = {
  */
 export async function ask(message: string, o: AskOptions) {
   const text = message.trim();
-  if (!text || state.busy) return;
+  if (!text) return;
+  if (state.busy) {
+    if (agentKey === keyOf(o.provider)) followUp(text);
+    return;
+  }
   const session = sessionFor(o.provider, o.model);
   const adding = state.files.filter((f) => !f.sentTo && f.note);
   // Files sent to another AI stay out of this one's reach.

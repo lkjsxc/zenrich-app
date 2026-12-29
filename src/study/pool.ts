@@ -1,3 +1,4 @@
+import { enqueueJob, jobSignal } from "../ai/queue";
 import { isLocalProvider } from "../ai/local-provider";
 import type { Picture } from "../ai/pictures";
 import { solveQuiz, type Quiz, type Solution } from "../ai/study";
@@ -130,21 +131,27 @@ export async function solveWithPool(
       "Automatic fallback requires verified free connections only.",
     );
   if (isLocalProvider(profiles[0].provider)) {
-    signal.throwIfAborted();
-    await save({
-      retries: record.checkpoint.retries,
-      attempt: true,
-      message: profiles[0].provider.model,
-    });
-    const result = await (overrides.solve ?? defaults.solve)(
-      profiles[0],
-      quiz,
-      context,
+    return enqueueJob(
+      { key: "quiz", lane: "local", kind: "quiz" },
       signal,
-      overrides.pictures,
+      async (signal) => {
+        signal.throwIfAborted();
+        await save({
+          retries: record.checkpoint.retries,
+          attempt: true,
+          message: profiles[0].provider.model,
+        });
+        const result = await (overrides.solve ?? defaults.solve)(
+          profiles[0],
+          quiz,
+          context,
+          signal,
+          overrides.pictures,
+        );
+        signal.throwIfAborted();
+        return result;
+      },
     );
-    signal.throwIfAborted();
-    return result;
   }
   const deps = { ...defaults, ...overrides },
     retries = structuredClone(record.checkpoint.retries);
@@ -181,42 +188,47 @@ export async function solveWithPool(
       const prior = retries[p.id];
       if (prior?.exhausted && prior.until <= now)
         retries[p.id] = { failures: 0, until: 0, exhausted: false };
-      const attemptSignal = AbortSignal.any([
-        signal,
-        AbortSignal.timeout(120000),
-      ]);
+      let timeout: AbortSignal | undefined;
       try {
-        if (!quotaChecked.has(p.id) || prior?.until) {
-          if (!(await deps.quota(p, attemptSignal)))
-            throw new ProviderError(
-              `${p.label}: daily free allowance used.`,
-              429,
-              "daily",
+        return await enqueueJob(
+          { key: "quiz", kind: "quiz", lane: "online" },
+          signal,
+          async (signal) => {
+            timeout = AbortSignal.timeout(120000);
+            const attemptSignal = jobSignal(signal, timeout);
+            if (!quotaChecked.has(p.id) || prior?.until) {
+              if (!(await deps.quota(p, attemptSignal)))
+                throw new ProviderError(
+                  `${p.label}: daily free allowance used.`,
+                  429,
+                  "daily",
+                );
+              quotaChecked.add(p.id);
+            }
+            await save({
+              retries,
+              attempt: true,
+              message: `Solving with ${p.label} · ${p.provider.model}`,
+            });
+            const result = await deps.solve(
+              p,
+              quiz,
+              context,
+              attemptSignal,
+              overrides.pictures,
             );
-          quotaChecked.add(p.id);
-        }
-        await save({
-          retries,
-          attempt: true,
-          message: `Solving with ${p.label} · ${p.provider.model}`,
-        });
-        const result = await deps.solve(
-          p,
-          quiz,
-          context,
-          attemptSignal,
-          overrides.pictures,
+            if (signal.aborted) throw new Error("Stopped.");
+            await save({
+              retries,
+              message: `Answer received from ${p.label}. Checking the official page…`,
+            });
+            return result;
+          },
         );
-        if (signal.aborted) throw new Error("Stopped.");
-        await save({
-          retries,
-          message: `Answer received from ${p.label}. Checking the official page…`,
-        });
-        return result;
       } catch (error) {
         if (signal.aborted) throw new Error("Stopped.");
         let classified = error;
-        if (attemptSignal.aborted)
+        if (timeout?.aborted)
           classified = new ProviderError("Provider timed out.", 0, "transient");
         if (
           !(classified instanceof ProviderError) ||
