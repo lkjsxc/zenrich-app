@@ -1,3 +1,4 @@
+import { selectedModelId } from "./local-selection";
 import { useEffect, useSyncExternalStore } from "react";
 import {
   localStatus,
@@ -37,13 +38,16 @@ export function localAiMessage(e: unknown) {
 
 export async function checkLocalAi() {
   if (view.checking || view.preparing) return;
+  const model = selectedModelId();
   set({ checking: true, error: "" });
   try {
-    set({ status: await localStatus() });
+    const status = await localStatus();
+    if (model === selectedModelId()) set({ status });
   } catch (e) {
     set({ error: localAiMessage(e) });
   } finally {
     set({ checking: false });
+    if (model !== selectedModelId()) void checkLocalAi();
   }
 }
 
@@ -51,6 +55,7 @@ export async function checkLocalAi() {
  * that looks at pictures. Only on an explicit click. */
 export async function setupLocalAi(vision = false) {
   if (view.preparing) return;
+  const model = selectedModelId();
   const c = new AbortController();
   control = c;
   set({ preparing: true, error: "" });
@@ -76,6 +81,7 @@ export async function setupLocalAi(vision = false) {
   } finally {
     if (control === c) control = undefined;
     set({ preparing: false });
+    if (model !== selectedModelId()) void checkLocalAi();
   }
 }
 

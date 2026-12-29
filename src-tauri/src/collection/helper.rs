@@ -135,18 +135,20 @@ impl Helper {
 /// The exact fields of each local AI request. The helper checks their values.
 fn check_ai(method: &str, params: &Value) -> Result<(), String> {
     let (required, optional): (&[&str], &[&str]) = match method {
-        "ai-info" => (&[], &[]),
+        "ai-models" => (&[], &[]),
+        "ai-info" => (&[], &["model"]),
+        "ai-remove" => (&["job", "model"], &[]),
         "status" | "cancel" => (&["job"], &[]),
         // The part that looks at pictures is a separate, optional download.
-        "ai-prepare" => (&["job"], &["vision"]),
+        "ai-prepare" => (&["job"], &["vision", "model"]),
         "ai-generate" if params.get("chat").is_some() => {
-            (&["job", "system", "chat", "maxTokens"], &[])
+            (&["job", "system", "chat", "maxTokens"], &["model"])
         }
         // A quiz may come with its pictures, and a quiz retry constrains the
         // reply to the answer format.
         "ai-generate" => (
             &["job", "system", "prompt", "maxTokens"],
-            &["schema", "pictures"],
+            &["schema", "pictures", "model"],
         ),
         _ => return Err("Unsupported local AI method.".into()),
     };

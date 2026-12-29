@@ -15,7 +15,7 @@ import time
 import wave
 import zipfile
 import urllib.request
-from local_ai import LocalAI
+from local_ai import DEFAULT, LocalAI
 from server import SEARCH, pause_end
 
 ROOT = Path(os.environ.get('ZENRICH_DATA_DIR', str(Path.home() / '.zenrich')))
@@ -328,14 +328,18 @@ class Host:
         if method == 'hello':
             return {'protocol': 1, 'version': '0.6.0', 'converter': bool(self.ffmpeg()), 'freeBytes': shutil.disk_usage(self.root).free}
         job = p.get('job', '')
-        if method == 'ai-info': return self.ai.info()
-        if method in ('ai-prepare', 'ai-generate'):
+        model = p.get('model', DEFAULT)
+        if method == 'ai-info': return self.ai.info(model)
+        if method == 'ai-models': return self.ai.catalog()
+        if method in ('ai-prepare', 'ai-generate', 'ai-remove'):
             if not isinstance(job, str) or not IDENTIFIER.fullmatch(job):
                 raise ValueError('Invalid job identifier.')
             request = p if method == 'ai-generate' else None
             # The helper outlives one answer: drop finished private text.
             for key in [k for k, v in self.operations.items() if v['state'] != 'running']: del self.operations[key]
-            return self.operation(job, lambda state: self.ai.run(state, request, p.get('vision') is True))
+            if method == 'ai-remove':
+                return self.operation(job, lambda state: self.ai.remove(model))
+            return self.operation(job, lambda state: self.ai.run(state, request, p.get('vision') is True, model))
         if method == 'prepare': return self.operation('prepare', self.prepare)
         if method == 'status':
             state = self.operations.get(job, {'state':'idle'})

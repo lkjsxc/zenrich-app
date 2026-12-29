@@ -1,4 +1,4 @@
-"""One pinned model, its optional picture part and a private llama.cpp process, kept warm briefly."""
+"""Pinned models, an optional picture part and a private llama.cpp process, kept warm briefly."""
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -38,6 +38,81 @@ MODEL = Asset(
 # Lets the same model look at pictures. Optional, and downloaded separately.
 VISION = Asset(MODEL.url.rsplit('/', 1)[0] + '/mmproj-Q8_0.gguf', 559875776,
                '6e0602540b342560e0ec62b182e8ea3bf54cc8e352b5e912f20cbb7a847cf23d')
+# Each entry names a reviewed revision. Split GGUFs must be installed and
+# checked as a unit. llama.cpp discovers the siblings from the first filename.
+DEFAULT = 'nemotron-bolt'
+PARTS = {
+    'qwen4-ja': (
+        Asset('https://huggingface.co/satoyon2026/Qwen4-35B-A3B-Japanese-Tech-GGUF/resolve/'
+              'af273f8c9e8dffc672b0903245ef2a35adb5b8a0/'
+              'Qwen4-35B-A3B-sft-v5-IQ3_XXS.gguf',
+              15715605856, 'b049c3cab65b7a2a09572f75fd0b21f2404e95e15364a4629c7d139b03f75c9d'),
+        Asset('https://huggingface.co/satoyon2026/Qwen4-35B-A3B-Japanese-Tech-GGUF/resolve/'
+              'af273f8c9e8dffc672b0903245ef2a35adb5b8a0/'
+              'Qwen4-35B-A3B-ple-Q8_0.gguf',
+              21760490304, 'b82b03457354816b40edd5ede1bc51e724dd07013353e382c293b445710a5f87'),
+    ),
+    'qwen35-4b': (
+        Asset('https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/'
+              'e87f176479d0855a907a41277aca2f8ee7a09523/'
+              'Qwen3.5-4B-Q4_K_M.gguf',
+              2740937888, '00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4'),
+    ),
+    'qwen4-iq2': (
+        Asset('https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/'
+              'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/'
+              'UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf',
+              12999819360, 'b8c795d710b3c5c52a2546948237c2816d2b968ac1555ff6e357e85b265fbbad'),
+        Asset('https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/'
+              'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/'
+              'UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf',
+              11520258240, '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4'),
+    ),
+    'qwen4-q4': (
+        Asset('https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/'
+              'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/'
+              'UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf',
+              23664328800, 'd37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433'),
+        Asset('https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/'
+              'e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda/'
+              'UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf',
+              11520258240, '419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4'),
+    ),
+}
+# Estimated working set in GiB at the configured context, including weights,
+# attention / recurrent cache, scratch buffers and runtime, excluding the OS.
+MODELS = {
+    DEFAULT: ('NVIDIA-Nemotron-3.5-Bolt-E4B', 'UD-Q4_K_XL', 8, 'OpenMDW-1.1'),
+    'qwen35-4b': ('Qwen3.5-4B', 'Q4_K_M', 6, 'Apache-2.0'),
+    'qwen4-iq2': ('Qwen4-35B-A3B', 'UD-IQ2_XS', 28, 'Apache-2.0'),
+    'qwen4-ja': ('Qwen4-35B-A3B', 'IQ3_XXS', 44, 'Apache-2.0'),
+    'qwen4-q4': ('Qwen4-35B-A3B', 'UD-Q4_K_M', 40, 'Apache-2.0'),
+}
+
+
+def parts(model):
+    if model == DEFAULT:
+        return (MODEL,)
+    if not isinstance(model, str) or model not in PARTS:
+        raise ValueError('unknown_model')
+    return PARTS[model]
+
+
+def ram_bytes():
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+            # MEMORYSTATUSEX begins with length, load and physical RAM.
+            info = (ctypes.c_uint64 * 8)(64)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+                return info[1]
+        else:
+            return os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
 BUILD = 'b13361'
 RELEASE = f'https://github.com/ggml-org/llama.cpp/releases/download/{BUILD}/llama-{BUILD}-bin-'
 RUNTIMES = {
@@ -155,21 +230,71 @@ class LocalAI:
         self.server = None
         self.runtime = RUNTIMES.get((platform.system(), platform.machine().lower()))
 
-    def status(self, state, asset, count):
-        return dict(state=state, model=MODEL.name[:-5], bytes=count, total=asset.size,
-                    asset={MODEL: 'model', VISION: 'vision'}.get(asset, 'runtime'))
+    def status(self, state, asset, count, model=DEFAULT):
+        files = parts(model)
+        if asset in files:
+            count += sum(f.size for f in files[:files.index(asset)])
+            total = sum(f.size for f in files)
+            kind = 'model'
+        else:
+            total = asset.size
+            kind = 'vision' if asset == VISION else 'runtime'
+        return dict(state=state, model=files[0].name[:-5], bytes=count, total=total, asset=kind)
 
     def present(self, asset):
         path = self.root / asset.name
         return path.is_file() and path.stat().st_size == asset.size
 
-    def info(self):
+    def info(self, model=DEFAULT):
+        files = parts(model)
         if not self.runtime:
-            return self.status('unsupported', MODEL, 0)
-        for asset in (self.runtime, MODEL):
+            return self.status('unsupported', files[0], 0, model)
+        for asset in (self.runtime, *files):
             if not self.present(asset):
-                return self.status('missing', asset, 0)
-        return dict(self.status('ready', MODEL, MODEL.size), vision=self.present(VISION))
+                return self.status('missing', asset, 0, model)
+        return dict(self.status('ready', files[-1], files[-1].size, model),
+                    vision=model == DEFAULT and self.present(VISION))
+
+    def catalog(self):
+        free = shutil.disk_usage(self.root.parent).free
+        ram = ram_bytes()
+        machine = dict(freeDiskBytes=free)
+        if ram:
+            machine['ramBytes'] = ram
+        models = []
+        for key, (base, quant, gib, licence) in MODELS.items():
+            files = parts(key)
+            missing = sum(f.size for f in files if not self.present(f))
+            memory = gib * 1024**3
+            if missing + 200_000_000 > free or (ram and ram < memory):
+                fit = 'too-big'
+            elif not ram:
+                fit = 'unknown'
+            elif ram < memory + 4 * 1024**3 or gib > 16:
+                fit = 'slow'
+            else:
+                fit = 'good'
+            ready = self.info(key)['state'] == 'ready'
+            models.append(dict(id=key, name=f'{base} {quant}', base=base, quant=quant,
+                               downloadBytes=sum(f.size for f in files), memoryBytes=memory,
+                               contextTokens=16384, thinks=True, vision=key == DEFAULT,
+                               licence=licence, sourceUrl=files[0].url.split('/resolve/')[0],
+                               isDefault=key == DEFAULT, state=dict(at='ready' if ready else 'absent'),
+                               fit=fit))
+            if key == 'qwen4-ja':
+                models[-1].update(tunedBy='satoyon2026', tunedFor='ja-technical-writing',
+                                  name='Qwen4-35B-A3B Japanese Tech SFT v5 IQ3_XXS')
+        return dict(models=models, machine=machine)
+
+    def remove(self, model):
+        files = parts(model)
+        with self.lock:
+            if self.server and self.server.model_id == model:
+                self.server.stop()
+                self.server = None
+            for asset in files + ((VISION,) if model == DEFAULT else ()):
+                (self.root / asset.name).unlink(missing_ok=True)
+        return self.info(model)
 
     def check(self, state):
         if state['cancel'].is_set() or self.closed.is_set():
@@ -189,7 +314,7 @@ class LocalAI:
             digest.update(chunk)
             if target:
                 target.write(chunk)
-            state['progress'] = self.status('downloading' if target else 'verifying', asset, count)
+            state['progress'] = self.status('downloading' if target else 'verifying', asset, count, state.get('model', DEFAULT))
         return count == asset.size and digest.hexdigest() == asset.sha256
 
     def ensure(self, state, asset, download):
@@ -206,7 +331,7 @@ class LocalAI:
             raise ValueError('Local AI setup required.')
         if shutil.disk_usage(self.root).free < asset.size + 200_000_000:
             raise ValueError('Insufficient disk space for local AI.')
-        state['progress'] = self.status('downloading', asset, 0)
+        state['progress'] = self.status('downloading', asset, 0, state.get('model', DEFAULT))
         # Use public HTTPS without machine Hugging Face credentials. Frozen
         # helpers have certifi even when the system Python trust store is absent.
         context = ssl.create_default_context()
@@ -222,7 +347,11 @@ class LocalAI:
             tmp.replace(path)
         return path
 
-    def run(self, state, request=None, vision=False):
+    def run(self, state, request=None, vision=False, model=DEFAULT):
+        files = parts(model)
+        state['model'] = model
+        if model != DEFAULT and (vision or (request and request.get('pictures'))):
+            raise ValueError('vision_unsupported')
         if not self.runtime:
             raise ValueError('Unsupported local AI platform.')
         if request is not None:
@@ -247,20 +376,23 @@ class LocalAI:
             if request is None:
                 remove_stale(self.root)
                 self.ensure(state, self.runtime, True)
-                self.ensure(state, MODEL, True)
+                for asset in files:
+                    self.ensure(state, asset, True)
                 if vision:
                     self.ensure(state, VISION, True)
-                return self.info()
+                return self.info(model)
             state['limit'] = CHAT_SECONDS if 'chat' in request else REQUEST_SECONDS
             with self.lock:
                 server = self.server
                 # The picture part takes memory, so it is loaded with the model
                 # only once a request has pictures.
                 sees = bool(request.get('pictures'))
-                if server and sees and not server.sees:
+                if server and (server.model_id != model or (sees and not server.sees)):
                     server.stop()
+                    self.server = server = None
                 if not server or not server.claim(state):
                     server = self.server = self.launch(state, sees)
+                    server.model_id = model
                 try:
                     return complete(server.port, server.auth, request, state)
                 except (OSError, http.client.HTTPException):
@@ -276,7 +408,7 @@ class LocalAI:
 
     def launch(self, state, sees):
         archive = self.ensure(state, self.runtime, False)
-        model = self.ensure(state, MODEL, False)
+        model, *extra = [self.ensure(state, asset, False) for asset in parts(state['model'])]
         vision = self.ensure(state, VISION, False) if sees else None
         self.check(state)
         remove_stale(self.root)
@@ -293,7 +425,8 @@ class LocalAI:
                     tar.extractall(stage.name, filter='data')
                 binary = Path(stage.name) / f'llama-{BUILD}' / 'llama-server'
             self.check(state)
-            server = Server(binary, model, stage, state, self.closed, vision)
+            server = Server(binary, model, stage, state, self.closed, vision,
+                            shard=extra[0] if state['model'] == 'qwen4-ja' else None)
         except BaseException:
             stage.cleanup()
             raise
@@ -311,7 +444,7 @@ class Server:
     """A loopback llama.cpp process. One thread owns its whole life: it ends on
     cancellation, on a request over its time limit, when idle, or with the app."""
 
-    def __init__(self, binary, model, stage, state, closed, vision=None):
+    def __init__(self, binary, model, stage, state, closed, vision=None, shard=None):
         self.sees = vision is not None
         self.auth = secrets.token_hex(32)
         self.port = 0
@@ -331,7 +464,8 @@ class Server:
                 '--cache-ram', '0', '-c', '16384', '-b', '256', '-ub', '128',
                 '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on',
                 '-t', str(min(8, os.cpu_count() or 1)),
-                *(['--mmproj', str(vision)] if vision else [])]
+                *(['--mmproj', str(vision)] if vision else []),
+                *(['--shard', str(shard)] if shard else [])]
         self.process = subprocess.Popen(args, env=env, cwd=binary.parent, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                         pass_fds=() if os.name == 'nt' else (stage.lock.fileno(),),

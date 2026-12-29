@@ -1,3 +1,4 @@
+import { selectedModelId } from "../local-selection";
 import type { Provider } from "../../core/schema";
 import { isLocalProvider } from "../local-provider";
 import { bindProvider, ProviderError, transport } from "../providers";
@@ -91,6 +92,7 @@ export function connect(
   maxTokens = provider.maxTokens,
 ) {
   const local = isLocalProvider(provider);
+  const modelId = selectedModelId();
   const binding = local
     ? undefined
     : bindProvider(provider, "", parentSignal, system);
@@ -122,6 +124,7 @@ export function connect(
         maxTokens,
         signal,
         decode.snapshot,
+        modelId,
       );
       decode.frame({ choices: [choice] });
       return decode.finish();

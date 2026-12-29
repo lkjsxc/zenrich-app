@@ -1,3 +1,5 @@
+import type { Catalog } from "./local-models";
+import { modelParams, selectedModelId } from "./local-selection";
 import { enqueueJob } from "./queue";
 import type { Picture } from "./pictures";
 import { localProvider, localSupported } from "./local-provider";
@@ -46,56 +48,67 @@ export async function localStatus(): Promise<LocalStatus> {
       total: 0,
       model: localProvider.model,
     };
-  return withHelper((call) => call("ai-info", {}));
+  return withHelper((call) => call("ai-info", modelParams()));
 }
 
+// Prepare one model at a time without occupying the inference queue.
+let installing: Promise<void> = Promise.resolve();
 function operation<T>(
-  method: "ai-prepare" | "ai-generate",
+  method: "ai-prepare" | "ai-generate" | "ai-remove",
   params: Record<string, unknown>,
   signal: AbortSignal,
   progress?: (s: LocalStatus) => void,
   partial?: (snapshot: LocalSnapshot) => void,
 ) {
-  return enqueueJob(
-    { key: method, kind: "other", lane: "local" },
-    signal,
-    (signal) =>
-      withHelper<T>(async (call) => {
-        signal.throwIfAborted();
-        const job = crypto.randomUUID();
-        let running = false;
-        try {
-          let reply = await call(method, { job, ...params });
-          // A reload or recent cancellation can leave a previous helper
-          // draining. It owns the old job. Never cancel it on this one's behalf.
-          while (reply.state === "draining") {
-            signal.throwIfAborted();
-            await new Promise((resolve) => setTimeout(resolve, 100));
-            signal.throwIfAborted();
-            reply = await call(method, { job, ...params });
-          }
-          running = true;
-          while (reply.state === "running") {
-            signal.throwIfAborted();
-            if (reply.progress) progress?.(reply.progress);
-            if (reply.partial) partial?.(reply.partial);
-            signal.throwIfAborted();
-            await new Promise((resolve) =>
-              setTimeout(resolve, partial ? 80 : 250),
-            );
-            signal.throwIfAborted();
-            reply = await call("status", { job });
-          }
-          running = false;
+  const run = (signal: AbortSignal) =>
+    withHelper<T>(async (call) => {
+      signal.throwIfAborted();
+      const job =
+        (method === "ai-prepare" ? "download-" : "") + crypto.randomUUID();
+      let running = false;
+      try {
+        let reply = await call(method, { job, ...params });
+        // A reload or recent cancellation can leave a previous helper
+        // draining. It owns the old job. Never cancel it on this one's behalf.
+        while (reply.state === "draining") {
           signal.throwIfAborted();
-          if (reply.state !== "done")
-            throw new Error(reply.error || "Local AI failed.");
-          return reply.result;
-        } finally {
-          if (running) await call("cancel", { job }).catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          signal.throwIfAborted();
+          reply = await call(method, { job, ...params });
         }
-      }),
-  );
+        running = true;
+        while (reply.state === "running") {
+          signal.throwIfAborted();
+          if (reply.progress) progress?.(reply.progress);
+          if (reply.partial) partial?.(reply.partial);
+          signal.throwIfAborted();
+          await new Promise((resolve) =>
+            setTimeout(resolve, partial ? 80 : 250),
+          );
+          signal.throwIfAborted();
+          reply = await call("status", { job });
+        }
+        running = false;
+        signal.throwIfAborted();
+        if (reply.state !== "done")
+          throw new Error(reply.error || "Local AI failed.");
+        return reply.result;
+      } finally {
+        if (running) await call("cancel", { job }).catch(() => {});
+      }
+    });
+  if (method === "ai-prepare") {
+    const result = installing.then(() => {
+      signal.throwIfAborted();
+      return run(signal);
+    });
+    installing = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+  return enqueueJob({ key: method, kind: "other", lane: "local" }, signal, run);
 }
 
 export async function prepareLocal(
@@ -103,10 +116,11 @@ export async function prepareLocal(
   onProgress?: (s: LocalStatus) => void,
   /** Also download the part that looks at pictures. */
   vision = false,
+  id = selectedModelId(),
 ) {
   const status = await operation<LocalStatus>(
     "ai-prepare",
-    vision ? { vision } : {},
+    { ...modelParams(id), ...(vision ? { vision } : {}) },
     signal,
     onProgress,
   );
@@ -125,6 +139,7 @@ export function generateLocal(
   return operation<string>(
     "ai-generate",
     {
+      ...modelParams(),
       system,
       prompt,
       maxTokens,
@@ -146,12 +161,18 @@ export function streamLocal(
   maxTokens: number,
   signal: AbortSignal,
   partial: (snapshot: LocalSnapshot) => void,
+  id = selectedModelId(),
 ) {
   return operation<unknown>(
     "ai-generate",
-    { system, chat, maxTokens },
+    { ...modelParams(id), system, chat, maxTokens },
     signal,
     undefined,
     partial,
   );
 }
+
+export const localCatalog = (): Promise<Catalog> =>
+  withHelper((call) => call("ai-models", {}));
+export const removeLocal = (model: string) =>
+  operation<LocalStatus>("ai-remove", { model }, new AbortController().signal);

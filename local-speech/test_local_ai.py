@@ -36,6 +36,36 @@ class LocalAITests(unittest.TestCase):
         self.state = {'cancel': threading.Event()}
         self.params = {'system': 'rules', 'prompt': 'lecture', 'maxTokens': 20}
 
+    def test_only_pinned_models_are_available(self):
+        catalog = self.host.call('ai-models', {})
+        models = catalog['models']
+        self.assertEqual(len([m for m in models if m['isDefault']]), 1)
+        qwen = [m for m in models if m['base'] == 'Qwen4-35B-A3B']
+        self.assertEqual(sorted(m['downloadBytes'] for m in qwen), [24520077600, 35184587040, 37476096160])
+        self.assertEqual([m['tunedBy'] for m in qwen if 'tunedBy' in m], ['satoyon2026'])
+        for model in models:
+            self.assertGreater(model['memoryBytes'], model['downloadBytes'])
+            if not model['isDefault']: self.assertTrue(model['sourceUrl'].startswith('https://huggingface.co/'))
+        with self.assertRaises(ValueError):
+            self.host.call('ai-info', {'model': '../../other.gguf'})
+
+    @patch('local_ai.urllib.request.urlopen')
+    def test_split_model_checks_all_parts_and_removal_keeps_the_default(self, download):
+        assets = (fixture('first.gguf', b'first'), fixture('second.gguf', b'second'))
+        download.side_effect = [io.BytesIO(data) for data in (b'runtime', b'model', b'first', b'second')]
+        self.ai.run(self.state)
+        with patch.dict(local_ai.PARTS, {'test': assets}):
+            self.ai.run(self.state, model='test')
+            self.assertEqual(self.ai.info('test')['state'], 'ready')
+            (self.ai.root / 'second.gguf').write_bytes(b'bogus!')
+            with self.assertRaisesRegex(ValueError, 'setup'):
+                self.ai.run(self.state, self.params, model='test')
+            self.assertEqual(self.ai.info('test')['state'], 'missing')
+            self.ai.remove('test')
+            self.assertFalse((self.ai.root / 'first.gguf').exists())
+            self.assertEqual(self.ai.info()['state'], 'ready')
+        self.assertEqual(download.call_count, 4)
+
     @patch('local_ai.urllib.request.urlopen')
     def test_only_explicit_setup_downloads_and_verified_files_are_reused(self, download):
         self.assertEqual(self.ai.info()['state'], 'missing')
