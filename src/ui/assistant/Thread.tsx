@@ -1,7 +1,7 @@
 // One question and its live answer: lookups as they happen, quiet thinking,
 // the streamed text, then the final answer with checked line citations.
 import { Message } from "../shared";
-import { memo, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   BookOpen,
@@ -224,6 +224,89 @@ function doing(turn: Turn, notes: ReadonlyMap<string, ChatNote>) {
   return turn.steps.length ? "Deciding what to read next…" : "Thinking…";
 }
 
+/** Whole seconds from the first thought to the first word of the answer. */
+function thoughtSeconds(
+  turn: Turn & { thinkingStartedAt?: number; thinkingEndedAt?: number },
+) {
+  if (!turn.thinkingStartedAt || !turn.thinkingEndedAt) return;
+  return Math.max(
+    1,
+    Math.round((turn.thinkingEndedAt - turn.thinkingStartedAt) / 1000),
+  );
+}
+
+/** The sentence being thought, for the folded line. */
+function latestThought(text: string) {
+  const line = text.trimEnd().split("\n").at(-1) ?? "";
+  return line
+    .slice(-400)
+    .split(/(?<=[。．！？!?]|\.\s)/)
+    .at(-1)!
+    .replace(/[*_`#>]/g, "")
+    .trim()
+    .slice(-160);
+}
+
+/**
+ * The model's thinking. Folded, it is one line: the sentence being thought
+ * while it runs, how long it took afterwards. Opened, it follows the newest
+ * text until the student scrolls back.
+ */
+function Thinking({
+  text,
+  live,
+  seconds,
+}: {
+  text: string;
+  /** Still thinking: no answer text yet and no lookup under way. */
+  live: boolean;
+  seconds?: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && open && live && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [text, open, live]);
+  return (
+    <details
+      className={"chat-thinking" + (live ? " live" : "")}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>
+        <ChevronRight size={13} aria-hidden="true" />
+        <span className="thinking-title">
+          {live
+            ? "Thinking"
+            : seconds
+              ? `Thought for ${seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`}`
+              : "Thoughts"}
+        </span>
+        {live && !open && (
+          <span className="thinking-now" aria-hidden="true">
+            {latestThought(text)}
+          </span>
+        )}
+      </summary>
+      <div
+        ref={box}
+        className="thinking-text"
+        tabIndex={0}
+        role="region"
+        aria-label="The model's thinking"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+        }}
+      >
+        {text}
+      </div>
+    </details>
+  );
+}
+
 function Sources({
   turn,
   citations,
@@ -323,6 +406,8 @@ export const TurnView = memo(function TurnView({
             ? "Correction, asked after the answer finished"
             : "";
   const text = turn.answer?.text ?? turn.draft;
+  const last = turn.steps.at(-1);
+  const looking = last?.kind === "tool" && !last.result;
   return (
     <>
       <li
@@ -411,12 +496,11 @@ export const TurnView = memo(function TurnView({
               </button>
             ))}
           {turn.thinking && (
-            <details className="chat-thinking">
-              <summary>
-                {running && !turn.draft ? "Show thinking" : "Thought process"}
-              </summary>
-              <div>{turn.thinking}</div>
-            </details>
+            <Thinking
+              text={turn.thinking}
+              live={running && !turn.draft && !looking}
+              seconds={thoughtSeconds(turn)}
+            />
           )}
           {text && (
             <div className="chat-bubble rich" aria-live="off">

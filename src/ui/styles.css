@@ -4154,15 +4154,43 @@ kbd {
   color: var(--muted);
 }
 .chat-thinking summary {
-  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   padding: 2px 0;
+  cursor: pointer;
+  list-style: none;
 }
-.chat-thinking div {
-  max-height: 220px;
-  margin: 4px 0 0;
+.chat-thinking summary::-webkit-details-marker {
+  display: none;
+}
+.chat-thinking summary:hover .thinking-title {
+  color: var(--ink);
+}
+.chat-thinking summary svg {
+  flex: none;
+}
+.chat-thinking[open] summary svg {
+  transform: rotate(90deg);
+}
+.thinking-title {
+  flex: none;
+}
+.thinking-now {
+  min-width: 0;
+  overflow: hidden;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thinking-text {
+  max-height: min(320px, 40vh);
+  margin: 4px 0 0 6px;
   padding: 6px 0 6px 12px;
   overflow: auto;
   border-left: 2px solid var(--line);
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   line-height: 1.6;
 }

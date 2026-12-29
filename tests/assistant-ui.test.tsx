@@ -239,8 +239,11 @@ describe("Assistant chat on the study agent", () => {
     );
     // Text written before a lookup stays as a quiet note, not the answer.
     expect(q(".note-line")?.textContent).toBe("Let me check.");
-    expect(q(".chat-thinking summary")?.textContent).toBe("Show thinking");
-    expect(q(".chat-thinking div")?.textContent).toBe("Search first.");
+    // Folded: one line with the thought under way.
+    expect(q(".chat-thinking")?.hasAttribute("open")).toBe(false);
+    expect(q(".thinking-title")?.textContent).toBe("Thinking");
+    expect(q(".thinking-now")?.textContent).toBe("Search first.");
+    expect(q(".thinking-text")?.textContent).toBe("Search first.");
     // Steer, Follow up and Stop replace Send while it works.
     expect(button("Stop")).toBeTruthy();
     expect(button("Send")).toBeUndefined();
@@ -266,7 +269,9 @@ describe("Assistant chat on the study agent", () => {
     );
     expect(q(".cite-row.verified")?.textContent).toContain("第5回 講義L3–L4");
     expect(q(".cite-row.unverified")?.textContent).toContain("not checked");
-    expect(q(".chat-thinking summary")?.textContent).toBe("Thought process");
+    expect(q(".chat-thinking summary")?.textContent).toMatch(
+      /^(Thoughts|Thought for \d+ s)$/,
+    );
     // Done: the lookups fold into one line.
     expect(q(".activity-toggle")?.textContent).toBe(
       "2 lookups · read 第5回 講義",
