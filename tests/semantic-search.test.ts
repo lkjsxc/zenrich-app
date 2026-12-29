@@ -79,6 +79,16 @@ it("returns words before meaning, searches across languages and maps back to the
   expect(await db.vectors.count()).toBe(1);
 });
 
+it("finds a word on every page that has it, however often one page says it", async () => {
+  const often = newNote({ title: "a", body: "speed limit\n".repeat(4000) });
+  const once = Array.from({ length: 80 }, (_, i) =>
+    newNote({ title: `page ${i}`, body: `Lecture ${i} mentions speed once.` }),
+  );
+  await db.notes.bulkPut([often, ...once]);
+  const [hits] = await collect(search("speed"));
+  expect(new Set(hits.map((h) => h.noteId)).size).toBe(81);
+});
+
 it.each([
   ["Insufficient disk space for local AI.", "disk"],
   ["Local AI download verification failed.", "verification"],

@@ -2422,7 +2422,7 @@ main#main:focus {
 .search-place {
   flex: none;
   min-width: 40px;
-  color: var(--muted);
+  color: var(--action);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -2455,8 +2455,8 @@ main#main:focus {
   flex: 1 1 320px;
   margin: 0;
 }
-.search-results > .local-progress {
-  margin-top: 24px;
+.search-offer-progress {
+  flex: 1 1 320px;
 }
 .library-row {
   display: flex;

@@ -1,5 +1,6 @@
 // Search by meaning: a second, small model reads every page once on this
 // computer. The offer under search results, and its place in Settings.
+import { useState } from "react";
 import { RefreshCw, TextSearch } from "lucide-react";
 import { localSupported } from "../ai/local";
 import { pause, rebuild, resume, useIndexStatus } from "../search";
@@ -42,9 +43,7 @@ function Progress() {
           style={percent === undefined ? undefined : { width: `${percent}%` }}
         />
       </div>
-      <p className="local-progress-line" role="status">
-        {text}
-      </p>
+      <p className="local-progress-line">{text}</p>
     </div>
   );
 }
@@ -54,12 +53,32 @@ const busy = (at: string) => at === "building" || at === "downloading";
 /** Under the results of a search, until it is set up. */
 export function MeaningOffer() {
   const s = useIndexStatus();
+  const [pressed, setPressed] = useState(false);
   if (!localSupported() || s.at === "ready") return null;
-  if (busy(s.at)) return <Progress />;
+  if (busy(s.at))
+    return (
+      <div className="search-offer">
+        <div className="search-offer-progress">
+          <strong className="small">Search by meaning</strong>
+          <Progress />
+        </div>
+        <button
+          type="button"
+          className="button secondary"
+          autoFocus={pressed}
+          onClick={pause}
+        >
+          Stop
+        </button>
+      </div>
+    );
   return (
     <div className="search-offer">
       {s.at === "failed" ? (
-        <Message role="alert" text={failure(s.code)} />
+        <div className="search-offer-progress">
+          <strong className="small">Search by meaning</strong>
+          <Message role="alert" text={failure(s.code)} />
+        </div>
       ) : (
         <p className="small">
           <strong>Search by meaning</strong> also finds passages that say it in
@@ -71,7 +90,10 @@ export function MeaningOffer() {
       <button
         type="button"
         className="button secondary"
-        onClick={() => void resume()}
+        onClick={() => {
+          setPressed(true);
+          void resume();
+        }}
       >
         {s.at === "failed" ? "Try again" : "Turn on search by meaning"}
       </button>
@@ -104,8 +126,9 @@ export function MeaningSettings() {
       <p className="muted small">
         Library search and the AI assistant also find passages that say the same
         thing in other words or in another language. A small extra model reads
-        your pages on this computer, and new pages as you add them. Nothing is
-        sent.{" "}
+        your pages on this computer, and new pages as you add them. If the
+        assistant uses an online AI service, that service gets the passages it
+        looks up.{" "}
         {s.at === "ready"
           ? `It has read ${s.total.toLocaleString()} passages.`
           : `The first time, it downloads ${formatBytes(s.modelBytes)}.`}

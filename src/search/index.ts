@@ -31,11 +31,30 @@ export type Hit = {
 export type SearchOptions = {
   course?: string;
   kinds?: readonly Note["kind"][];
+  /** Passages found by meaning. Passages with the words are never cut. */
   limit?: number;
   signal?: AbortSignal;
 };
 const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
 type Part = { note: Note; start: number; end: number; text: string };
+/** The lecture time or the page number that holds `at` in a note's body. */
+export function placeAt(
+  { kind, body }: Pick<Note, "kind" | "body">,
+  at: number,
+): Pick<Hit, "startSeconds" | "page"> {
+  if (kind === "transcript") {
+    const line = at ? body.lastIndexOf("\n", at - 1) + 1 : 0;
+    const time = /^\[(\d{2,3}):(\d{2})[–-]/.exec(body.slice(line, line + 12));
+    return time ? { startSeconds: Number(time[1]) * 60 + Number(time[2]) } : {};
+  }
+  if (kind === "document") {
+    // A passage may begin just before the heading of its page.
+    const head = body.lastIndexOf("\n## Page ", at + 3) + 1;
+    const page = /^## Page (\d+)/.exec(body.slice(head, head + 20));
+    return page ? { page: Number(page[1]) } : {};
+  }
+  return {};
+}
 const idOf = ({ note, start }: Part) => JSON.stringify([note.id, start]);
 function hit(p: Part, query: string, score: number, by: Hit["by"]): Hit {
   const { note, start, end, text } = p;
@@ -43,20 +62,6 @@ function hit(p: Part, query: string, score: number, by: Hit["by"]): Hit {
   const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const m of text.matchAll(new RegExp(pattern, "giu")))
     marks.push([m.index!, m.index! + m[0].length]);
-  const at = start + (marks[0]?.[0] ?? 0);
-  const before = note.body.slice(0, at + 1);
-  const time =
-    note.kind === "transcript"
-      ? note.body
-          .slice(before.lastIndexOf("\n") + 1)
-          .match(/^\[(\d{2,3}):(\d{2})[–-]/)
-      : undefined;
-  const page =
-    note.kind === "document"
-      ? Array.from(note.body.slice(0, at + 12).matchAll(/^## Page (\d+)/gm)).at(
-          -1,
-        )
-      : undefined;
   return {
     id: idOf(p),
     noteId: note.id,
@@ -69,8 +74,7 @@ function hit(p: Part, query: string, score: number, by: Hit["by"]): Hit {
     score,
     by,
     marks,
-    ...(time ? { startSeconds: Number(time[1]) * 60 + Number(time[2]) } : {}),
-    ...(page ? { page: Number(page[1]) } : {}),
+    ...placeAt(note, start + (marks[0]?.[0] ?? 0)),
   };
 }
 
@@ -138,8 +142,7 @@ export async function* search(
         (title ? 1 : 0) +
         matches.reduce((s, i) => s + weight[i], 0) / total,
     }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+    .sort((a, b) => b.score - a.score);
   signal.throwIfAborted();
   yield words.map(({ p, score }) => hit(p, query, score, "words"));
   if (!semanticEnabled()) return;
@@ -161,7 +164,5 @@ export async function* search(
     );
   });
   signal.throwIfAborted();
-  yield Array.from(ranked.values())
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit);
+  yield Array.from(ranked.values()).sort((a, b) => b.score - a.score);
 }

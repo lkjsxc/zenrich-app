@@ -41,11 +41,14 @@ import { makeCardsFrom } from "../ui/review/model";
 function Editor({
   note,
   spot,
+  searching,
   onBack,
 }: {
   note: Note;
   /** The passage a search found: scrolled to and shaded until the first edit. */
   spot?: Spot;
+  /** Search results wait behind this page. */
+  searching: boolean;
   onBack: () => void;
 }) {
   const { run, notify, settings, go } = useApp(),
@@ -62,6 +65,7 @@ function Editor({
     // The caret waits at the passage. Nothing is selected, so a stray key
     // cannot replace it.
     el.setSelectionRange(spot.start, spot.start);
+    el.focus({ preventScroll: true });
     el.scrollIntoView({ block: "center" });
   }, [spot]);
   const pending = useRef<Note | undefined>(undefined);
@@ -113,12 +117,13 @@ function Editor({
       <div className="editor-toolbar">
         <button
           className="button quiet"
+          autoFocus={searching && !spot}
           onClick={async () => {
             if (await run(flush)) onBack();
           }}
         >
           <ArrowLeft size={16} />
-          All pages
+          {searching ? "Back to results" : "All pages"}
         </button>
         <div className="button-row">
           <span className="muted small">
@@ -316,6 +321,7 @@ export function Library() {
           key={active.id}
           note={active}
           spot={spot}
+          searching={!!query.trim()}
           onBack={() => setSelected(null)}
         />
       ) : (
@@ -339,13 +345,7 @@ export function Library() {
               {notes.length} {notes.length === 1 ? "page" : "pages"}
             </p>
           )}
-          {query.trim() ? (
-            <SearchResults
-              query={query.trim()}
-              notes={notes}
-              onOpen={openNote}
-            />
-          ) : visible.length ? (
+          {query.trim() ? null : visible.length ? (
             <section className="panel library-list">
               {visible.map((n) => (
                 <button
@@ -387,6 +387,14 @@ export function Library() {
             </section>
           )}
         </>
+      )}
+      {query.trim() && (
+        <SearchResults
+          query={query.trim()}
+          notes={notes}
+          hidden={!!active}
+          onOpen={openNote}
+        />
       )}
     </>
   );
