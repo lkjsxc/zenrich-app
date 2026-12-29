@@ -309,6 +309,38 @@ it("finishes making cards and keeps the chosen pages", async () => {
   expect(q("#drafts-heading")?.textContent).toBe("1 suggested card");
 });
 
+it("keeps suggestions not yet added when more cards are made", async () => {
+  const cards = (front: string, back: string) =>
+    JSON.stringify({ cards: [{ front, back, source: "S1", quote: back }] });
+  const questions = () =>
+    [
+      ...host.querySelectorAll<HTMLTextAreaElement>('[aria-label^="Question"]'),
+    ].map((box) => box.value);
+  setDrafts([]);
+  show({ kind: "generate", deck: undefined, back: "decks" });
+  await render(<Review />);
+  await click(source("講演"));
+  const first = pending();
+  await click(button("Make cards"));
+  await first.answer(cards("何を尊重する？", "個性"));
+  expect(questions()).toEqual(["何を尊重する？"]);
+
+  await click(source("講演"));
+  await click(source("資料"));
+  const second = pending();
+  await click(button("Make cards"));
+  await leave();
+  await second.answer(cards("何を伴う？", "責任"));
+  await render(<Review />);
+  expect(questions()).toEqual(["何を尊重する？", "何を伴う？"]);
+  await click(button("Add 2 cards"));
+  await vi.waitFor(async () => expect(await db.cards.count()).toBe(2));
+  await settle();
+  show({ kind: "generate", deck: undefined, back: "decks" });
+  await render(<Review />);
+  expect(questions()).toEqual([]);
+});
+
 it("stops and forgets everything when the data is erased", async () => {
   const p = pending();
   await render(<Assistant />);

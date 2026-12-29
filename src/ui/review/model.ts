@@ -51,8 +51,8 @@ export function makeCardsFrom(origin: Origin, pages = [origin.page]) {
 export function useDrafts() {
   return useSyncExternalStore(subscribe, () => drafts);
 }
-export function setDrafts(next: Draft[]) {
-  drafts = next;
+export function setDrafts(next: Draft[] | ((now: Draft[]) => Draft[])) {
+  drafts = typeof next === "function" ? next(drafts) : next;
   changed();
 }
 

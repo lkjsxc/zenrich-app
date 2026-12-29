@@ -21,6 +21,8 @@ export function createPageVolume(doc: Document) {
     input = -Infinity;
   const hooked = new WeakSet<Document>();
   let seen = new WeakMap<HTMLMediaElement, Seen>();
+  /** Muted by the student in Study's player, for the open video only. */
+  const silenced = new WeakSet<HTMLMediaElement>();
   const stateOf = (media: HTMLMediaElement) => {
     let s = seen.get(media);
     if (!s) {
@@ -36,7 +38,9 @@ export function createPageVolume(doc: Document) {
   const off = (media: HTMLMediaElement) =>
     level !== null && Math.abs(media.volume - level) > 0.001;
   const apply = (media: HTMLMediaElement) => {
-    if (!stateOf(media).student && off(media)) media.volume = level!;
+    if (stateOf(media).student) return;
+    if (off(media)) media.volume = level!;
+    if (level && silenced.delete(media)) media.muted = false;
   };
   /** Frames have their own realms, so compare names, not classes. */
   const mediaOf = (event: Event) => {
@@ -52,10 +56,17 @@ export function createPageVolume(doc: Document) {
     if (event.type === "loadstart") seen.delete(media);
     const state = stateOf(media);
     if (event.type === "loadedmetadata") state.ready = Date.now();
-    if (event.type === "volumechange" && off(media)) {
-      if (input > state.ready && Date.now() - input < INPUT_MS)
+    if (event.type === "volumechange") {
+      const byHand = input > state.ready && Date.now() - input < INPUT_MS;
+      if (!media.muted) silenced.delete(media);
+      else if (byHand) {
+        silenced.add(media);
         state.student = true;
-      else if (++state.tries > TRIES) return;
+      }
+      if (off(media)) {
+        if (byHand) state.student = true;
+        else if (++state.tries > TRIES) return;
+      }
     }
     apply(media);
   };

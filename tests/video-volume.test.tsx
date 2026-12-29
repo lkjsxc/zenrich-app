@@ -167,6 +167,48 @@ it("leaves the student's change in Study's player until the next video", () => {
   expect(v.volume).toBe(0.3);
 });
 
+it("ends a mute in Study's player with that video or a change in Zenrich", () => {
+  vi.useFakeTimers();
+  const page = document.implementation.createHTMLDocument();
+  const volume = createPageVolume(page);
+  volume.set(0.3);
+  const v = video(page);
+  let muted = false;
+  Object.defineProperty(v, "muted", {
+    get: () => muted,
+    set: (next: boolean) => {
+      muted = next;
+      fire(v, "volumechange");
+    },
+  });
+  const load = () => {
+    fire(v, "loadstart");
+    fire(v, "loadedmetadata");
+    vi.advanceTimersByTime(5000);
+  };
+  const muteByHand = () => {
+    page.dispatchEvent(new Event("pointerdown"));
+    vi.advanceTimersByTime(50);
+    v.muted = true;
+    vi.advanceTimersByTime(5000);
+  };
+  load();
+  muteByHand();
+  fire(v, "play");
+  volume.set(0.3);
+  expect(v.muted).toBe(true);
+  // The same player loads the next material.
+  load();
+  expect([v.muted, v.volume]).toEqual([false, 0.3]);
+  muteByHand();
+  volume.set(0.6);
+  expect([v.muted, v.volume]).toEqual([false, 0.6]);
+  // A player that mutes itself, to be allowed to start, is left alone.
+  v.muted = true;
+  fire(v, "playing");
+  expect(v.muted).toBe(true);
+});
+
 it("gives up on a player that insists, instead of looping", () => {
   const page = document.implementation.createHTMLDocument();
   const volume = createPageVolume(page);

@@ -251,13 +251,15 @@ export function Generate({
                       options,
                     );
                     signal.throwIfAborted();
-                    setDrafts(
-                      made.map((d) => ({
+                    // After the ones still to be added or discarded.
+                    setDrafts((now) => [
+                      ...now,
+                      ...made.map((d) => ({
                         ...d,
                         key: crypto.randomUUID(),
                         keep: true,
                       })),
-                    );
+                    ]);
                   }, "Try fewer cards or a shorter page.")
                 }
               />
@@ -432,7 +434,9 @@ function DraftList({
                   `${n} added.`,
                 )
               ) {
-                setDrafts([]);
+                // A running request may have suggested more meanwhile.
+                const shown = new Set(drafts.map((d) => d.key));
+                setDrafts((now) => now.filter((d) => !shown.has(d.key)));
                 show({ kind: "deck", deck: target || null });
               }
             }}
