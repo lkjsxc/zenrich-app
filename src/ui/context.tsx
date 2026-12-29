@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Note, Task, Card, Deck, Settings } from "../core/schema";
+import type { Spot } from "./SearchResults";
 export type Route =
   | "today"
   | "browser"
@@ -25,7 +26,9 @@ export type AppContextType = {
   query: string;
   setQuery: (q: string) => void;
   noteId: string | null;
-  openNote: (id: string | null) => void;
+  /** `spot`: the place in its text to show, as found by a search. */
+  openNote: (id: string | null, spot?: Spot) => void;
+  spot?: Spot;
   /** Open Library with this page selected (or the list, when null). */
   openInLibrary: (id: string | null) => void;
   go: (r: Route) => void;

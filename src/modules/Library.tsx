@@ -1,4 +1,10 @@
-import { useState, useRef, useEffect, useCallback } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+} from "react";
 import {
   Plus,
   Search,
@@ -23,17 +29,41 @@ import {
 import { db, newNote, removeNote } from "../core/db";
 import { saveNoteFields } from "../core/note-editing";
 import type { Note } from "../core/schema";
-import { lexicalSearch, safeUrl } from "../core/domain";
+import { safeUrl } from "../core/domain";
 import { download } from "../core/portable";
 import { DocumentImport } from "../ui/DocumentImport";
 import { SourceSummary } from "../ui/Summary";
+import { SearchResults, type Spot } from "../ui/SearchResults";
+import { spotBox, type SpotBox } from "../ui/text-spot";
 import { useHeld } from "../ai/runs";
 import { makeCardsFrom } from "../ui/review/model";
 
-function Editor({ note, onBack }: { note: Note; onBack: () => void }) {
+function Editor({
+  note,
+  spot,
+  onBack,
+}: {
+  note: Note;
+  /** The passage a search found: scrolled to and shaded until the first edit. */
+  spot?: Spot;
+  onBack: () => void;
+}) {
   const { run, notify, settings, go } = useApp(),
     [draft, updateDraft] = useState(note),
     [summary, setSummary] = useHeld(`page-summary:${note.id}`, false);
+  const body = useRef<HTMLTextAreaElement>(null);
+  const [shade, setShade] = useState<SpotBox>();
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !spot) return setShade(undefined);
+    const box = spotBox(el, spot);
+    setShade(box);
+    el.scrollTop = Math.max(0, box.top - el.clientHeight / 3);
+    // The caret waits at the passage. Nothing is selected, so a stray key
+    // cannot replace it.
+    el.setSelectionRange(spot.start, spot.start);
+    el.scrollIntoView({ block: "center" });
+  }, [spot]);
   const pending = useRef<Note | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(async () => {
@@ -220,11 +250,21 @@ function Editor({ note, onBack }: { note: Note; onBack: () => void }) {
           </ExternalLink>
         )}
         <textarea
-          className="note-body"
+          ref={body}
+          className={"note-body" + (shade ? " found" : "")}
+          style={
+            shade && {
+              backgroundPosition: `0 ${shade.top}px`,
+              backgroundSize: `100% ${shade.height}px`,
+            }
+          }
           aria-label="Page content"
           value={draft.body}
           maxLength={2000000}
-          onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+          onChange={(e) => {
+            setShade(undefined);
+            setDraft({ ...draft, body: e.target.value });
+          }}
           placeholder="A thought, a question, a connection… Markdown is welcome here."
         />
         <div className="editor-footer">
@@ -241,11 +281,11 @@ function Editor({ note, onBack }: { note: Note; onBack: () => void }) {
   );
 }
 export function Library() {
-  const { notes, query, setQuery, run, noteId, openNote } = useApp(),
+  const { notes, query, setQuery, run, noteId, spot, openNote } = useApp(),
     selected = noteId,
     setSelected = openNote;
   const active = notes.find((n) => n.id === selected);
-  const visible = lexicalSearch(notes, query).sort(
+  const visible = [...notes].sort(
     (a, b) => Number(b.pinned) - Number(a.pinned),
   );
   return (
@@ -275,6 +315,7 @@ export function Library() {
         <Editor
           key={active.id}
           note={active}
+          spot={spot}
           onBack={() => setSelected(null)}
         />
       ) : (
@@ -293,12 +334,18 @@ export function Library() {
             </label>
             <DocumentImport onImported={(n) => setSelected(n.id)} />
           </div>
-          <p className="muted small list-count" role="status">
-            {query
-              ? `${visible.length} of ${notes.length} pages`
-              : `${notes.length} ${notes.length === 1 ? "page" : "pages"}`}
-          </p>
-          {visible.length ? (
+          {!query.trim() && (
+            <p className="muted small list-count" role="status">
+              {notes.length} {notes.length === 1 ? "page" : "pages"}
+            </p>
+          )}
+          {query.trim() ? (
+            <SearchResults
+              query={query.trim()}
+              notes={notes}
+              onOpen={openNote}
+            />
+          ) : visible.length ? (
             <section className="panel library-list">
               {visible.map((n) => (
                 <button
@@ -333,13 +380,9 @@ export function Library() {
             </section>
           ) : (
             <section className="panel">
-              <Empty
-                icon={NotebookPen}
-                title={query ? "No pages match yet." : "A home for your ideas."}
-              >
-                {query
-                  ? "Try another word, course name or phrase."
-                  : "Start a page, import a reading, or use Save to Library while reading a Study or Portal tab."}
+              <Empty icon={NotebookPen} title="A home for your ideas.">
+                Start a page, import a reading, or use Save to Library while
+                reading a Study or Portal tab.
               </Empty>
             </section>
           )}

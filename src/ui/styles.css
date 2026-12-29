@@ -2369,6 +2369,100 @@ main#main:focus {
 }
 
 /* Library */
+/* Library search: passages grouped by page. */
+.search-results h2 {
+  margin: 28px 0 2px;
+  font-size: 16px;
+}
+.search-results h2 + p {
+  margin: 0 0 12px;
+}
+.search-pages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.search-page {
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.search-page:last-child {
+  border: 0;
+}
+.search-title,
+.search-passage {
+  display: flex;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: 8px;
+  text-align: left;
+}
+.search-title {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.search-title strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.search-title small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.search-passage {
+  gap: 12px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.search-title:hover,
+.search-passage:hover {
+  background: var(--soft);
+}
+.search-place {
+  flex: none;
+  min-width: 40px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.search-text {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+}
+.search-text mark {
+  background: var(--selection);
+  color: inherit;
+  border-radius: 3px;
+}
+.search-more {
+  margin: 4px 12px;
+  font-size: 13px;
+}
+.search-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin-top: 24px;
+}
+.search-offer > p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+.search-results > .local-progress {
+  margin-top: 24px;
+}
+.meaning-settings {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
 .library-row {
   display: flex;
   align-items: center;
@@ -2449,6 +2543,12 @@ main#main:focus {
   border: 0;
   font-size: 15px;
   line-height: 1.9;
+}
+/* The passage a search opened: a band that scrolls with the text. */
+.note-body.found {
+  background-image: linear-gradient(var(--selection), var(--selection));
+  background-repeat: no-repeat;
+  background-attachment: local;
 }
 .editor-footer {
   padding-top: 20px;

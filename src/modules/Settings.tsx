@@ -5,6 +5,7 @@ import { PageTitle, Field, Dialog, useDialogAction } from "../ui/shared";
 import { Connections } from "../ui/Connections";
 import { SpeechSetup } from "../ui/AiSetup";
 import { AiRoutes, ROUTE_TARGETS } from "../ui/AiRoutes";
+import { MeaningSettings } from "../ui/MeaningSearch";
 import { LayoutSettings } from "../ui/LayoutSettings";
 import { VideoVolume } from "../ui/VideoVolume";
 import { isDesktop } from "../core/desktop-browser";
@@ -28,6 +29,7 @@ export function Settings() {
       <div id={ROUTE_TARGETS.speech}>
         <SpeechSetup />
       </div>
+      <MeaningSettings />
     </section>
   );
   return (

@@ -20,6 +20,7 @@ import { localDate, taskToday } from "../core/domain";
 import { defaultSettings } from "../core/schema";
 import { modules } from "../modules/registry";
 import { AppContext, type Route } from "./context";
+import type { Spot } from "./SearchResults";
 import { Today } from "../modules/Today";
 import { Planner } from "../modules/Planner";
 import { Library } from "../modules/Library";
@@ -187,9 +188,13 @@ export function App() {
   }, [route]);
   const [query, setQuery] = useState(""),
     [toolsOpen, setToolsOpen] = useState(false),
-    [noteId, openNote] = useState<string | null>(null),
+    [opened, setOpened] = useState<{ id: string | null; spot?: Spot }>({
+      id: null,
+    }),
     [menu, setMenu] = useState(false),
     [toast, setToast] = useState("");
+  const noteId = opened.id;
+  const openNote = (id: string | null, spot?: Spot) => setOpened({ id, spot });
   const desktop = isDesktop();
   const [rail, setRail] = useState(initialRail);
   const toggleRail = () =>
@@ -382,6 +387,7 @@ export function App() {
         query,
         setQuery,
         noteId,
+        spot: opened.spot,
         openNote,
         openInLibrary,
         go,

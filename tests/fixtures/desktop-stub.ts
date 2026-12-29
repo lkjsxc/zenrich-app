@@ -2,6 +2,7 @@
 // app does, against a fake native side with one synthetic Study tab. Nothing
 // here reaches a university site; the Browser viewport stays a placeholder.
 import { SUGGESTED } from "./cards-suggested";
+import { meaningOf } from "./search-seed";
 type Args = Record<string, unknown> | undefined;
 const params = new URLSearchParams(location.search);
 if (params.has("desktop")) {
@@ -85,6 +86,17 @@ if (params.has("desktop")) {
       total: 5060482240,
     };
   };
+  let embedding = 0;
+  const fetching = () => {
+    const part = Math.min(1, (Date.now() - embedding) / 5000);
+    return {
+      ...ai,
+      state: part < 1 ? "downloading" : "ready",
+      asset: "model",
+      bytes: Math.round(part * 639150592),
+      total: 639150592,
+    };
+  };
   const localAi = (args: { method: string }) => {
     const { method } = args;
     if (method === "ai-info") return ai;
@@ -145,6 +157,22 @@ if (params.has("desktop")) {
         ],
       };
     }
+    const { model: wanted, texts } =
+      (args as { params?: { model?: string; texts?: string[] } }).params ?? {};
+    // Search by meaning: a five-second download, then vectors made of the
+    // few subjects the lectures in search-seed.ts talk about.
+    if (method === "ai-prepare" && wanted === "qwen3-embedding") {
+      embedding = Date.now();
+      return { state: "running", progress: fetching() };
+    }
+    if (method === "status" && embedding) {
+      const progress = fetching();
+      if (progress.state !== "ready") return { state: "running", progress };
+      embedding = 0;
+      return { state: "done", result: progress };
+    }
+    if (method === "ai-embed")
+      return { state: "done", result: (texts ?? []).map(meaningOf) };
     if (method === "ai-prepare") {
       started = Date.now();
       return { state: "running", progress: preparing() };

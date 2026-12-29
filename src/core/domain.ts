@@ -59,24 +59,6 @@ export function chunks(text: string, size = 1000, overlap = 150): string[] {
   }
   return result;
 }
-export function lexicalSearch(notes: Note[], query: string): Note[] {
-  const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-  return notes
-    .map((n) => ({
-      n,
-      score: terms.reduce(
-        (s, t) =>
-          s +
-          (n.title.toLocaleLowerCase().includes(t) ? 4 : 0) +
-          (n.body.toLocaleLowerCase().includes(t) ? 1 : 0) +
-          (n.course.toLocaleLowerCase().includes(t) ? 2 : 0),
-        0,
-      ),
-    }))
-    .filter((x) => !terms.length || x.score > 0)
-    .sort((a, b) => b.score - a.score || b.n.updatedAt - a.n.updatedAt)
-    .map((x) => x.n);
-}
 export function calendarFile(tasks: Task[]) {
   const escape = (s: string) =>
     s

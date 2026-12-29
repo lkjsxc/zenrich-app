@@ -5,7 +5,6 @@ import {
   calendarFile,
   safeUrl,
   chunks,
-  lexicalSearch,
 } from "../src/core/domain";
 import { backupSchema, captureSchema, taskSchema } from "../src/core/schema";
 import {
@@ -113,22 +112,6 @@ describe("content boundaries", () => {
     expect(safeUrl("https://portal.zen.ac.jp/")).toBe(
       "https://portal.zen.ac.jp/",
     );
-  });
-  it("searches Japanese and English without requiring an AI service", () => {
-    const n = {
-      id: "a",
-      title: "文化人類学",
-      body: "Culture and everyday life",
-      course: "Anthropology",
-      kind: "note" as const,
-      sourceUrl: "",
-      createdAt: 0,
-      updatedAt: 0,
-      pinned: false,
-    };
-    expect(lexicalSearch([n], "文化")).toHaveLength(1);
-    expect(lexicalSearch([n], "culture")).toHaveLength(1);
-    expect(lexicalSearch([n], "missing")).toHaveLength(0);
   });
   it("retains overlapping evidence without an extra duplicate final chunk", () => {
     const c = chunks("a".repeat(1850));

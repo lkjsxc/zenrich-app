@@ -9,6 +9,7 @@ import { localProvider } from "../../src/ai/local-provider";
 import { newRun } from "../../src/study/model";
 import "../../src/ui/styles.css";
 import { seedCards } from "./cards-seed";
+import { LECTURES } from "./search-seed";
 if (location.hostname !== "127.0.0.1" || location.port !== "4174")
   throw new Error("Use the isolated QA server on port 4174.");
 if (!(await db.settings.get("main"))) {
@@ -86,6 +87,9 @@ if (!(await db.settings.get("main"))) {
     })),
   );
   if (new URLSearchParams(location.search).has("cards")) await seedCards();
+  // `&lectures`: a few pages with real sentences, for the search.
+  if (new URLSearchParams(location.search).has("lectures"))
+    await db.notes.bulkAdd(LECTURES.map((n) => newNote(n)));
 }
 if (!(await db.courseArchives.count())) {
   // Synthetic collected course: two chapters, audio, a document and a report.
