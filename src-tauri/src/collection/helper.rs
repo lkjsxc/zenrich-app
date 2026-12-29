@@ -135,6 +135,7 @@ impl Helper {
 /// The exact fields of each local AI request. The helper checks their values.
 fn check_ai(method: &str, params: &Value) -> Result<(), String> {
     let (required, optional): (&[&str], &[&str]) = match method {
+        "ai-embed" => (&["job", "texts"], &[]),
         "ai-models" => (&[], &[]),
         "ai-info" => (&[], &["model"]),
         "ai-remove" => (&["job", "model"], &[]),

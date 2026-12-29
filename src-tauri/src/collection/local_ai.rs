@@ -50,7 +50,7 @@ pub async fn desktop_local_ai(
         };
         let mut active = slot.lock().map_err(|_| "Local helper unavailable.")?;
         match method.as_str() {
-            "ai-remove" | "ai-prepare" | "ai-generate" => {
+            "ai-embed" | "ai-remove" | "ai-prepare" | "ai-generate" => {
                 // A reload can leave a completed job without a final poll.
                 let warm = match active.take() {
                     Some((id, mut helper)) => {

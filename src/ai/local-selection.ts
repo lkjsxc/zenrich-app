@@ -18,3 +18,9 @@ export function rememberModel(id: string) {
 }
 export const modelParams = (id = current) =>
   id === defaultModelId ? {} : { model: id };
+
+export function downloadCode(error: unknown) {
+  if (/disk space/i.test(String(error))) return "disk";
+  if (/verification/i.test(String(error))) return "verification";
+  return "download";
+}

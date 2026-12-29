@@ -54,7 +54,7 @@ export async function localStatus(): Promise<LocalStatus> {
 // Prepare one model at a time without occupying the inference queue.
 let installing: Promise<void> = Promise.resolve();
 function operation<T>(
-  method: "ai-prepare" | "ai-generate" | "ai-remove",
+  method: "ai-prepare" | "ai-generate" | "ai-remove" | "ai-embed",
   params: Record<string, unknown>,
   signal: AbortSignal,
   progress?: (s: LocalStatus) => void,
@@ -83,7 +83,10 @@ function operation<T>(
           if (reply.partial) partial?.(reply.partial);
           signal.throwIfAborted();
           await new Promise((resolve) =>
-            setTimeout(resolve, partial ? 80 : 250),
+            setTimeout(
+              resolve,
+              method === "ai-embed" ? 30 : partial ? 80 : 250,
+            ),
           );
           signal.throwIfAborted();
           reply = await call("status", { job });
@@ -176,3 +179,10 @@ export const localCatalog = (): Promise<Catalog> =>
   withHelper((call) => call("ai-models", {}));
 export const removeLocal = (model: string) =>
   operation<LocalStatus>("ai-remove", { model }, new AbortController().signal);
+
+export const prepareEmbeddings = (
+  signal: AbortSignal,
+  progress?: (s: LocalStatus) => void,
+) => prepareLocal(signal, progress, false, "qwen3-embedding");
+export const embedLocal = (texts: string[], signal: AbortSignal) =>
+  operation<number[][]>("ai-embed", { texts }, signal);

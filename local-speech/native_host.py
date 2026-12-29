@@ -331,12 +331,14 @@ class Host:
         model = p.get('model', DEFAULT)
         if method == 'ai-info': return self.ai.info(model)
         if method == 'ai-models': return self.ai.catalog()
-        if method in ('ai-prepare', 'ai-generate', 'ai-remove'):
+        if method in ('ai-prepare', 'ai-generate', 'ai-remove', 'ai-embed'):
             if not isinstance(job, str) or not IDENTIFIER.fullmatch(job):
                 raise ValueError('Invalid job identifier.')
             request = p if method == 'ai-generate' else None
             # The helper outlives one answer: drop finished private text.
             for key in [k for k, v in self.operations.items() if v['state'] != 'running']: del self.operations[key]
+            if method == 'ai-embed':
+                return self.operation(job, lambda state: self.ai.embed(state, p.get('texts')))
             if method == 'ai-remove':
                 return self.operation(job, lambda state: self.ai.remove(model))
             return self.operation(job, lambda state: self.ai.run(state, request, p.get('vision') is True, model))

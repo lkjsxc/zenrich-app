@@ -121,7 +121,7 @@ export type Vector = {
   text: string;
   start?: number;
   end?: number;
-  values: number[];
+  values: number[] | Int8Array;
   model: string;
   fingerprint: string;
 };

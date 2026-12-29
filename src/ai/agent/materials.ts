@@ -1,3 +1,4 @@
+import { semanticEnabled } from "../../search/preference";
 import { z } from "zod";
 import { grams, type ChatFocus, type ChatNote } from "../chat";
 import { HIT_CHARS, linesOf, type Material, type Evidence } from "../citations";
@@ -183,6 +184,28 @@ async function search(
     .filter((c) => c.score >= 0.1)
     .sort((a, b) => b.score - a.score);
   truncated ||= hits.length > MAX_HITS;
+  if (!regex && semanticEnabled()) {
+    const { related } = await import("../../search/semantic");
+    const near = await related(
+      materials.map((m) => m.note),
+      query,
+      signal,
+      MAX_HITS,
+    );
+    for (const match of near) {
+      const material = materials.find((m) => m.note.id === match.noteId)!;
+      const prefix = material.note.body.slice(0, match.start);
+      const index = prefix.split("\n").length - 1;
+      const offset = match.start - prefix.lastIndexOf("\n") - 1;
+      const existing = hits.find(
+        (h) => h.material === material && h.index === index,
+      );
+      if (existing) existing.score += match.score;
+      else hits.push({ material, index, offset, score: match.score * 1.5 });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    truncated ||= hits.length > MAX_HITS;
+  }
   return { hits: hits.slice(0, MAX_HITS), truncated };
 }
 

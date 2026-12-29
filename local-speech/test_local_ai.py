@@ -36,6 +36,24 @@ class LocalAITests(unittest.TestCase):
         self.state = {'cancel': threading.Event()}
         self.params = {'system': 'rules', 'prompt': 'lecture', 'maxTokens': 20}
 
+    @patch('local_ai.http.client.HTTPConnection')
+    def test_embeddings_use_a_distinct_loopback_server_with_bounded_batches(self, connect):
+        with self.assertRaises(ValueError):
+            self.ai.embed(self.state, ['text'] * 9)
+        with patch.object(self.ai, 'launch') as launch:
+            launch.return_value.port = 123
+            launch.return_value.auth = 'dummy'
+            reply = connect.return_value.getresponse.return_value
+            reply.status = 200
+            reply.read.return_value = json.dumps(dict(data=[
+                dict(index=1, embedding=[1] * 1024), dict(index=0, embedding=[0] * 1024)]))
+            self.assertEqual(self.ai.embed(self.state, ['a', 'b'])[0][0], 0)
+            connect.assert_called_once_with('127.0.0.1', 123, timeout=120)
+            self.assertEqual(connect.return_value.request.call_args.args[1], '/v1/embeddings')
+            self.assertIsNone(self.ai.server)
+            self.assertEqual(self.state['model'], local_ai.EMBED)
+            self.assertEqual(self.ai.encoder, launch.return_value)
+
     def test_only_pinned_models_are_available(self):
         catalog = self.host.call('ai-models', {})
         models = catalog['models']

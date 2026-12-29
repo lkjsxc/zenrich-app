@@ -7,6 +7,7 @@ import {
 } from "./local";
 import {
   defaultModelId,
+  downloadCode,
   rememberModel,
   selectedModelId,
 } from "./local-selection";
@@ -136,11 +137,7 @@ export async function download(id: string) {
         ? { at: "absent" }
         : {
             at: "failed",
-            code: /disk space/i.test(String(e))
-              ? "disk"
-              : /verification/i.test(String(e))
-                ? "verification"
-                : "download",
+            code: downloadCode(e),
             resumable: false,
           },
     );

@@ -41,6 +41,7 @@ VISION = Asset(MODEL.url.rsplit('/', 1)[0] + '/mmproj-Q8_0.gguf', 559875776,
 # Each entry names a reviewed revision. Split GGUFs must be installed and
 # checked as a unit. llama.cpp discovers the siblings from the first filename.
 DEFAULT = 'nemotron-bolt'
+EMBED = 'qwen3-embedding'
 PARTS = {
     'qwen4-ja': (
         Asset('https://huggingface.co/satoyon2026/Qwen4-35B-A3B-Japanese-Tech-GGUF/resolve/'
@@ -51,6 +52,11 @@ PARTS = {
               'af273f8c9e8dffc672b0903245ef2a35adb5b8a0/'
               'Qwen4-35B-A3B-ple-Q8_0.gguf',
               21760490304, 'b82b03457354816b40edd5ede1bc51e724dd07013353e382c293b445710a5f87'),
+    ),
+    EMBED: (
+        Asset('https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/'
+              '370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf',
+              639150592, '06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439'),
     ),
     'qwen35-4b': (
         Asset('https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/'
@@ -228,6 +234,7 @@ class LocalAI:
         self.threads = host.threads
         self.lock = threading.Lock()
         self.server = None
+        self.encoder = None
         self.runtime = RUNTIMES.get((platform.system(), platform.machine().lower()))
 
     def status(self, state, asset, count, model=DEFAULT):
@@ -289,6 +296,9 @@ class LocalAI:
     def remove(self, model):
         files = parts(model)
         with self.lock:
+            if model == EMBED and self.encoder:
+                self.encoder.stop()
+                self.encoder = None
             if self.server and self.server.model_id == model:
                 self.server.stop()
                 self.server = None
@@ -347,6 +357,34 @@ class LocalAI:
             tmp.replace(path)
         return path
 
+    def embed(self, state, texts):
+        if (not self.runtime or not isinstance(texts, list) or not 1 <= len(texts) <= 8
+                or any(not isinstance(t, str) or not t.strip() or len(t.encode()) > 3200 for t in texts)):
+            raise ValueError('invalid_embedding')
+        state['model'] = EMBED
+        with self.lock:
+            server = self.encoder
+            if not server or not server.claim(state):
+                server = self.encoder = self.launch(state, False)
+            conn = http.client.HTTPConnection('127.0.0.1', server.port, timeout=120)
+            try:
+                conn.request('POST', '/v1/embeddings', json.dumps(dict(input=texts)),
+                             {'Authorization': 'Bearer ' + server.auth, 'Content-Type': 'application/json'})
+                response = conn.getresponse()
+                if response.status != 200:
+                    raise ValueError('embedding_failed')
+                rows = sorted(json.loads(response.read(512 * 1024))['data'], key=lambda r: r['index'])
+                if len(rows) != len(texts) or any(len(r['embedding']) != 1024 for r in rows):
+                    raise ValueError('invalid_dimensions')
+                return [r['embedding'] for r in rows]
+            except (OSError, http.client.HTTPException):
+                server.stop()
+                self.check(state)
+                raise ValueError('embedding_failed')
+            finally:
+                conn.close()
+                server.release()
+
     def run(self, state, request=None, vision=False, model=DEFAULT):
         files = parts(model)
         state['model'] = model
@@ -355,6 +393,8 @@ class LocalAI:
         if not self.runtime:
             raise ValueError('Unsupported local AI platform.')
         if request is not None:
+            if model == EMBED:
+                raise ValueError('invalid_model')
             if 'chat' in request:
                 chat = request['chat']
                 if (not isinstance(chat, dict) or not isinstance(chat.get('messages'), list)
@@ -459,10 +499,13 @@ class Server:
                     'LOCALAPPDATA', 'TMPDIR', 'LANG', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME')
         env = {key: os.environ[key] for key in retained if key in os.environ}
         env['LLAMA_API_KEY'] = self.auth
+        embedding = state.get('model') == EMBED
         args = [str(binary), '-m', str(model), '--host', '127.0.0.1', '--port', '0',
                 '--offline', '--no-ui', '--no-context-shift', '--no-repack', '-np', '1',
-                '--cache-ram', '0', '-c', '16384', '-b', '256', '-ub', '128',
-                '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on',
+                '--cache-ram', '0',
+                *(['--embedding', '--pooling', 'last', '-c', '4096', '-b', '4096', '-ub', '4096']
+                  if embedding else ['-c', '16384', '-b', '256', '-ub', '128',
+                                     '--reasoning', 'off', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on']),
                 '-t', str(min(8, os.cpu_count() or 1)),
                 *(['--mmproj', str(vision)] if vision else []),
                 *(['--shard', str(shard)] if shard else [])]
