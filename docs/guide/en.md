@@ -287,6 +287,8 @@ While the assistant is answering:
 - Press `Alt+Enter` (`Option+Enter` on macOS) to queue a follow-up message.
 - Press `Esc` to stop immediately.
 
+The AI works on one request at a time. If something else is ahead, such as a quiz in auto-study or a summary, your question waits and shows its place, for example **Queued, 1 ahead: a Study quiz**. The answer follows by itself. **Stop** takes the question out of the queue. Summaries and **Make cards** wait in the same way, with **Cancel**.
+
 If a message fails or is stopped, it returns to the message box along with its attached files. You can switch to another tab while the assistant is working: the answer continues in the background, and both the finished reply and any unsent draft are there when you come back.
 
 ## New session and Options
@@ -325,9 +327,22 @@ Selecting **This computer** keeps source text on your device, uses no API key, a
 New desktop profiles default to the local NVIDIA Nemotron 3.5 Bolt E4B model for **AI assistant**, summaries, supported **Study** tasks, and card making.
 
 1. Open **Settings** → **AI and transcription**.
-2. Press **Download (5.1 GB)** for the one-time model and runtime download (the same button also appears in **AI assistant** before your first question). It needs about 5.5 GB of free disk space, and about 6 GB of free memory while it answers. Answers take longer than online services, especially without a graphics card.
+2. Under **Model on this computer**, press **Download** beside a model. The standard one is 5.1 GB; **AI assistant** offers the same download before your first question. Answers take longer than online services, especially without a graphics card.
 3. To let local AI read figures in **ZEN Study** quizzes, install the optional **Add picture reading (560 MB)** in the same section. Answers about pictures from local picture reading are always listed under **Answers to check**.
 4. To download the local speech model ahead of your first transcript, press **Download now (940 MB)** under **Lecture transcription** in the same section.
+
+### Choosing another model
+
+**Model on this computer** lists every model with its download size and the memory a computer needs for it. If your computer has too little memory or disk space, the list says so.
+
+| Model                    | Download | Computer memory | About                                                            |
+| ------------------------ | -------- | --------------- | ---------------------------------------------------------------- |
+| NVIDIA Nemotron 3.5 Bolt | 5.1 GB   | 16 GB or more   | The standard model. The only one that can look at quiz pictures. |
+| Qwen3.5 4B               | 2.7 GB   | 16 GB or more   | The smallest.                                                    |
+| Qwen4 35B A3B, compact   | 24.5 GB  | 32 GB or more   | Far larger, compressed hard; loses some accuracy.                |
+| Qwen4 35B A3B            | 35.2 GB  | 48 GB or more   | Lighter compression, closer to the original.                     |
+
+A new download is used as soon as it is ready. To switch between downloaded models, select one; it answers from the next request on. **Delete** frees the disk space.
 
 ## Setting up an online AI service
 
