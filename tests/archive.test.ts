@@ -17,6 +17,7 @@ import {
 import {
   type CourseArchive,
   type ArchiveItem,
+  refreshArchive,
   safeSourceUrl,
 } from "../src/archive/model";
 import { unzipSync, strFromU8 } from "fflate";
@@ -242,8 +243,23 @@ it("rejects implicit HLS ranges across different resources", () => {
   ).toThrow("Ambiguous");
 });
 
-it("refreshes a course without losing completed text, files, or derived attachments", async () => {
-  const { refreshArchive } = await import("../src/archive/model");
+it("uses the first saved item when multiple items share an ID", () => {
+  const first = {
+    ...item("lecture", 3),
+    text: "First copy",
+    files: ["first.pdf"],
+    selected: false,
+  };
+  const previous = { ...archive(), items: [first, item("lecture", 4)] };
+  const fresh = { ...item("lecture", 1), sourceUrl: "https://example.org/new" };
+  const merged = refreshArchive({ ...archive(), items: [fresh] }, previous);
+  expect(merged.items).toEqual([
+    { ...first, order: fresh.order, sourceUrl: fresh.sourceUrl },
+  ]);
+  expect(merged.items[0].files).toBe(first.files);
+});
+
+it("refreshes a course without losing completed text, files, or derived attachments", () => {
   const fixture = {
     id: "new",
     courseId: "1",

@@ -94,8 +94,11 @@ export function refreshArchive(
   previous?: CourseArchive,
 ): CourseArchive {
   if (!previous || previous.courseId !== discovered.courseId) return discovered;
+  const savedById = new Map<string, ArchiveItem>();
+  for (const saved of previous.items)
+    if (!savedById.has(saved.id)) savedById.set(saved.id, saved);
   const items = discovered.items.map((item) => {
-    const saved = previous.items.find((p) => p.id === item.id);
+    const saved = savedById.get(item.id);
     return saved
       ? {
           ...item,
