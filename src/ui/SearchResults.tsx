@@ -162,7 +162,7 @@ export function SearchResults({
     <div className="search-results">
       <p className="muted small list-count" role="status">
         {pages
-          ? `Found on ${pages} of ${notes.length} pages`
+          ? `Found on ${pages} of ${notes.length} pages.`
           : looking
             ? "No page has these words."
             : ""}

@@ -2458,14 +2458,6 @@ main#main:focus {
 .search-results > .local-progress {
   margin-top: 24px;
 }
-.meaning-settings .button-row {
-  margin-top: 14px;
-}
-.meaning-settings {
-  margin-top: 28px;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
-}
 .library-row {
   display: flex;
   align-items: center;

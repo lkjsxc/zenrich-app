@@ -1,6 +1,6 @@
 // Search by meaning: a second, small model reads every page once on this
 // computer. The offer under search results, and its place in Settings.
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, TextSearch } from "lucide-react";
 import { localSupported } from "../ai/local";
 import { pause, rebuild, resume, useIndexStatus } from "../search";
 import { formatBytes } from "./local-names";
@@ -84,8 +84,12 @@ export function MeaningSettings() {
   if (!localSupported()) return null;
   const on = s.at !== "off";
   return (
-    <section className="meaning-settings" aria-labelledby="set-meaning">
-      <div className="section-heading">
+    <section
+      className="speech-setup meaning-settings"
+      aria-labelledby="set-meaning"
+    >
+      <div className="speech-setup-head">
+        <TextSearch size={18} aria-hidden="true" />
         <h3 id="set-meaning">Search by meaning</h3>
         <span className={"badge " + (s.at === "ready" ? "ok" : "")}>
           {s.at === "ready"
@@ -101,13 +105,13 @@ export function MeaningSettings() {
         Library search and the AI assistant also find passages that say the same
         thing in other words or in another language. A small extra model reads
         your pages on this computer, and new pages as you add them. Nothing is
-        sent. The first time, it downloads {formatBytes(s.modelBytes)}.
+        sent.{" "}
+        {s.at === "ready"
+          ? `It has read ${s.total.toLocaleString()} passages.`
+          : `The first time, it downloads ${formatBytes(s.modelBytes)}.`}
       </p>
       {busy(s.at) && <Progress />}
       {s.at === "failed" && <Message role="alert" text={failure(s.code)} />}
-      {s.at === "ready" && (
-        <p className="small muted">{s.total.toLocaleString()} passages read.</p>
-      )}
       <div className="button-row">
         {!on || s.at === "failed" ? (
           <button

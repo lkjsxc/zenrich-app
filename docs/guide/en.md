@@ -245,7 +245,7 @@ When a university page downloads a PDF, Office document, image, or text file to 
 
 The results are the passages themselves, grouped by page, with the matching words marked. A transcript passage shows its time in the lecture and a document passage its page number. Click a passage to open its page at that place, shaded until you edit the page. **All pages** returns to the results.
 
-**Search by meaning** also finds passages that say the same thing in other words or in another language: a search for 録音の同意 can find an English slide about informed consent. They are listed under **In other words**. To set it up, press **Turn on search by meaning** under the results of a search, or **Turn on** in **Settings** → **AI and transcription** → **Search by meaning**. The first time, it downloads a small extra model (639 MB), which then reads all your pages on this computer, and new pages as you add them. Until it has finished, and with it turned off, search finds words.
+**Search by meaning** also finds passages that say the same thing in other words or in another language: a search for 録音の同意 can find an English slide about informed consent. They are listed under **In other words**. To set it up, press **Turn on search by meaning** under the results of a search, or **Turn on** in **Settings** → **AI and transcription** → **Search by meaning**. The first time, it downloads a small extra model (639 MB), which then reads all your pages on this computer, and new pages as you add them. While it is still reading, only the pages read so far are searched by meaning. Words are always found on every page.
 
 **AI assistant** uses search by meaning too when it looks something up in your lectures. If results look wrong, press **Read all pages again** in the same section.
 
