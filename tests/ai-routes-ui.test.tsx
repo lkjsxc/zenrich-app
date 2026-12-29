@@ -109,7 +109,7 @@ it("moves to the control that fixes a row", async () => {
   await render(paid);
   const study = [...host.querySelectorAll(".ai-routes li")][1];
   expect(study.querySelector(".ai-route-issue")?.textContent).toContain(
-    "runs stop at each quiz",
+    "it guesses each quiz without reading the lecture",
   );
   const setUp = study.querySelector("button")!;
   await act(async () => setUp.click());

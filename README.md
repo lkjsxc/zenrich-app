@@ -113,7 +113,7 @@ Manual imports and collected attachments share format detection based on file si
 
 Limits fail explicitly: 50 MB per document, 500 PDF pages/slides/sheets, 100 OCR pages/images/regions, 150 MB expanded Office package, and two million extracted text characters. No tail is silently discarded. UTF-8, BOM-marked UTF-16 and Japanese Shift-JIS text exports are supported.
 
-The ordinary AI assistant now previews and sends the full selected sources. If the question and full material exceed the configured source budget, sending is disabled with the required character count. Study uses the same no-truncation rule. Earlier collected document caches are re-extracted on the next collection/Study use, preserving existing notes in Library; saved audio transcripts are reused. Older manually imported notes cannot be rebuilt without the original files and should be re-imported when incomplete.
+**Summarize pages** sends the full selected sources. If they exceed the configured source budget, its button is disabled with the required character count. In chat, the assistant looks up the parts it needs. Study uses the same no-truncation rule. Earlier collected document caches are re-extracted on the next collection/Study use, preserving existing notes in Library; saved audio transcripts are reused. Older manually imported notes cannot be rebuilt without the original files and should be re-imported when incomplete.
 
 ### Reference-page compatibility (0.6.3)
 
