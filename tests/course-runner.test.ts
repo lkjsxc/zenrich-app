@@ -3,12 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { CourseRunner, questionHash } from "../companion/course-runner";
 import { StudyDOM, type Observation } from "../companion/study-dom";
-import {
-  newRun,
-  runRecordSchema,
-  MIN_ACTION_INTERVAL_MS,
-  type RunRecord,
-} from "../src/study/model";
+import { newRun, runRecordSchema, type RunRecord } from "../src/study/model";
 import { claimCompanion } from "../companion/mount";
 import type { Quiz, Solution } from "../src/ai/study";
 import { logQuiz, type QuizLog } from "../src/study/quiz-log";
@@ -297,7 +292,10 @@ describe("starting a lecture video", () => {
     });
     const navigate = vi.spyOn(f.dom, "navigate").mockImplementation((path) => {
       f.setObservation({ kind: "list" });
-      f.d.reconfigure({ url: `https://www.nnn.ed.nico${path}` });
+      // Study can redirect a reload of a video back to its chapter.
+      f.d.reconfigure({
+        url: `https://www.nnn.ed.nico${path.split("/movie/")[0]}`,
+      });
     });
     return { ...f, made, navigate };
   }
@@ -439,12 +437,14 @@ describe("starting a lecture video", () => {
   it("reloads the page once for a stuck player, then plays", async () => {
     const f = lecture({ stuck: true }, {});
     await finish(f.runner, f.runner.run(f.record));
-    expect(f.navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
+    expect(f.navigate).toHaveBeenCalledExactlyOnceWith(
+      "/courses/1/chapters/1/movie/1",
+    );
     expect(f.saved()).toMatchObject({
       status: "running",
       checkpoint: {
         phase: "navigating",
-        target: "/courses/1/chapters/1",
+        target: "/courses/1/chapters/1/movie/1",
         reloaded: "/courses/1/chapters/1/movie/1",
       },
     });
@@ -786,14 +786,18 @@ describe("retrying a wrong quiz answer", () => {
   });
   it("never repeats a wrong choice after an interruption", async () => {
     const f = site(["a", "b", "c", "d"], "d");
-    const run = f.runner.run(f.record);
-    while (f.sent.length < 2) {
-      await realDelay(1);
-      await vi.advanceTimersByTimeAsync(1000);
-    }
-    await vi.advanceTimersByTimeAsync(1000);
-    f.runner.pause();
-    await run;
+    // Pause when the second rejected answer has been recorded, before
+    // the next attempt. There is no pacing timer to advance between retries.
+    const submit = f.submit.getMockImplementation()!;
+    let interrupted = false;
+    f.submit.mockImplementation((button) => {
+      if (f.sent.length === 2 && !interrupted) {
+        interrupted = true;
+        f.runner.pause();
+      } else submit(button);
+    });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.sent).toEqual(["b", "a"]);
     const stored = runRecordSchema.parse(JSON.parse(JSON.stringify(f.saved())));
     expect(stored.status).toBe("paused");
     await finish(f.runner, f.runner.run(stored, true));
@@ -959,7 +963,7 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().status).toBe("done");
     f.d.window.close();
   });
-  it("closes a material in another chapter before returning to the saved chapter", async () => {
+  it("goes to the saved chapter directly from an unrelated open material", async () => {
     vi.useFakeTimers();
     const f = fixture(3, { completed: true });
     f.record.checkpoint.labels = ["Practice"];
@@ -976,7 +980,7 @@ describe("course continuation and checkpoints", () => {
     });
     const navigate = vi.spyOn(f.dom, "navigate").mockImplementation(() => {});
     await finish(f.runner, f.runner.run(f.record, true));
-    expect(f.close).toHaveBeenCalledOnce();
+    expect(f.close).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/courses/1/chapters/1");
     expect(f.saved().checkpoint).toMatchObject({
       reconciling: true,
@@ -1420,7 +1424,7 @@ describe("course continuation and checkpoints", () => {
           });
           expect(f.solve).toHaveBeenCalledOnce();
           last();
-        }, MIN_ACTION_INTERVAL_MS + 2000);
+        }, 12000);
       });
       await finish(f.runner, f.runner.run(f.record));
       expect(inline).toHaveBeenCalledOnce();
@@ -1536,43 +1540,52 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().status).toBe("done");
     f.d.window.close();
   });
-  it("spaces material opens, submissions and chapter navigation without bursts", async () => {
-    vi.useFakeTimers();
-    const f = fixture(3),
-      times: number[] = [];
-    for (const spy of [f.open, f.submit, f.close, f.next]) {
-      const original = spy.getMockImplementation()!;
-      spy.mockImplementation((...args: any[]) => {
-        times.push(Date.now());
-        return (original as (...args: any[]) => any)(...args);
-      });
-    }
-    await finish(f.runner, f.runner.run(f.record));
-    expect(times).toHaveLength(11);
-    for (let i = 1; i < times.length; i++)
-      expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(
-        MIN_ACTION_INTERVAL_MS,
-      );
-    expect(f.saved().checkpoint.nextActionAt).toBe(
-      times.at(-1)! + MIN_ACTION_INTERVAL_MS,
-    );
-    f.d.window.close();
-  });
-  it("keeps the saved pacing deadline and cancels its wait on Stop", async () => {
-    vi.useFakeTimers();
+  it("crosses a completed row in a whole chapter without a list round trip", async () => {
     const f = fixture();
-    const deadline = Date.now() + 20000;
-    f.record.checkpoint.nextActionAt = deadline;
-    const run = f.runner.run(f.record);
-    await vi.advanceTimersByTimeAsync(3000);
-    expect(f.open).not.toHaveBeenCalled();
-    f.runner.pause("Stopped.", true);
-    await finish(f.runner, run);
-    expect(f.saved().checkpoint.nextActionAt).toBe(deadline);
-    expect(f.saved().status).toBe("stopped");
-    expect(f.open).not.toHaveBeenCalled();
+    const doc = f.d.window.document;
+    doc
+      .querySelector("ul")!
+      .insertAdjacentHTML(
+        "beforeend",
+        "<li><button>Prior</button>合格</li><li><button>Next</button></li>",
+      );
+    const chapter = f.record.checkpoint.chapter;
+    const routes = [chapter];
+    const open = f.open.getMockImplementation()!;
+    const enter = (plan: Parameters<typeof open>[0], i: number) => {
+      open(plan, i);
+      routes.push(chapter + "/exercise/" + (i + 1));
+      f.d.reconfigure({ url: "https://www.nnn.ed.nico" + routes.at(-1) });
+    };
+    f.open.mockImplementation(enter);
+    const close = f.close.getMockImplementation()!;
+    f.close.mockImplementation(() => {
+      routes.push(chapter);
+      close();
+    });
+    vi.spyOn(f.dom, "inlineNext").mockImplementation(
+      (_, i) => doc.querySelectorAll("button")[i],
+    );
+    vi.spyOn(f.dom, "openInline").mockImplementation(enter);
+    const start = performance.now();
+    await f.runner.run(f.record);
+    if (process.env.CHAPTER_BENCH)
+      console.log({
+        wallMs: performance.now() - start,
+        routes,
+        status: f.saved().status,
+      });
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint).toMatchObject({ completed: 2, skipped: 1 });
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(routes).toEqual([
+      chapter,
+      chapter + "/exercise/1",
+      chapter + "/exercise/3",
+      chapter,
+    ]);
     f.d.window.close();
-  });
+  }, 120000);
   it("continues 15 chapters with 14 official Next actions and leaves every report", async () => {
     vi.useFakeTimers();
     const f = fixture(15);
@@ -1680,7 +1693,8 @@ describe("course continuation and checkpoints", () => {
         if (
           !paused &&
           r.checkpoint.phase === phase &&
-          (phase === "submitting" || r.checkpoint.message.includes("5 seconds"))
+          (phase === "submitting" ||
+            r.checkpoint.message.startsWith("Answer prepared"))
         ) {
           paused = true;
           f.runner.pause();
@@ -1845,9 +1859,9 @@ describe("course continuation and checkpoints", () => {
     expect(f.saved().status).toBe("paused");
     f.d.window.close();
   });
-  it("stops during the answer countdown and cancels submission", async () => {
+  it("stops while the page is saving the answer and cancels submission", async () => {
     vi.useFakeTimers();
-    const f = fixture();
+    const f = fixture(1, { slowSave: true });
     const run = f.runner.run(f.record);
     for (
       let i = 0;

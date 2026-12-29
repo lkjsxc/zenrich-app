@@ -4,7 +4,6 @@ import { db, getSettings, updateSettings } from "../src/core/db";
 import {
   applyAiState,
   claimRun,
-  createRun,
   mergeCheckpoint,
   pageRecord,
 } from "../src/study/checkpoint";
@@ -12,6 +11,7 @@ import {
   STUDY_VERSION,
   arrivedAt,
   coursePath,
+  newRun,
   runPlanSchema,
   runRecordSchema,
   type RunRecord,
@@ -383,7 +383,7 @@ export function installStudyBroker(lifecycle: Lifecycle = {}) {
             }
             let r: RunRecord;
             if (message.type === "start") {
-              r = await createRun(runPlanSchema.parse(message.plan));
+              r = newRun(runPlanSchema.parse(message.plan));
             } else {
               const saved = await db.studyRuns.get(message.runId);
               if (!saved || saved.status === "done")

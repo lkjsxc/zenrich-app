@@ -39,6 +39,11 @@ const REPLY_MS = 15000;
 export function createTabRunner(doc: Document = document) {
   const dom = new StudyDOM(doc);
   let outbox: Outgoing[] = [];
+  const waiting = new Set<() => void>();
+  const enqueue = (event: Outgoing) => {
+    outbox.push(event);
+    for (const wake of waiting) wake();
+  };
   const pending = new Map<string, Pending>();
   const request = <T>(
     message: Request,
@@ -76,7 +81,7 @@ export function createTabRunner(doc: Document = document) {
       };
       pending.set(id, entry);
       signal?.addEventListener("abort", abort, { once: true });
-      outbox.push({ ...message, id });
+      enqueue({ ...message, id });
     });
   const runner = new CourseRunner(
     dom,
@@ -90,7 +95,7 @@ export function createTabRunner(doc: Document = document) {
     (record, running) => {
       // Only the latest view of progress matters; requests keep their order.
       outbox = outbox.filter((m) => m.type !== "progress");
-      outbox.push({
+      enqueue({
         type: "progress",
         record: structuredClone(record),
         running,
@@ -136,6 +141,22 @@ export function createTabRunner(doc: Document = document) {
       outbox = [];
       return { path: doc.location.pathname, running: runner.running, events };
     },
+    /** Keep the native evaluation pending only while idle. The bounded
+     * heartbeat also lets pause, navigation and closed-tab checks through
+     * the native world's shared evaluation lock. */
+    async next() {
+      if (runner.running && !outbox.length)
+        await new Promise<void>((resolve) => {
+          const wake = () => {
+            clearTimeout(timer);
+            waiting.delete(wake);
+            resolve();
+          };
+          const timer = setTimeout(wake, 400);
+          waiting.add(wake);
+        });
+      return this.take();
+    },
     /** For the native side: a JSON answer, with errors as data. */
     async call(message: { type?: unknown } & Record<string, unknown>) {
       try {
@@ -152,14 +173,13 @@ export function createTabRunner(doc: Document = document) {
         case "inspect":
           return inspect();
         case "prepare": {
-          // Starting a run reads the chapter list: close an open material
-          // through Study's ordinary Close control first.
+          // A readable side list already gives the starting position.
           if (runner.running) throw new Error("A run is already active.");
-          if (dom.scope()) {
+          if (dom.scope() && !lessons(doc).length) {
             dom.close();
             const end = Date.now() + 15000;
-            while (dom.scope() && Date.now() < end)
-              await new Promise((resolve) => setTimeout(resolve, 250));
+            const signal = new AbortController().signal;
+            while (dom.scope() && Date.now() < end) await dom.changed(signal);
           }
           return inspect();
         }

@@ -309,6 +309,39 @@ export function differentMaterial(before: Observation, after: Observation) {
 
 export class StudyDOM {
   constructor(readonly doc: Document = document) {}
+  /** Wake on page changes, including inside a same-origin exercise frame.
+   * A History API change alone has no event, and media clocks can stall
+   * without one. Keep a watchdog for those cases. */
+  changed(signal: AbortSignal, video?: HTMLVideoElement) {
+    return new Promise<void>((resolve, reject) => {
+      signal.throwIfAborted();
+      const docs = video ? [] : this.documents();
+      const observer = new this.doc.defaultView!.MutationObserver(wake);
+      const events = ["ended", "error", "pause", "playing"];
+      const timer = setTimeout(wake, 500);
+      function wake() {
+        clearTimeout(timer);
+        observer.disconnect();
+        for (const doc of docs) doc.removeEventListener("load", wake, true);
+        for (const name of events) video?.removeEventListener?.(name, wake);
+        signal.removeEventListener("abort", wake);
+        if (signal.aborted) reject(signal.reason);
+        else resolve();
+      }
+      signal.addEventListener("abort", wake, { once: true });
+      for (const doc of docs) {
+        observer.observe(doc, {
+          attributes: true,
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+        doc.addEventListener("load", wake, true);
+      }
+      for (const name of events) video?.addEventListener?.(name, wake);
+      if (video?.ended || video?.error) wake();
+    });
+  }
   /** The material list on screen, to tell it from the next chapter's. */
   rows() {
     const items = lessons(this.doc);

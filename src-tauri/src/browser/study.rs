@@ -220,7 +220,7 @@ fn take(app: &AppHandle) -> Result<Value, String> {
     Ok(attached
         .world
         .evaluate(
-            "return JSON.stringify(globalThis.__zenrichRunner?.take() ?? {lost: true});".into(),
+            "return JSON.stringify((await globalThis.__zenrichRunner?.next()) ?? {lost: true});".into(),
         )
         .unwrap_or_else(|_| json!({"lost": true})))
 }

@@ -1,11 +1,9 @@
 import { db } from "../core/db";
 import {
   MAX_ATTEMPTS,
-  newRun,
   runRecordSchema,
   studyContextSchema,
   type RunCheckpoint,
-  type RunPlan,
   type RunRecord,
 } from "./model";
 
@@ -22,7 +20,6 @@ export function mergeCheckpoint(old: RunRecord, next: RunRecord) {
   n.attempts = Math.max(o.attempts, n.attempts);
   n.completed = Math.max(o.completed, n.completed);
   n.skipped = Math.max(o.skipped, n.skipped);
-  n.nextActionAt = Math.max(o.nextActionAt || 0, n.nextActionAt);
   if (o.question === n.question) n.retries = o.retries;
   n.context = o.context;
   if (old.status === "paused" && ["running", "waiting"].includes(next.status))
@@ -83,20 +80,6 @@ export const pageRecord = (r: RunRecord): RunRecord => ({
       : {}),
   },
 });
-
-/** A new run keeps the course's pacing floor from every earlier run. */
-export async function createRun(plan: RunPlan) {
-  const r = newRun(plan);
-  const previous = await db.studyRuns
-    .where("plan.course")
-    .equals(r.plan.course)
-    .toArray();
-  r.checkpoint.nextActionAt = Math.max(
-    0,
-    ...previous.map((p) => p.checkpoint.nextActionAt || 0),
-  );
-  return r;
-}
 
 /** Claims a run for a page, unless another collection for its course is running. */
 export async function claimRun(r: RunRecord, session: string, tabId: number) {

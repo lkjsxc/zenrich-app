@@ -121,17 +121,11 @@ describe("durable extension ownership", () => {
       ),
     ).toBe(true);
   });
-  it("retains action pacing across stale saves and new runs", async () => {
+  it("discards obsolete action deadlines on a checkpoint save", async () => {
     const f = await pair();
-    const deadline = Date.now() + 20000;
-    f.record.checkpoint.nextActionAt = deadline;
-    await request(f.page, "save", { record: f.record });
-    f.record.checkpoint.nextActionAt = 0;
+    Object.assign(f.record.checkpoint, { nextActionAt: Date.now() + 20000 });
     const saved = await request(f.page, "save", { record: f.record });
-    expect(saved.data.checkpoint.nextActionAt).toBe(deadline);
-    await request(f.page, "pause");
-    const started = await request(f.page, "start", { plan });
-    expect(started.data.checkpoint.nextActionAt).toBe(deadline);
+    expect(saved.data.checkpoint).not.toHaveProperty("nextActionAt");
   });
   it("can stop a paused saved run after the Study page reconnects", async () => {
     const f = await pair();

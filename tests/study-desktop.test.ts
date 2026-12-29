@@ -72,7 +72,7 @@ function fakeNative(doc: Document) {
       case "study_take":
         if (tab.closed) return { closed: true };
         if (!tab.world || tab.lost) return { lost: true };
-        return json(tab.world.take());
+        return json(await tab.world.next());
       case "study_detach":
         tab.world = undefined;
         return null;
@@ -739,7 +739,8 @@ describe("desktop Study controller", () => {
     const resumed = await until(async () => {
       const r = await core.db.studyRuns.get(paused.id);
       return r?.status === "running" &&
-        r.checkpoint.message.includes("Checking Study")
+        tab.sent.filter((m) => m.type === "start").length === 2 &&
+        r.checkpoint.phase === "opening"
         ? r
         : undefined;
     });

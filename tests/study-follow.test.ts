@@ -33,6 +33,7 @@ describe("transcripts as you go", () => {
   const make = () =>
     createFollower({
       delay: 1000,
+      lead: 10000,
       retry: 5000,
       busy: () => busy,
       task: (task, _signal, progress) => {

@@ -10,8 +10,6 @@ export const MAX_MATERIALS = 1000;
 export const MAX_ATTEMPTS = 500;
 /** Tries after a wrong answer to one quiz (owner, 2026-12-25). */
 export const MAX_QUIZ_RETRIES = 5;
-// Bound automated page actions; this is load control, not a detection guarantee.
-export const MIN_ACTION_INTERVAL_MS = 10000;
 export const coursePath = (path: string) =>
   path.match(/^\/courses\/\d+(?=\/|$)/)?.[0] ?? null;
 /**
@@ -111,7 +109,7 @@ export const checkpointSchema = z
       .max(MAX_MATERIALS)
       .default([]),
     resumeAt: z.number().finite().nonnegative().default(0),
-    nextActionAt: z.number().finite().nonnegative().default(0),
+    nextActionAt: z.number().optional(),
     question: z.string().max(100).default(""),
     answer: solutionSchema.nullable().default(null),
     /** The question the prepared answer was chosen for. Study can collapse a
@@ -142,7 +140,8 @@ export const checkpointSchema = z
       )
       .default({}),
   })
-  .strict();
+  .strict()
+  .transform(({ nextActionAt: _obsolete, ...checkpoint }) => checkpoint);
 export type RunCheckpoint = z.infer<typeof checkpointSchema>;
 export const runRecordSchema = z
   .object({
@@ -179,7 +178,6 @@ export function newRun(plan: RunPlan): RunRecord {
       message: "Preparing the course…",
       notices: [],
       resumeAt: 0,
-      nextActionAt: 0,
       question: "",
       answer: null,
       quiz: null,

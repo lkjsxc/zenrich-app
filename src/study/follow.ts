@@ -38,6 +38,7 @@ export type FollowDeps = {
   ) => Promise<unknown>;
   /** Another desktop task holds the single collector slot. */
   busy: () => boolean;
+  idle?: (signal: AbortSignal) => Promise<boolean>;
   delay?: number;
   /** Lets the player load before its lecture is read a second time. */
   lead?: number;
@@ -48,8 +49,8 @@ type Pending = { course: string; run?: string; movie?: undefined };
 type Lecture = { course: string; run: string; movie: string };
 
 export function createFollower(deps: FollowDeps) {
-  const delay = deps.delay ?? 20_000;
-  const lead = deps.lead ?? 10_000;
+  const delay = deps.delay ?? 0;
+  const lead = deps.lead ?? 0;
   const retry = deps.retry ?? 60_000;
   let state: FollowState = { running: false, progress: "", error: "" };
   const listeners = new Set<() => void>();
@@ -69,6 +70,8 @@ export function createFollower(deps: FollowDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
 
+  let queued: AbortController | undefined;
+  let finished: Promise<void> | undefined;
   const arm = (ms: number) => {
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -88,12 +91,24 @@ export function createFollower(deps: FollowDeps) {
       }
       return;
     }
-    if (deps.busy()) return arm(retry);
+    if (deps.busy()) {
+      if (!deps.idle) return arm(retry);
+      if (queued) return;
+      const waiting = (queued = new AbortController());
+      await deps.idle(waiting.signal).catch(() => false);
+      if (queued !== waiting) return;
+      queued = undefined;
+      return arm(0);
+    }
     if (next === lecture) lecture = undefined;
     else pending = undefined;
     current = next;
     const movie = next.movie;
     controller = new AbortController();
+    let done!: () => void;
+    finished = new Promise<void>((resolve) => {
+      done = resolve;
+    });
     patch({
       running: true,
       course: next.course,
@@ -138,6 +153,8 @@ export function createFollower(deps: FollowDeps) {
     } finally {
       controller = undefined;
       current = undefined;
+      finished = undefined;
+      done();
     }
     if (lecture) arm(0);
     else if (pending) arm(delay);
@@ -224,11 +241,20 @@ export function createFollower(deps: FollowDeps) {
         return false;
       // The quiz comes first; the next completion schedules the course again.
       lecture = pending = undefined;
-      while (controller === mine) {
-        progress(state.progress);
-        await new Promise((r) => setTimeout(r, 200));
+      await new Promise<void>((resolve, reject) => {
         signal.throwIfAborted();
-      }
+        const notify = () => progress(state.progress);
+        const finish = () => {
+          listeners.delete(notify);
+          signal.removeEventListener("abort", finish);
+          if (signal.aborted) reject(signal.reason);
+          else resolve();
+        };
+        listeners.add(notify);
+        signal.addEventListener("abort", finish, { once: true });
+        void finished!.then(finish);
+        notify();
+      });
       return true;
     },
     /** Stop the running pass and drop scheduled ones for this course. */
@@ -239,15 +265,21 @@ export function createFollower(deps: FollowDeps) {
         if (lecture) playing.delete(lecture.run);
         lecture = undefined;
       }
-      if (!pending && !lecture && timer) {
+      if (!pending && !lecture) {
+        queued?.abort();
+        queued = undefined;
         clearTimeout(timer);
         timer = undefined;
       }
       if (controller && (!course || state.course === course)) {
         controller.abort();
-        const deadline = Date.now() + 15_000;
-        while (controller && Date.now() < deadline)
-          await new Promise((r) => setTimeout(r, 100));
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 15000);
+          void finished!.then(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
       }
     },
     /** For tests. */

@@ -2,7 +2,11 @@ import { logQuiz } from "./quiz-log";
 import { useSyncExternalStore } from "react";
 import { db, getSettings, updateSettings } from "../core/db";
 import { browserViews } from "../core/desktop-browser";
-import { desktopTask, desktopTaskBusy } from "../archive/desktop-client";
+import {
+  desktopTask,
+  desktopTaskBusy,
+  collectorIdle,
+} from "../archive/desktop-client";
 import { credentials } from "../ai/credentials";
 import type { PictureSource } from "../ai/pictures";
 import { isLocalProvider } from "../ai/local-provider";
@@ -11,7 +15,6 @@ import { createFollower, useFollower } from "./follow";
 import {
   applyAiState,
   claimRun,
-  createRun,
   mergeCheckpoint,
   pageRecord,
   type AiState,
@@ -23,6 +26,7 @@ import { answerOrFallback, noteExcerpts, waitsForCooldown } from "./answer";
 import {
   arrivedAt,
   coursePath,
+  newRun,
   runPlanSchema,
   runRecordSchema,
   type RunRecord,
@@ -94,7 +98,6 @@ export type DesktopStudyState = {
 
 const SESSION_PREFIX = "desktop-";
 const session = SESSION_PREFIX + crypto.randomUUID();
-const POLL_MS = 400;
 const RELOAD_MS = 60000;
 /** How long a quiz waits for another collection or transcription to finish. */
 const COLLECTOR_WAIT_MS = 120000;
@@ -111,6 +114,7 @@ const listeners = new Set<() => void>();
 export const follower = createFollower({
   task: (task, signal, progress) => desktopTask(task, signal, progress),
   busy: desktopTaskBusy,
+  idle: collectorIdle,
 });
 export const useTranscriptFollower = () => useFollower(follower);
 const patch = (update: Partial<DesktopStudyState>) => {
@@ -256,7 +260,7 @@ export async function startDesktopRun(
     scope: options.scope,
     quizzes: state.quizzes,
   });
-  const record = await claim(await createRun(plan), label);
+  const record = await claim(newRun(plan), label);
   await updateSettings({ studyRunId: record.id });
   await begin(label, record, false);
 }
@@ -428,7 +432,6 @@ async function loop(label: string, runId: string, mine: number) {
   let runnerRunning = true;
   // Keep answering the runner's last saves after a pause or stop.
   while (state.active || runnerRunning) {
-    await sleep(POLL_MS);
     if (
       mine !== generation ||
       state.label !== label ||
@@ -642,11 +645,13 @@ async function prepareLecture(
     await follower.stop(record.plan.course.split("/").pop());
   const deadline = Date.now() + COLLECTOR_WAIT_MS;
   while (desktopTaskBusy()) {
-    if (Date.now() > deadline)
+    if (
+      Date.now() >= deadline ||
+      !(await collectorIdle(signal, deadline - Date.now()))
+    )
       throw new Error(
         "別の教材の取得か文字起こしが終わっていません。終わってから「Resume saved run」を押してください。",
       );
-    await sleep(1000);
     signal.throwIfAborted();
   }
   await desktopTask(

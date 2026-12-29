@@ -15,6 +15,23 @@ export const desktopCollectionActive = (id: string, course?: string) =>
   (active.archiveId === id || (!!course && active.course === course));
 /** The single collector slot is taken (collection, transcription or sync). */
 export const desktopTaskBusy = () => !!active;
+const idleListeners = new Set<() => void>();
+export function collectorIdle(signal: AbortSignal, ms = 120000) {
+  return new Promise<boolean>((resolve, reject) => {
+    signal.throwIfAborted();
+    if (!active) return resolve(true);
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      idleListeners.delete(finish);
+      if (signal.aborted) reject(signal.reason);
+      else resolve(!active);
+    };
+    const timer = setTimeout(finish, ms);
+    signal.addEventListener("abort", finish, { once: true });
+    idleListeners.add(finish);
+  });
+}
 async function invoke<T>(
   command: string,
   args: Record<string, unknown> = {},
@@ -75,6 +92,7 @@ export async function desktopTask(
   } finally {
     signal?.removeEventListener("abort", abort);
     active = undefined;
+    for (const idle of idleListeners) idle();
   }
 }
 export async function discoverDesktopCourse(
