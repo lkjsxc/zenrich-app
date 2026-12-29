@@ -15,6 +15,10 @@ const known: Record<string, { name: string; note: string }> = {
     name: "Qwen4 35B A3B, compact",
     note: "A far larger model, compressed hard so that it fits in less memory. The compression costs some accuracy.",
   },
+  "qwen4-ja": {
+    name: "Qwen4 35B A3B, Japanese technical",
+    note: "The same large model, tuned by satoyon2026 for Japanese technical writing.",
+  },
   "qwen4-q4": {
     name: "Qwen4 35B A3B",
     note: "The same large model with lighter compression, closer to the original. Needs the most memory.",

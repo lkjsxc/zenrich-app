@@ -129,6 +129,18 @@ if (params.has("desktop")) {
           ),
           model("qwen35-4b", "Qwen3.5-4B", "Q4_K_M", 2.74, 6, "good"),
           model("qwen4-iq2", "Qwen4-35B-A3B", "UD-IQ2_XS", 24.5, 28, "slow"),
+          {
+            ...model(
+              "qwen4-ja",
+              "Qwen4-35B-A3B",
+              "IQ3_XXS",
+              37.5,
+              44,
+              "too-big",
+            ),
+            tunedBy: "satoyon2026",
+            tunedFor: "ja-technical-writing",
+          },
           model("qwen4-q4", "Qwen4-35B-A3B", "UD-Q4_K_M", 35.2, 40, "too-big"),
         ],
       };

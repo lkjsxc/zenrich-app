@@ -335,12 +335,13 @@ New desktop profiles default to the local NVIDIA Nemotron 3.5 Bolt E4B model for
 
 **Model on this computer** lists every model with its download size and the memory a computer needs for it. If your computer has too little memory or disk space, the list says so.
 
-| Model                    | Download | Computer memory | About                                                            |
-| ------------------------ | -------- | --------------- | ---------------------------------------------------------------- |
-| NVIDIA Nemotron 3.5 Bolt | 5.1 GB   | 16 GB or more   | The standard model. The only one that can look at quiz pictures. |
-| Qwen3.5 4B               | 2.7 GB   | 16 GB or more   | The smallest.                                                    |
-| Qwen4 35B A3B, compact   | 24.5 GB  | 32 GB or more   | Far larger, compressed hard; loses some accuracy.                |
-| Qwen4 35B A3B            | 35.2 GB  | 48 GB or more   | Lighter compression, closer to the original.                     |
+| Model                             | Download | Computer memory | About                                                                      |
+| --------------------------------- | -------- | --------------- | -------------------------------------------------------------------------- |
+| NVIDIA Nemotron 3.5 Bolt          | 5.1 GB   | 16 GB or more   | The standard model. The only one that can look at quiz pictures.           |
+| Qwen3.5 4B                        | 2.7 GB   | 16 GB or more   | The smallest.                                                              |
+| Qwen4 35B A3B, compact            | 24.5 GB  | 32 GB or more   | Far larger, compressed hard; loses some accuracy.                          |
+| Qwen4 35B A3B, Japanese technical | 37.5 GB  | 48 GB or more   | The same large model, tuned by satoyon2026 for Japanese technical writing. |
+| Qwen4 35B A3B                     | 35.2 GB  | 48 GB or more   | Lighter compression, closer to the original.                               |
 
 A new download is used as soon as it is ready. To switch between downloaded models, select one; it answers from the next request on. **Delete** frees the disk space.
 
