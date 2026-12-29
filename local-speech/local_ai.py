@@ -637,6 +637,12 @@ def complete(port, auth, request, state=None):
         messages = chat['messages'] if chat else [dict(role='user', content=question(request))]
         body = dict(messages=[dict(role='system', content=request['system']), *messages],
                     max_tokens=request['maxTokens'], temperature=0, stream=bool(chat))
+        # Per-request overrides on the pinned server. The process default
+        # remains off for quizzes, cards and summaries.
+        if chat and chat.get('think') is True:
+            body.update(chat_template_kwargs=dict(enable_thinking=True),
+                        reasoning_budget_tokens=512, reasoning_format='deepseek',
+                        max_tokens=request['maxTokens'] + 512)
         if chat and chat.get('tools'):
             body['tools'] = chat['tools']
             if chat.get('tool_choice'):
@@ -654,7 +660,12 @@ def complete(port, auth, request, state=None):
             if not chat or response.status not in (400, 422):
                 break
             error = response.read(4096).lower()
-            if b'tool' in error and 'tools' in body:
+            if 'reasoning_budget_tokens' in body and (b'think' in error or b'reason' in error
+                                                      or b'template' in error or not error):
+                for option in ('chat_template_kwargs', 'reasoning_budget_tokens', 'reasoning_format'):
+                    body.pop(option)
+                body['max_tokens'] = request['maxTokens']
+            elif b'tool' in error and 'tools' in body:
                 del body['tools']
                 body.pop('tool_choice', None)
             elif b'stream' in error and body['stream']:

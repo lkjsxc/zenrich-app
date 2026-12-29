@@ -496,7 +496,8 @@ describe("provider-specific tool replay", () => {
       "https://example.org/v1/models/test:streamGenerateContent?alt=sse",
     );
     expect(body(0).tools[0].functionDeclarations).toHaveLength(4);
-    expect(body(1).contents[1].parts[1]).toEqual(part);
+    expect(body(0).generationConfig.thinkingConfig.includeThoughts).toBe(true);
+    expect(body(1).contents[1].parts).toEqual([part]);
     expect(body(1).contents[2].parts[0].functionResponse).toMatchObject({
       name: "read_material",
       id: "g",

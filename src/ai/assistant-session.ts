@@ -60,6 +60,8 @@ export type Turn = {
   /** The answer as it streams in; replaced by `answer` at the end. */
   draft: string;
   thinking: string;
+  thinkingStartedAt?: number;
+  thinkingEndedAt?: number;
   step: number;
   answer?: Answer;
   error?: string;
@@ -324,7 +326,14 @@ export function describeFailure(error: unknown, minutes: number) {
   return code || "No answer.";
 }
 
+function endThinking(t: Turn) {
+  return t.thinkingStartedAt !== undefined && t.thinkingEndedAt === undefined
+    ? { thinkingEndedAt: Date.now() }
+    : {};
+}
+
 export type AskOptions = {
+  think?: boolean;
   provider: Provider;
   model: string;
   notes: readonly ChatNote[];
@@ -430,8 +439,10 @@ export async function ask(message: string, o: AskOptions) {
             ...(moved ? flush(t) : {}),
             step: e.step,
             ...(e.type === "text_delta"
-              ? { draft: (moved ? "" : t.draft) + e.delta }
+              ? { ...endThinking(t), draft: (moved ? "" : t.draft) + e.delta }
               : {
+                  thinkingStartedAt: t.thinkingStartedAt ?? Date.now(),
+                  thinkingEndedAt: undefined,
                   thinking:
                     t.thinking + (moved && t.thinking ? "\n\n" : "") + e.delta,
                 }),
@@ -444,6 +455,7 @@ export async function ask(message: string, o: AskOptions) {
         update(current, (t) => {
           const f = flush(t);
           return {
+            ...endThinking(t),
             ...f,
             steps: [
               ...(f.steps ?? t.steps),
@@ -485,7 +497,8 @@ export async function ask(message: string, o: AskOptions) {
         set({ steering: [] });
         break;
       case "turn_end":
-        update(current, () => ({
+        update(current, (t) => ({
+          ...endThinking(t),
           status: "done",
           answer: e.answer,
           draft: "",
@@ -505,13 +518,14 @@ export async function ask(message: string, o: AskOptions) {
         earlier: earlier.map((f) => f.id),
         focus: o.focus,
       },
-      { signal: o.signal, onEvent },
+      { signal: o.signal, onEvent, think: o.think },
     );
   } catch (error) {
     const timedOut = named(error, "TimeoutError");
     const stopped = !timedOut && (isAbort(error) || o.signal.aborted);
     // What streamed so far stays visible as the draft, marked as not kept.
-    update(current, () => ({
+    update(current, (t) => ({
+      ...endThinking(t),
       status: stopped ? "stopped" : "failed",
       error: stopped ? undefined : describeFailure(error, o.limitMinutes),
       endedAt: Date.now(),

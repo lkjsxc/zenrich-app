@@ -137,6 +137,7 @@ export type Provider = {
   freeOnly?: boolean;
 };
 export type Settings = {
+  assistantThinking?: boolean;
   id: "main";
   modules: string[];
   provider: Provider;

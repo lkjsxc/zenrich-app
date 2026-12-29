@@ -37,7 +37,9 @@ export type AgentEvent =
   | { type: "error"; error: unknown }
   | { type: "aborted" };
 
+export { canThink } from "./transport";
 export type RunOptions = {
+  think?: boolean;
   signal?: AbortSignal;
   onEvent?: (event: AgentEvent) => void;
 };
@@ -226,7 +228,7 @@ export class StudyAgent {
   async run(
     message: string,
     library: Library,
-    { signal, onEvent = () => {} }: RunOptions = {},
+    { signal, think, onEvent = () => {} }: RunOptions = {},
   ): Promise<Answer[]> {
     const active = new AbortController();
     this.requests.add(active);
@@ -251,6 +253,7 @@ export class StudyAgent {
               `${agentInstruction(this.provider)}\n\n${catalog}`,
               signal,
               local ? LIMITS.local.tokens : undefined,
+              think,
             );
             const answers: Answer[] = [];
             let next: string | undefined = message.trim();
@@ -479,6 +482,7 @@ export class StudyAgent {
     /** `must`: the first reply has to be a lookup. */
     const converse = (must: boolean, after = 0) =>
       runStudyLoop({
+        think: connection.think,
         provider: this.provider,
         signal,
         // Started over, the answer still has to follow what the student corrected.

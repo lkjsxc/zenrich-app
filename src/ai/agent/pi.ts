@@ -14,6 +14,7 @@ import { definitions, type ToolResult } from "./materials";
 import type { Call, EmitDelta, Message, Reply } from "./protocol";
 
 type Driver = {
+  think: boolean;
   signal: AbortSignal;
   provider: Provider;
   seed: ChatTurn[];
@@ -47,6 +48,7 @@ function isResult(value: unknown): value is ToolResult {
 /** Pi schedules the stream, validates and executes tools, then polls steering.
  * Keep provider-native signed blocks only for the life of this loop. */
 export async function runStudyLoop({
+  think,
   signal,
   provider,
   seed,
@@ -63,7 +65,7 @@ export async function runStudyLoop({
     provider: "zenrich",
     baseUrl: provider.baseUrl,
     input: ["text"],
-    reasoning: false,
+    reasoning: think,
     maxTokens: provider.maxTokens,
     contextWindow: provider.contextChars,
     cost,

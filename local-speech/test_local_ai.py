@@ -211,6 +211,23 @@ class LocalAITests(unittest.TestCase):
             complete(10000, 'test', params, self.state)
 
     @patch('local_ai.http.client.HTTPConnection')
+    def test_thinking_adds_its_own_budget_and_falls_back_on_rejection(self, connect):
+        from unittest.mock import Mock
+        conn = connect.return_value
+        first, last = Mock(status=400), Mock(status=200)
+        first.read.return_value = b'unsupported reasoning_budget_tokens'
+        last.getheader.return_value = 'application/json'
+        last.read.return_value = b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}'
+        conn.getresponse.side_effect = [first, last]
+        params = dict(system='rules', maxTokens=1536, chat=dict(think=True, messages=[dict(role='user', content='query')]))
+        self.assertEqual(complete(10000, 'test', params, self.state)['message']['content'], 'ok')
+        enabled, plain = [json.loads(c.args[2]) for c in conn.request.call_args_list]
+        self.assertEqual(enabled['max_tokens'], 2048)
+        self.assertEqual(enabled['reasoning_budget_tokens'], 512)
+        self.assertEqual(plain['max_tokens'], 1536)
+        self.assertNotIn('chat_template_kwargs', plain)
+
+    @patch('local_ai.http.client.HTTPConnection')
     def test_chat_stream_rejection_stays_local(self, connect):
         conn = connect.return_value
         from unittest.mock import Mock

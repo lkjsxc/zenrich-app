@@ -85,11 +85,50 @@ function required(protocol: Provider["protocol"]) {
   };
 }
 
+/** Routes where a switch affects the request. Other compatible endpoints
+ * may still send reasoning deltas without accepting a thinking parameter. */
+export function canThink(p: Provider) {
+  if (isLocalProvider(p)) return true;
+  if (p.protocol === "responses")
+    return !/^(?:gpt-4|gpt-3|classic)/i.test(p.model);
+  if (p.protocol === "gemini") return !/gemini-(?:1|2\.0)/i.test(p.model);
+  if (p.protocol === "anthropic")
+    return !/claude-(?:[12]|3-(?!7))/i.test(p.model);
+  return /^https:\/\/openrouter\.ai\/api\/v1\/?$/i.test(p.baseUrl);
+}
+
+function thinkingOptions(p: Provider, base: Record<string, unknown>) {
+  switch (p.protocol) {
+    case "responses":
+      return { reasoning: { summary: "auto" } };
+    case "gemini":
+      return {
+        generationConfig: {
+          ...(base.generationConfig as object),
+          thinkingConfig: { includeThoughts: true },
+        },
+      };
+    case "anthropic":
+      return {
+        thinking:
+          /claude-(?:opus|sonnet)-4[.-][6-9]|claude-.*-[5-9](?:-|$)/i.test(
+            p.model,
+          )
+            ? { type: "adaptive" }
+            : { type: "enabled", budget_tokens: 1024 },
+        max_tokens: p.maxTokens + 1024,
+      };
+    case "openai":
+      return { reasoning: { enabled: true } };
+  }
+}
+
 export function connect(
   provider: Provider,
   system: string,
   parentSignal: AbortSignal,
   maxTokens = provider.maxTokens,
+  think = true,
 ) {
   const local = isLocalProvider(provider);
   const modelId = selectedModelId();
@@ -99,6 +138,7 @@ export function connect(
   const signal = binding?.signal ?? parentSignal;
   const protocol = local ? "openai" : provider.protocol;
   let streaming = true;
+  let requestThinking = think && canThink(provider);
   /** Some services and thinking models refuse to be told to use a tool. */
   let forcing = true;
   async function request(
@@ -110,7 +150,9 @@ export function connect(
   ): Promise<Reply> {
     signal.throwIfAborted();
     const chat = encode(protocol, history, tools || local);
-    const decode = decoder(protocol, emit);
+    const decode = decoder(protocol, (d) => {
+      if (think || d.type !== "thinking_delta") emit(d);
+    });
     if (!binding) {
       const { streamLocal } = await import("../local");
       const choice = await streamLocal(
@@ -119,6 +161,7 @@ export function connect(
         // prompt, so leaving them out would make the server read it all again.
         {
           ...chat,
+          think: requestThinking,
           tool_choice: !tools ? "none" : lookUp ? "required" : "auto",
         },
         maxTokens,
@@ -136,6 +179,7 @@ export function connect(
       const force = tools && lookUp && forcing;
       const config = {
         ...base,
+        ...(requestThinking ? thinkingOptions(provider, base) : {}),
         tools: chat.tools,
         ...(force ? required(protocol) : {}),
       };
@@ -176,6 +220,15 @@ export function connect(
         if (response.body)
           for await (const part of chunks(response, signal, 64000))
             detail += part;
+        if (
+          requestThinking &&
+          [400, 422].includes(status) &&
+          (/think|reason|summary|budget_tokens/i.test(detail) ||
+            !/tool|stream/i.test(detail))
+        ) {
+          requestThinking = false;
+          continue;
+        }
         // Asked again without the demand, which the model is then free to miss.
         if (force && status !== 404) {
           forcing = false;
@@ -206,5 +259,5 @@ export function connect(
       );
     }
   }
-  return { signal, request, close: () => binding?.unsubscribe() };
+  return { signal, request, think, close: () => binding?.unsubscribe() };
 }

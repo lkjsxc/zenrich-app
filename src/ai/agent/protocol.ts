@@ -131,8 +131,9 @@ export function decoder(protocol: Protocol, emit: EmitDelta) {
     emit({ type: thought ? "thinking_delta" : "text_delta", delta: value });
   };
   function snapshot(value: Frame) {
-    if (typeof value.reasoning_content === "string")
-      append(value.reasoning_content.slice(thinking.length), true);
+    const reasoning = value.reasoning_content ?? value.reasoning;
+    if (typeof reasoning === "string")
+      append(reasoning.slice(thinking.length), true);
     if (typeof value.content === "string")
       append(value.content.slice(text.length));
   }
@@ -175,7 +176,7 @@ export function decoder(protocol: Protocol, emit: EmitDelta) {
     } else if (protocol === "gemini") {
       const candidate = d.candidates?.[0];
       for (const part of candidate?.content?.parts ?? []) {
-        blocks.push(part);
+        if (!part.thought || part.thoughtSignature) blocks.push(part);
         append(part.text, !!part.thought);
       }
       if (candidate?.finishReason && candidate.finishReason !== "STOP")
@@ -228,6 +229,12 @@ export function decoder(protocol: Protocol, emit: EmitDelta) {
         if (response.status && response.status !== "completed")
           throw new Error("incomplete");
         blocks = response.output ?? blocks;
+        if (!thinking)
+          for (const b of blocks) {
+            if (b.type === "reasoning")
+              for (const part of b.summary ?? [])
+                if (part.type === "summary_text") append(part.text, true);
+          }
         if (!text)
           for (const b of blocks) {
             for (const p of b.content ?? [])
@@ -281,10 +288,19 @@ export function decoder(protocol: Protocol, emit: EmitDelta) {
           role: "assistant",
           content: text || null,
           tool_calls,
-          ...(thinking ? { reasoning_content: thinking } : {}),
         },
       ];
     }
+    if (protocol === "responses")
+      blocks = blocks.flatMap((b) =>
+        b.type !== "reasoning"
+          ? [b]
+          : b.encrypted_content
+            ? [{ ...b, summary: [] }]
+            : [],
+      );
+    if (protocol === "anthropic")
+      blocks = blocks.filter((b) => b.type !== "thinking" || !!b.signature);
     return { text, calls, blocks };
   }
   return { frame, finish, snapshot };

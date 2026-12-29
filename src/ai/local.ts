@@ -158,6 +158,7 @@ export function streamLocal(
   system: string,
   chat: {
     messages: unknown[];
+    think?: boolean;
     tools?: unknown[];
     tool_choice?: "none" | "auto" | "required";
   },
