@@ -37,6 +37,8 @@ vi.mock("../src/archive/native", () => ({
   },
 }));
 import { db, newNote, resetWorkspaceData } from "../src/core/db";
+import * as source from "../src/archive/source";
+import * as documents from "../src/archive/documents";
 import { documentSourceIdentity } from "../src/archive/documents";
 import { newRun } from "../src/study/model";
 import { testLocks } from "./helpers/locks";
@@ -600,6 +602,120 @@ it("checkpoints completed replacements when a later attachment identity fails", 
     },
   ]);
 });
+const pages = Array.from(
+  { length: 8 },
+  (_, i) => `https://example.invalid/${i}?v=1#page`,
+);
+const misses = Array.from(
+  { length: 200 },
+  (_, i) => `https://example.invalid/doc/${i}`,
+);
+const cycle =
+  "This viewer links back to itself. Import its complete PDF or Office file manually.";
+const invalid = "Invalid URL";
+it.each<
+  [
+    name: string,
+    assets: string[],
+    count: number,
+    error?: string,
+    badPage?: number,
+  ]
+>([
+  ["200 misses", misses, 208],
+  ["no assets", [], 0, undefined, 7],
+  ["different query", ["https://example.invalid/7?v=2"], 9],
+  [
+    "first hit skips malformed URLs",
+    [pages[7].replace("#page", "#other"), "bad asset"],
+    2,
+    cycle,
+    6,
+  ],
+  ["last hit after a miss", [misses[0], pages[0]], 10, cycle],
+  ["malformed first ancestor", ["bad asset"], 1, invalid, 7],
+  ["malformed asset before a malformed ancestor", ["bad asset"], 2, invalid, 6],
+  ["malformed later ancestor", [misses[0]], 3, invalid, 6],
+])(
+  "checks attachment cycles lazily: %s",
+  async (_, assets, count, error, badPage) => {
+    const archive = sample();
+    const urls = pages.map((url, i) => (i === badPage ? "bad ancestor" : url));
+    archive.items = urls.map((sourceUrl, i) => ({
+      ...archive.items[0],
+      id: "page" + "-a0".repeat(i),
+      kind: "document",
+      sourceUrl,
+      format: "html",
+      selected: i === 7,
+    }));
+    const leaf = archive.items[7];
+    // Keep existing children so a miss only collects the viewer.
+    const identities = error
+      ? []
+      : await Promise.all(assets.map(documentSourceIdentity));
+    identities.forEach((sourceIdentity, i) =>
+      archive.items.push({
+        ...leaf,
+        id: leaf.id + "-a" + i,
+        sourceIdentity,
+        selected: false,
+        status: "done",
+      }),
+    );
+    await db.courseArchives.add(archive);
+    const html = async () =>
+      new Response("<main>Viewer</main>", {
+        headers: {
+          "Content-Type": "text/html",
+          "Content-Disposition": "inline; filename=viewer.html",
+        },
+      });
+    vi.spyOn(source, "readStudy").mockImplementation(html);
+    vi.spyOn(source, "readMaterial").mockImplementation(html);
+    const parsed: string[] = [];
+    let checking = false;
+    vi.spyOn(source, "extractHtml").mockImplementation((_, url) => {
+      const i = urls.indexOf(url);
+      checking = i === 7;
+      return { text: "Viewer", assets: checking ? assets : [urls[i + 1]] };
+    });
+    // Count only the cycle inputs between extraction and identity hashing.
+    const identity = documentSourceIdentity;
+    vi.spyOn(documents, "documentSourceIdentity").mockImplementationOnce(
+      async (url) => {
+        checking = false;
+        return identity(url);
+      },
+    );
+    const inputs = new Set([...urls, ...assets]);
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        constructor(value: string, base?: string) {
+          if (checking && inputs.has(value)) parsed.push(value);
+          super(value, base);
+        }
+      },
+    );
+    try {
+      await runCollection(archive.id);
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const { items } = (await db.courseArchives.get(archive.id))!;
+    expect(items.map((item) => item.id)).toEqual(
+      archive.items.map((item) => item.id),
+    );
+    expect(items[7].status).toBe(error ? "error" : "done");
+    expect(items[7].error).toBe(error);
+    expect(parsed.slice(0, 2)).toEqual(
+      [urls[7], assets[0]].slice(0, Math.min(count, 2)),
+    );
+    expect(parsed.length).toBe(count);
+    if (!error && assets.length) expect(new Set(parsed)).toEqual(inputs);
+  },
+);
 it("stops nested HTML cycles instead of saving a misleading complete source", async () => {
   const archive = sample();
   archive.items = [

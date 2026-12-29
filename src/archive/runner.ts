@@ -90,6 +90,25 @@ export async function waitLocal(
     signal.removeEventListener("abort", cancel);
   }
 }
+function linksToAncestor(assets: string[], ancestors: string[]) {
+  if (!assets.length) return false;
+  const normalized = (value: string) => {
+    const u = new URL(value);
+    u.hash = "";
+    return u.href;
+  };
+  // The viewer is always first. Later invalid ancestors must stay unread on a hit.
+  const normalizedAncestors = [normalized(ancestors[0])];
+  for (const url of assets) {
+    const asset = normalized(url);
+    for (let i = 0; i < ancestors.length; i++) {
+      normalizedAncestors[i] ??= normalized(ancestors[i]);
+      if (normalizedAncestors[i] === asset) return true;
+    }
+  }
+  return false;
+}
+
 export type CollectionOptions = {
   itemIds?: string[];
   ownerRunId?: string;
@@ -472,18 +491,7 @@ export async function runCollection(
                   const parent = archive.items.find((i) => i.id === parentId);
                   if (parent) ancestors.push(await urlFor(parent));
                 }
-                const normalized = (value: string) => {
-                  const u = new URL(value);
-                  u.hash = "";
-                  return u.href;
-                };
-                if (
-                  extracted.assets.some((url) =>
-                    ancestors.some(
-                      (ancestor) => normalized(ancestor) === normalized(url),
-                    ),
-                  )
-                )
+                if (linksToAncestor(extracted.assets, ancestors))
                   throw new Error(
                     "This viewer links back to itself. Import its complete PDF or Office file manually.",
                   );
