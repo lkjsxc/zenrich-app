@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, localAiBadge } from "../src/ui/AiSetup";
+import { localAiBadge } from "../src/ui/AiSetup";
+import { formatBytes } from "../src/ui/local-names";
 
 const status = (state: "missing" | "downloading" | "ready", bytes = 0) => ({
   state,

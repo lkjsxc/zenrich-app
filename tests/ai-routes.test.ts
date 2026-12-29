@@ -130,9 +130,7 @@ describe("where each AI feature runs", () => {
 
   it("explains a local model that is not downloaded and a first-use speech download", () => {
     const rows = byId(desktop({}, { local: "missing", speechReady: false }));
-    expect(rows.assistant.issue).toBe(
-      "The study model is not downloaded yet (5.1 GB).",
-    );
+    expect(rows.assistant.issue).toBe("The model is not downloaded yet.");
     expect(rows.study.issue).toBe(rows.assistant.issue);
     expect(rows.cards.issue).toBe(rows.assistant.issue);
     expect(rows.transcripts.issue).toBe("");

@@ -13,7 +13,8 @@ import { localAiReady, useLocalAi } from "../ai/useLocalAi";
 import { beginRun, endRun, useRun } from "../ai/runs";
 import { enqueueJob, useJobs } from "../ai/queue";
 import { queueLine } from "./queue-line";
-import { LOCAL_MODEL_NAME, LocalAiPanel } from "./AiSetup";
+import { LocalAiPanel } from "./AiSetup";
+import { useLocalModel } from "./local-names";
 
 // An online provider answers in seconds; the local model can need minutes on
 // a CPU, so it gets a longer limit with a visible timer and Cancel.
@@ -49,7 +50,8 @@ export function useAiRun(key: string, chosen?: Provider) {
   try {
     host = new URL(provider.baseUrl).host;
   } catch {}
-  const model = local ? LOCAL_MODEL_NAME : provider.model;
+  const localName = useLocalModel().name;
+  const model = local ? localName : provider.model;
   // Why a request cannot be sent yet, before any input checks.
   const blocked = !ready
     ? "Set up AI on this computer first, or choose an online service in Settings."
@@ -193,9 +195,7 @@ export function AiDestination({ ai, shares }: { ai: AiRun; shares: string }) {
       <div className="request-destination">
         <span className="status-dot" />
         <span>
-          {ai.local
-            ? LOCAL_MODEL_NAME
-            : p.model || "Choose a model in Settings"}
+          {ai.local ? ai.model : p.model || "Choose a model in Settings"}
           <small>
             {ai.local
               ? "On this computer"

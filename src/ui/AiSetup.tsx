@@ -21,18 +21,10 @@ import {
 } from "../archive/audio";
 import { DEFAULT_SPEECH } from "../ai/transcription";
 import { useApp } from "./context";
+import { LocalModels } from "./LocalModels";
+import { formatBytes, useLocalModel } from "./local-names";
 
-/** What the student sees for the local model; its file name is in Advanced. */
-export const LOCAL_MODEL_NAME = "NVIDIA Nemotron 3.5 Bolt";
-// docs/local-ai.md: the model file plus an 18-29 MB runtime.
-const DOWNLOAD = "about 5.1 GB";
 const PICTURE_DOWNLOAD = "560 MB";
-
-export function formatBytes(n: number) {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
-  return `${Math.round(n / 1e3)} KB`;
-}
 
 /** A short state label for badges (Study side card, the choice cards). */
 export function localAiBadge(ai: LocalAi) {
@@ -123,6 +115,8 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
   const supported = localSupported();
   const ai = useLocalAi(supported);
   const s = ai.status;
+  const { name, model } = useLocalModel();
+  const size = model ? formatBytes(model.downloadBytes) : "";
   if (!supported)
     return (
       <p className="muted small">
@@ -145,11 +139,13 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
           <p className="local-ready">
             <Check size={17} aria-hidden="true" />
             <span>
-              <strong>Ready on this computer.</strong> {LOCAL_MODEL_NAME}{" "}
-              answers without an account or key, also offline.
+              <strong>Ready on this computer.</strong> {name} answers without an
+              account or key, also offline.
             </span>
           </p>
-          {!compact && <PictureReading ready={!!s?.vision} />}
+          {!compact && model?.vision !== false && (
+            <PictureReading ready={!!s?.vision} />
+          )}
         </>
       ) : ai.preparing ? (
         <>
@@ -176,49 +172,54 @@ export function LocalAiPanel({ compact }: { compact?: boolean }) {
         <>
           {!compact && (
             <p className="local-lede">
-              One download of {DOWNLOAD}. Then {LOCAL_MODEL_NAME} answers on
-              this computer: free, no account or key, and your materials stay
-              here.
+              Choose a model below and download it once. It then answers on this
+              computer: free, no account or key, and your materials stay here.
             </p>
           )}
           {compact && (
             <p className="local-lede">
               <strong>Set up AI on this computer to ask.</strong> One download
-              of {DOWNLOAD}; free, no account or key.
+              {size && ` of ${size}`} ({name}); free, no account or key. Other
+              models are in Settings → AI and transcription.
             </p>
           )}
-          <div className="button-row">
-            <button
-              type="button"
-              className="button primary"
-              disabled={!s}
-              onClick={() => void setupLocalAi()}
-            >
-              <Download size={16} />
-              {ai.error ? "Try again" : "Download (5.1 GB)"}
-            </button>
-            {!s && (
+          {compact && (
+            <div className="button-row">
               <button
                 type="button"
-                className="button secondary"
-                onClick={() => void checkLocalAi()}
+                className="button primary"
+                disabled={!s}
+                onClick={() => void setupLocalAi()}
               >
-                Check again
+                <Download size={16} />
+                {ai.error
+                  ? "Try again"
+                  : size
+                    ? `Download (${size})`
+                    : "Download"}
               </button>
-            )}
-          </div>
+              {!s && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => void checkLocalAi()}
+                >
+                  Check again
+                </button>
+              )}
+            </div>
+          )}
           {!compact && (
             <p className="footnote">
-              Needs about 5.5 GB of free disk space, and about 6 GB of free
-              memory while it answers. Answers take longer than online services,
-              especially without a graphics card. The model (NVIDIA, OpenMDW
-              license) comes from Hugging Face and the llama.cpp runtime from
-              GitHub; both are checked before use and saved in .zenrich/local-ai
-              in your home folder.
+              Answers take longer than online services, especially without a
+              graphics card. Models come from Hugging Face and the llama.cpp
+              runtime from GitHub; both are checked before use and saved in
+              .zenrich/local-ai in your home folder.
             </p>
           )}
         </>
       )}
+      {!compact && <LocalModels told={!!ai.error} />}
       {ai.error && !ai.preparing && <Message role="alert" text={ai.error} />}
     </div>
   );

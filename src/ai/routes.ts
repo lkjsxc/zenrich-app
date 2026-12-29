@@ -82,7 +82,7 @@ function localIssue(native: boolean, state?: LocalStatus["state"]) {
   if (state === "downloading" || state === "verifying")
     return "Waiting for the study model download.";
   if (state === "missing")
-    return "The study model is not downloaded yet (5.1 GB).";
+    return "The model is not downloaded yet.";
   return "";
 }
 

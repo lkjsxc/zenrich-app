@@ -1,3 +1,4 @@
+import { useLocalModel } from "./local-names";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Cpu, KeyRound } from "lucide-react";
 import { useApp } from "./context";
@@ -13,12 +14,7 @@ import { useStudySession } from "../study/session";
 import { solveQuiz } from "../ai/study";
 import { isLocalProvider, localProvider, localSupported } from "../ai/local";
 import { localAiReady, useLocalAi } from "../ai/useLocalAi";
-import {
-  AiChoice,
-  LOCAL_MODEL_NAME,
-  LocalAiPanel,
-  localAiBadge,
-} from "./AiSetup";
+import { AiChoice, LocalAiPanel, localAiBadge } from "./AiSetup";
 const bases: Record<Protocol, string> = {
   openai: "https://api.openai.com/v1",
   responses: "https://api.openai.com/v1",
@@ -39,7 +35,7 @@ function LocalSummary() {
       <Cpu size={17} />
       <div>
         <strong>This computer</strong>
-        <small>{LOCAL_MODEL_NAME}</small>
+        <small>{useLocalModel().name}</small>
       </div>
       <span className={"badge " + (localAiReady(ai) ? "ok" : "")}>
         {localAiBadge(ai)}

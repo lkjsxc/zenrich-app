@@ -88,6 +88,51 @@ if (params.has("desktop")) {
   const localAi = (args: { method: string }) => {
     const { method } = args;
     if (method === "ai-info") return ai;
+    if (method === "ai-models") {
+      // A 32 GB computer, with the sizes of local-speech/local_ai.py.
+      const model = (
+        id: string,
+        base: string,
+        quant: string,
+        gb: number,
+        gib: number,
+        fit: string,
+      ) => ({
+        id,
+        name: `${base} ${quant}`,
+        base,
+        quant,
+        downloadBytes: gb * 1e9,
+        memoryBytes: gib * 1024 ** 3,
+        contextTokens: 16384,
+        thinks: true,
+        vision: id === "nemotron-bolt",
+        licence: id === "nemotron-bolt" ? "OpenMDW-1.1" : "Apache-2.0",
+        sourceUrl: "https://huggingface.co/unsloth",
+        isDefault: id === "nemotron-bolt",
+        state: {
+          at:
+            id === "nemotron-bolt" && ai.state === "ready" ? "ready" : "absent",
+        },
+        fit,
+      });
+      return {
+        machine: { ramBytes: 31.2 * 1024 ** 3, freeDiskBytes: 210e9 },
+        models: [
+          model(
+            "nemotron-bolt",
+            "NVIDIA-Nemotron-3.5-Bolt-E4B",
+            "UD-Q4_K_XL",
+            5.06,
+            8,
+            "good",
+          ),
+          model("qwen35-4b", "Qwen3.5-4B", "Q4_K_M", 2.74, 6, "good"),
+          model("qwen4-iq2", "Qwen4-35B-A3B", "UD-IQ2_XS", 24.5, 28, "slow"),
+          model("qwen4-q4", "Qwen4-35B-A3B", "UD-Q4_K_M", 35.2, 40, "too-big"),
+        ],
+      };
+    }
     if (method === "ai-prepare") {
       started = Date.now();
       return { state: "running", progress: preparing() };
