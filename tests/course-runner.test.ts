@@ -211,6 +211,30 @@ async function finish(runner: CourseRunner, run: Promise<void>) {
   }
   await run;
 }
+/**
+ * Follow the run through the pages it opens again by itself: each one is a
+ * new document whose runner starts from the saved position.
+ */
+async function finishReopening(
+  f: ReturnType<typeof fixture>,
+  arrive: () => void = () => {},
+  reconcile = false,
+) {
+  const opened: string[] = [];
+  vi.spyOn(f.dom, "navigate").mockImplementation((path) => {
+    opened.push(path);
+    f.setObservation({ kind: "list" });
+    f.d.reconfigure({ url: `https://www.nnn.ed.nico${path}` });
+    arrive();
+  });
+  await finish(f.runner, f.runner.run(f.record, reconcile));
+  for (let i = 0; i < 20 && f.saved().status === "running"; i++)
+    await finish(
+      f.runner,
+      f.runner.run(runRecordSchema.parse(structuredClone(f.saved()))),
+    );
+  return opened;
+}
 afterEach(() => vi.useRealTimers());
 /** A player on a simulated clock. `stuck` says it plays without moving. */
 function player(
@@ -271,6 +295,124 @@ function player(
   }, 250);
   return { video, seeks, element: video as unknown as HTMLVideoElement };
 }
+describe("a page that does not go on", () => {
+  /** A finished lecture, still open, with its quiz next in the side list. */
+  function lectureThenQuiz() {
+    vi.useFakeTimers();
+    const f = fixture();
+    const doc = f.d.window.document;
+    doc.querySelector("ul")!.innerHTML =
+      "<li><button>Lecture</button>視聴済み</li><li><button>Lecture quiz</button></li>";
+    f.d.reconfigure({
+      url: "https://www.nnn.ed.nico/courses/1/chapters/1/movie/1",
+    });
+    Object.assign(f.record.checkpoint, {
+      labels: ["Lecture", "Lecture quiz"],
+      phase: "advancing",
+      completed: 1,
+      materialUrl: "/courses/1/chapters/1/movie/1",
+    });
+    f.setObservation({ kind: "loading" });
+    vi.spyOn(f.dom, "materialView").mockReturnValue([doc.body]);
+    vi.spyOn(f.dom, "inlineNext").mockImplementation(
+      (_plan, i) => doc.querySelectorAll("button")[i],
+    );
+    const quizAddress = () =>
+      f.d.reconfigure({
+        url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/1",
+      });
+    const inline = vi.spyOn(f.dom, "openInline");
+    return { f, inline, quizAddress };
+  }
+  const ready = (): Observation => ({
+    kind: "quiz",
+    quiz,
+    pictures: [],
+    inputs: [
+      [
+        { checked: false, value: "a" },
+        { checked: false, value: "b" },
+      ],
+    ] as HTMLInputElement[][],
+    submit: {} as HTMLElement,
+  });
+  it("opens the chapter again when the quiz after a lecture does not show, and answers it once", async () => {
+    // Owner report, 2026-12-30: paused for good on the finished lecture.
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    inline.mockImplementation(quizAddress);
+    const opened = await finishReopening(f);
+    expect(opened).toEqual(["/courses/1/chapters/1"]);
+    const told = f.saves.find((r) => r.checkpoint.stalls)!;
+    expect(told.status).toBe("running");
+    expect(told.checkpoint.message).toContain("開き直して続きから進めます");
+    expect(told.checkpoint.message).toContain(
+      "［opening-next・loading・30/30秒］",
+    );
+    expect(inline).toHaveBeenCalledOnce();
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint).toMatchObject({ completed: 2, stalls: 0 });
+    f.d.window.close();
+  });
+  it("knows a quiz after a lecture it could no longer read", async () => {
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    inline.mockImplementation(() => {
+      quizAddress();
+      f.setObservation(ready());
+    });
+    expect(await finishReopening(f)).toEqual([]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("does not count time asleep as time the page had", async () => {
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    inline.mockImplementation(() => {
+      quizAddress();
+      // The computer sleeps for two hours right after the click.
+      vi.setSystemTime(Date.now() + 2 * 3600_000);
+      setTimeout(() => f.setObservation(ready()), 10000);
+    });
+    expect(await finishReopening(f)).toEqual([]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    f.d.window.close();
+  });
+  it("keeps trying with longer waits while the page stays empty", async () => {
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    inline.mockImplementation(quizAddress);
+    const show = f.open.getMockImplementation()!;
+    let tries = 0;
+    f.open.mockImplementation((plan, i) => {
+      show(plan, i);
+      if (++tries < 7) f.setObservation({ kind: "loading" });
+    });
+    expect(await finishReopening(f)).toHaveLength(7);
+    const waits = f.saves
+      .map((r) => r.checkpoint.message.match(/(\d+(?:秒|分))後に/)?.[1])
+      .filter(Boolean);
+    expect(waits).toEqual(["15秒", "1分", "2分", "5分", "5分", "5分"]);
+    expect(f.submit).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint.stalls).toBe(0);
+    f.d.window.close();
+  });
+  it("stays paused when the student pauses during such a wait", async () => {
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    inline.mockImplementation(quizAddress);
+    f.record.checkpoint.stalls = 3;
+    const navigate = vi.spyOn(f.dom, "navigate");
+    const run = f.runner.run(f.record);
+    await vi.advanceTimersByTimeAsync(40000);
+    expect(f.saved().checkpoint.message).toContain("2分後に");
+    f.runner.pause();
+    await run;
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(f.saved().status).toBe("paused");
+    f.d.window.close();
+  });
+});
 describe("starting a lecture video", () => {
   /** Each opening of the material, and each page load, gets the next player. */
   function lecture(...players: Parameters<typeof player>[0][]) {
@@ -1019,9 +1161,10 @@ describe("course continuation and checkpoints", () => {
       url: "https://www.nnn.ed.nico/courses/1/chapters/1/exercise/99",
     });
     f.setObservation({ kind: "result", passed: true });
-    await finish(f.runner, f.runner.run(f.record, true));
+    await finishReopening(f, undefined, true);
     expect(f.close).toHaveBeenCalledOnce();
-    expect(f.open).toHaveBeenCalledOnce();
+    // Looked up once, then twice more on a page opened again.
+    expect(f.open).toHaveBeenCalledTimes(3);
     expect(f.submit).not.toHaveBeenCalled();
     expect(f.saved().status).toBe("paused");
     f.d.window.close();
@@ -1334,11 +1477,13 @@ describe("course continuation and checkpoints", () => {
       index: 1,
       materialUrl: "/courses/1/chapters/1/exercise/1",
     });
-    await finish(f.runner, f.runner.run(f.record, true));
+    await finishReopening(f, undefined, true);
     const restored = runRecordSchema.parse(
       JSON.parse(JSON.stringify(f.saved())),
     );
-    await finish(f.runner, f.runner.run(restored, true));
+    expect(restored.status).toBe("paused");
+    f.record = restored;
+    await finishReopening(f, undefined, true);
     expect(f.saved().status).toBe("paused");
     expect(f.saved().checkpoint.phase).toBe("submitting");
     expect(f.solve).not.toHaveBeenCalled();
@@ -1853,10 +1998,13 @@ describe("course continuation and checkpoints", () => {
     f.record.checkpoint.phase = "submitting";
     f.record.checkpoint.labels = ["Practice"];
     Object.defineProperty(f.d.window.document, "hidden", { value: true });
-    await finish(f.runner, f.runner.run(f.record));
+    await finishReopening(f);
     expect(f.submit).not.toHaveBeenCalled();
     expect(f.saved().checkpoint.phase).toBe("submitting");
     expect(f.saved().status).toBe("paused");
+    expect(f.saved().checkpoint.message).toMatch(
+      /2回開き直しても.*送り直しません/,
+    );
     f.d.window.close();
   });
   it("stops while the page is saving the answer and cancels submission", async () => {

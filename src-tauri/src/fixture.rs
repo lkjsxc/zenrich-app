@@ -168,7 +168,8 @@ const LECTURE: &str = "window.__seeded=null;(async()=>{const db=await new Promis
 /// the run tries each other choice once until the page accepts one. The page world
 /// tampers with play() and querySelectorAll and never sees the runner. The
 /// player is stuck twice: the run reloads the page, then pauses and plays. It is
-/// then paused from outside once, and the run plays it on.
+/// then paused from outside once, and the run plays it on. The first quiz page
+/// stays empty once, and the run opens the chapter again by itself.
 fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     main.eval(LECTURE).map_err(|_| "seed lecture")?;
     if wait(main, "JSON.stringify(window.__seeded)")? != true {
@@ -288,13 +289,14 @@ fn study(app: &AppHandle, main: &Webview, origin: &str) -> Result<(), String> {
     }
     let seen = evaluate(
         &tab,
-        "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,volume:sessionStorage.volume,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
+        "JSON.stringify({runner:typeof window.__zenrichRunner,stuck:sessionStorage.stuck,blank:sessionStorage.blank,volume:sessionStorage.volume,poisoned:window.__poisoned,counts:document.getElementById('counts').textContent,watched:document.getElementById('watched').textContent,path:location.pathname})",
     )?;
     // No answer is checked twice by the page. The run above counts only a
     // 合格 result as completed; the finished chapter's material is closed.
     if seen["runner"] != "undefined"
         || seen["poisoned"] != 0
         || seen["stuck"] != "halted"
+        || seen["blank"] != "once"
         || seen["volume"] != "0.80"
         || heard != "0.28"
         || seen["counts"] != format!("Submissions: {submissions}")

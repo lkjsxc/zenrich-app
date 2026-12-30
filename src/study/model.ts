@@ -85,6 +85,8 @@ export const checkpointSchema = z
     materialUrl: z.string().max(1000).default(""),
     /** The video whose page was reloaded because its player was stuck. */
     reloaded: z.string().max(1000).default(""),
+    /** Times in a row the page was opened again because it did not go on. */
+    stalls: z.number().int().min(0).default(0),
     completed: z.number().int().min(0).max(MAX_MATERIALS),
     skipped: z.number().int().min(0).max(MAX_MATERIALS),
     attempts: z.number().int().min(0).max(MAX_ATTEMPTS),
@@ -171,6 +173,7 @@ export function newRun(plan: RunPlan): RunRecord {
       target: "",
       materialUrl: "",
       reloaded: "",
+      stalls: 0,
       completed: 0,
       skipped: 0,
       attempts: 0,

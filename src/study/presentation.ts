@@ -51,6 +51,11 @@ export function runState(run: RunRecord) {
     return "Waiting for authentication";
   if (run.status === "paused") return "Paused";
   if (
+    run.checkpoint.stalls &&
+    ["navigating", "discovering"].includes(run.checkpoint.phase)
+  )
+    return "Reopening the page";
+  if (
     run.checkpoint.phase === "solving" &&
     run.checkpoint.context?.status === "preparing"
   )

@@ -50,6 +50,45 @@ const HALT_WAITS_MS = [2000, 5000, 15000, 30000, 60000];
 const HELD_MS = 10000;
 /** A pause this soon after a click or key on the page is the student's. */
 const STUDENT_MS = 2000;
+/** Waits before the chapter is opened again, for each stall in a row. */
+const STALL_WAITS_MS = [0, 15000, 60000, 120000, 300000];
+/** Tries where opening the page again may not help, or replays a video. */
+const STALL_TRIES = 2;
+/**
+ * A limit on waiting for the page. Time asleep, or throttled in a covered
+ * window, is not time the page had to load: one long gap counts as 5 seconds.
+ */
+function patience(ms: number) {
+  const began = Date.now();
+  let last = began,
+    used = 0;
+  return {
+    spent() {
+      const now = Date.now();
+      used += Math.min(Math.max(now - last, 0), 5000);
+      last = now;
+      return used >= ms;
+    },
+    /** Seconds counted, and seconds on the clock. */
+    told: () =>
+      `${Math.round(used / 1000)}/${Math.round((Date.now() - began) / 1000)}秒`,
+  };
+}
+/**
+ * The page did not get where the run needs it. Unlike other errors this is
+ * nobody's decision to make: the run opens the chapter again and goes on.
+ * `message` is a clause that ends in 「ため、」. With `tries`, the run pauses
+ * after that many in a row.
+ */
+class Stalled extends Error {
+  constructor(
+    message: string,
+    readonly seen = "",
+    readonly tries = Infinity,
+  ) {
+    super(message);
+  }
+}
 const clock = (time: number) => {
   const seconds = Math.floor(time);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -191,8 +230,7 @@ export class CourseRunner {
               return `動画のプレーヤーが${clock(time)}付近で何度も作り直されました。`;
           } else if (waited >= LOADING_MS)
             return "動画を読み込めませんでした。";
-          else if (video.ended || video.error)
-            await this.dom.changed(signal);
+          else if (video.ended || video.error) await this.dom.changed(signal);
           continue;
         }
         if (video.ended) return;
@@ -313,18 +351,21 @@ export class CourseRunner {
       return o;
     };
     const until = async (ready: (s: Observation) => boolean, ms = 60000) => {
-      const deadline = Date.now() + ms;
-      let reason: string | undefined;
+      const deadline = patience(ms);
+      let reason: string | undefined, seen: string;
       for (;;) {
         const o = observe();
         if (ready(o)) return o;
         reason = o.kind === "loading" ? o.reason : undefined;
-        if (Date.now() >= deadline) break;
+        seen = o.kind;
+        if (deadline.spent()) break;
         await this.dom.changed(signal);
       }
-      throw new Error(
-        reason ??
-          "ZEN Studyの画面が1分待っても切り替わらなかったため、止めました。画面を確かめて「Resume saved run」を押してください。回答は二重に送っていません。",
+      if (reason) throw new Error(reason);
+      // Shown while the run recovers, so that a screenshot tells the cause.
+      throw new Stalled(
+        "ZEN Studyの次の画面が表示されないため、",
+        `${c.phase}・${seen}${this.dom.doc.hidden ? "・hidden" : ""}・${deadline.told()}`,
       );
     };
     // The quiz re-renders while Study saves a selection; read it once settled.
@@ -392,8 +433,8 @@ export class CourseRunner {
       )
         return passOver(url, tried());
       const reopened = async () => {
-        const end = Date.now() + 30000;
-        while (Date.now() < end) {
+        const end = patience(30000);
+        while (!end.spent()) {
           const o = observe();
           if (o.kind === "quiz" && this.dom.doc.location.pathname === url)
             return true;
@@ -431,6 +472,42 @@ export class CourseRunner {
         `ZEN Studyで問題をもう一度開けませんでした${offered ? `（表示されたボタン: ${offered.slice(0, 300)}）` : ""}。`,
       );
     };
+    /**
+     * Open the chapter again and go on from Study's own list, as an explicit
+     * resume does: finished materials stay finished, and a submission is only
+     * looked up, never repeated. False once its tries are used up.
+     */
+    const recover = async (stall: Stalled) => {
+      const phase = (c.reconciling && c.reconcilePhase) || c.phase;
+      const tries = phase === "submitting" ? STALL_TRIES : stall.tries;
+      if (c.stalls >= tries) return false;
+      guard();
+      const wait =
+        STALL_WAITS_MS[Math.min(c.stalls, STALL_WAITS_MS.length - 1)];
+      c.stalls++;
+      let target = c.chapter;
+      if (!r.plan.chapters.length) target = r.plan.course;
+      else if (c.phase === "navigating" && c.target) target = c.target;
+      else if (!c.reconciling) {
+        c.reconciling = true;
+        c.reconcilePhase = c.phase;
+      }
+      const when = !wait
+        ? "ページを開き直して"
+        : `${wait < 60000 ? `${wait / 1000}秒` : `${wait / 60000}分`}後にページを開き直して（${c.stalls}回目）`;
+      c.target = target;
+      c.phase = target === r.plan.course ? "discovering" : "navigating";
+      await this.persist(
+        `${stall.message}${when}続きから進めます。操作は要りません。${stall.seen ? `［${stall.seen}］` : ""}`,
+      );
+      for (const end = Date.now() + wait; Date.now() < end;) {
+        guard();
+        await this.dom.changed(signal);
+      }
+      guard();
+      this.dom.navigate(target);
+      return true;
+    };
     const navigate = async (
       target: string,
       phase: "discovering" | "navigating",
@@ -445,7 +522,10 @@ export class CourseRunner {
     try {
       guard();
       // The student's own Resume may reload a stuck video's page once more.
-      if (reconcile) c.reloaded = "";
+      if (reconcile) {
+        c.reloaded = "";
+        c.stalls = 0;
+      }
       // An explicit resume reconciles the saved chapter against Study's visible
       // list. Persist the original phase before navigating so an interrupted
       // quiz submission can only ever be inspected, never sent again.
@@ -466,12 +546,14 @@ export class CourseRunner {
             await navigate(r.plan.course, "discovering");
             return;
           }
-          const end = Date.now() + 30000;
-          while (!this.dom.courseChapters().length && Date.now() < end) {
+          const end = patience(30000);
+          while (!this.dom.courseChapters().length && !end.spent()) {
             guard();
             await this.dom.changed(signal);
           }
           r.plan.chapters = this.dom.courseChapters();
+          if (!r.plan.chapters.length)
+            throw new Stalled("コースの章の一覧が表示されないため、");
           if (!r.plan.chapters.some((x) => x.path === r.plan.originChapter))
             throw new Error(
               "コースの一覧にこの章が見つからないため、止めました。章のページを開き直して「Resume saved run」を押してください。",
@@ -486,27 +568,21 @@ export class CourseRunner {
       const closeOpen = async () => {
         guard();
         this.dom.close();
-        const end = Date.now() + 30000;
-        while (this.dom.scope() && Date.now() < end) {
+        const end = patience(30000);
+        while (this.dom.scope() && !end.spent()) {
           guard();
           await this.dom.changed(signal);
         }
-        if (this.dom.scope())
-          throw new Error(
-            "教材の画面が閉じないため、止めました。教材を「閉じる」で閉じて「Resume saved run」を押してください。",
-          );
+        if (this.dom.scope()) throw new Stalled("教材の画面が閉じないため、");
       };
       /** Have Study show titles and 視聴済み in the list beside a material. */
       const unfold = async () => {
         const button = this.dom.foldedBy();
         if (!button) return;
         this.dom.submit(button);
-        const end = Date.now() + 10000;
+        const end = patience(10000);
         while (this.dom.foldedBy()) {
-          if (Date.now() >= end)
-            throw new Error(
-              "教材の一覧が表示されないため、止めました。教材の「縮小する」を押してから「Resume saved run」を押してください。",
-            );
+          if (end.spent()) throw new Stalled("教材の一覧が表示されないため、");
           guard();
           await this.dom.changed(signal);
         }
@@ -523,8 +599,8 @@ export class CourseRunner {
         atSaved() &&
         !this.dom.scope()
       ) {
-        const end = Date.now() + 30000;
-        while (!this.dom.scope() && Date.now() < end) {
+        const end = patience(30000);
+        while (!this.dom.scope() && !end.spent()) {
           guard();
           await this.dom.changed(signal);
         }
@@ -588,16 +664,13 @@ export class CourseRunner {
       if (c.reconciling) {
         const previousPhase = c.reconcilePhase ?? c.phase;
         await unfold();
-        const end = Date.now() + 30000;
-        while (!lessons(this.dom.doc).length && Date.now() < end) {
+        const end = patience(30000);
+        while (!lessons(this.dom.doc).length && !end.spent()) {
           guard();
           await this.dom.changed(signal);
         }
         const items = lessons(this.dom.doc);
-        if (!items.length)
-          throw new Error(
-            "教材の一覧を読めないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
-          );
+        if (!items.length) throw new Stalled("教材の一覧が表示されないため、");
         const labels = items.map((item) => item.label);
         const savedLabels = c.labels;
         const sameList =
@@ -789,8 +862,8 @@ export class CourseRunner {
           await unfold();
         // A page that was just loaded shows its list a moment later.
         if (!this.dom.scope()) {
-          const end = Date.now() + 30000;
-          while (!lessons(this.dom.doc).length && Date.now() < end) {
+          const end = patience(30000);
+          while (!lessons(this.dom.doc).length && !end.spent()) {
             guard();
             await this.dom.changed(signal);
           }
@@ -803,8 +876,10 @@ export class CourseRunner {
             );
           c.labels = lessons(this.dom.doc).map((l) => l.label);
           if (!c.labels.length)
-            throw new Error(
-              "この章に必修教材が見つからないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
+            throw new Stalled(
+              "この章に必修教材が見つからないため、",
+              "",
+              STALL_TRIES,
             );
           await this.persist();
         }
@@ -845,10 +920,10 @@ export class CourseRunner {
                 "1回の上限の1,000教材に達したため、止めました。「Start over from another material」で続けてください。",
               );
             if (nextIndex < c.labels.length && !rows[nextIndex]?.complete) {
-              const deadline = Date.now() + 30000;
+              const deadline = patience(30000);
               while (
                 !lessonUnlocked(this.dom.doc, nextIndex) &&
-                Date.now() < deadline
+                !deadline.spent()
               ) {
                 guard();
                 await this.dom.changed(signal);
@@ -867,6 +942,7 @@ export class CourseRunner {
               const previousPath = this.dom.doc.location.pathname;
               const previousView = this.dom.materialView();
               const previousRead = this.dom.observe(plan());
+              const wasVideo = previousPath.includes("/movie/");
               c.phase = "opening-next";
               await this.persist(
                 "Opening the next material from Study's visible side list…",
@@ -883,9 +959,14 @@ export class CourseRunner {
                   !["list", "loading"].includes(o.kind) &&
                   // A new frame or modal shows the next material, and so does
                   // a different read: a quiz's modal is kept for the video.
+                  // A finished video may no longer be readable, but a quiz at
+                  // a quiz's address is never what is left of a video.
                   (this.dom
                     .materialView()
                     .some((view) => !previousView.includes(view)) ||
+                    (wasVideo &&
+                      path.includes("/exercise/") &&
+                      ["quiz", "result"].includes(o.kind)) ||
                     differentMaterial(previousRead, o))
                 );
               }, 30000);
@@ -899,6 +980,7 @@ export class CourseRunner {
           }
           c.skipped += nextIndex - c.index - 1;
           c.index = nextIndex;
+          c.stalls = 0;
           c.materialUrl = nextUrl;
           c.question = "";
           c.answer = null;
@@ -944,15 +1026,13 @@ export class CourseRunner {
             );
           }
           // SPA navigation stays in this runner; full navigation resumes from the checkpoint.
-          const end = Date.now() + 30000;
-          while (this.dom.doc.location.pathname !== next && Date.now() < end) {
+          const end = patience(30000);
+          while (this.dom.doc.location.pathname !== next && !end.spent()) {
             guard();
             await this.dom.changed(signal);
           }
           if (this.dom.doc.location.pathname !== next)
-            throw new Error(
-              "次の章が開かなかったため、止めました。次の章を開いて「Resume saved run」を押してください。",
-            );
+            throw new Stalled("次の章が開かないため、");
           c.chapter = next;
           c.index = 0;
           c.labels = [];
@@ -961,12 +1041,10 @@ export class CourseRunner {
           await this.persist();
           // The address can change before the list does. The finished
           // chapter's list must not be read as the new chapter's.
-          const listed = Date.now() + 30000;
+          const listed = patience(30000);
           while (!this.dom.rowsChanged(previousRows)) {
-            if (Date.now() >= listed)
-              throw new Error(
-                "次の章の教材一覧が表示されないため、止めました。ページを再読み込みして「Resume saved run」を押してください。",
-              );
+            if (listed.spent())
+              throw new Stalled("次の章の教材一覧が表示されないため、");
             guard();
             await this.dom.changed(signal);
           }
@@ -981,13 +1059,13 @@ export class CourseRunner {
           c.phase === "passed" ||
           c.phase === "video-ended"
         ) {
-          const end = Date.now() + 90000;
+          const end = patience(90000);
           if (c.phase === "video-ended") {
             while (
               (!lessons(this.dom.doc)[c.index]?.complete ||
                 (c.index + 1 < c.labels.length &&
                   !lessonUnlocked(this.dom.doc, c.index + 1))) &&
-              Date.now() < end
+              !end.spent()
             ) {
               guard();
               await this.dom.changed(signal);
@@ -998,8 +1076,10 @@ export class CourseRunner {
               (c.index + 1 < c.labels.length &&
                 !lessonUnlocked(this.dom.doc, c.index + 1))
             )
-              throw new Error(
-                "動画は最後まで再生しましたが、ZEN Studyで視聴済みになりません。ページの表示を確かめて「Resume saved run」を押してください。",
+              throw new Stalled(
+                "動画は最後まで再生しましたが、ZEN Studyで視聴済みにならないため、",
+                "",
+                STALL_TRIES,
               );
           }
           c.completed++;
@@ -1050,6 +1130,7 @@ export class CourseRunner {
           guard();
           this.dom.submit(button);
           c.sent = true;
+          c.stalls = 0;
           await this.persist();
           const result = await until((s) => s.kind === "result");
           if (result.kind !== "result" || !result.passed) return retry(path);
@@ -1219,7 +1300,7 @@ export class CourseRunner {
         // Study redraws the exercise while it saves the choice, then may show
         // only the chosen option. Accept the full question with the answer
         // selected, or that saved view of it; never anything else.
-        const deadline = Date.now() + 30000;
+        const deadline = patience(30000);
         let button: HTMLElement | null = null,
           reason: string | undefined;
         for (;;) {
@@ -1233,7 +1314,7 @@ export class CourseRunner {
               : this.dom.answered(o.quiz, answer, fresh.inputs);
           reason = s.kind === "loading" ? s.reason : undefined;
           if (button || !["loading", "quiz"].includes(s.kind)) break;
-          if (Date.now() >= deadline) break;
+          if (deadline.spent()) break;
           await this.dom.changed(signal);
         }
         if (!button)
@@ -1243,7 +1324,17 @@ export class CourseRunner {
           );
         await submitOnce(button);
       }
-    } catch (error) {
+    } catch (thrown) {
+      let error = thrown;
+      if (thrown instanceof Stalled && !signal.aborted)
+        try {
+          if (await recover(thrown)) return;
+          error = new Error(
+            `${thrown.message}止めました。${STALL_TRIES}回開き直しても変わりません。ページを確かめて「Resume saved run」を押してください。回答は送り直しません。${thrown.seen ? `［${thrown.seen}］` : ""}`,
+          );
+        } catch (e) {
+          error = e;
+        }
       if (!signal.aborted) {
         r.status = "paused";
         c.message =

@@ -709,6 +709,88 @@ describe("desktop Study controller", () => {
     await study.haltDesktopRun(false);
   });
 
+  /** A course run whose planned course page has not come yet. */
+  async function planned() {
+    const tab = fakeNative(page([{ label: "Video" }]).window.document);
+    const actions: string[] = [];
+    const site = { address: "", attach: true };
+    const handle = native.handle;
+    native.handle = async (command, args) => {
+      if (command === "browser_action") {
+        actions.push(args.action);
+        return null;
+      }
+      if (command === "study_attach" && !site.attach)
+        throw "Open a ZEN Study page first.";
+      const result = (await handle(command, args)) as any;
+      if (command === "browser_views" && result.tabs[0])
+        result.tabs[0].address = site.address;
+      return result;
+    };
+    await study.startDesktopRun(LABEL, { scope: "course", start: 0 });
+    await until(async () => {
+      const [r] = await core.db.studyRuns.toArray();
+      return r?.checkpoint.phase === "discovering" && r.checkpoint.target;
+    });
+    await until(() => !study.desktopStudyState().running);
+    let ahead = 0;
+    const now = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => now() + ahead);
+    const starts = () => tab.sent.filter((m) => m.type === "start").length;
+    return {
+      tab,
+      site,
+      actions,
+      starts,
+      later: () => (ahead += 61000),
+      shown: () => study.desktopStudyState().record?.checkpoint.message ?? "",
+    };
+  }
+
+  it("opens a planned page again when the engine kept the old one", async () => {
+    // Without a connection a navigation fails and the old page just stays.
+    const p = await planned();
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(p.starts()).toBe(1);
+    p.later();
+    await until(() => p.starts() === 2);
+    expect(study.desktopStudyState().active).toBe(true);
+    vi.restoreAllMocks();
+    await study.haltDesktopRun(false);
+  });
+
+  it("reloads a page that does not come and goes on once it does", async () => {
+    const p = await planned();
+    p.site.attach = false;
+    p.tab.lost = true;
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(p.actions).toEqual([]);
+    p.later();
+    await until(() => p.actions.length === 1);
+    expect(p.actions).toEqual(["reload"]);
+    expect(p.shown()).toContain("1分ごとに開き直しています");
+    expect(study.desktopStudyState().active).toBe(true);
+    p.tab.doc = page([], "https://www.nnn.ed.nico/courses/1").window.document;
+    p.site.attach = true;
+    await until(() => p.starts() === 2);
+    vi.restoreAllMocks();
+    await study.haltDesktopRun(false);
+  });
+
+  it("waits for a sign-in without reloading its page", async () => {
+    const p = await planned();
+    p.site.attach = false;
+    p.site.address = "https://auth.zenid.jp";
+    p.tab.lost = true;
+    await new Promise((r) => setTimeout(r, 1000));
+    p.later();
+    await until(() => p.shown().includes("ログインを待っています"));
+    expect(p.actions).toEqual([]);
+    expect(study.desktopStudyState().active).toBe(true);
+    vi.restoreAllMocks();
+    await study.haltDesktopRun(false);
+  });
+
   it("pauses when the page reloads outside a planned navigation", async () => {
     const tab = fakeNative(page([{ label: "Video" }]).window.document);
     await study.startDesktopRun(LABEL, { scope: "chapter", start: 0 });

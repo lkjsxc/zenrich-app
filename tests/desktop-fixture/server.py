@@ -91,10 +91,24 @@ new MutationObserver(() => {
     }); }
 }).observe(document.getElementById("material"), {childList: true, subtree: true});
 </script>"""
+# The first quiz page after the lecture stays empty once, although its address
+# is open (owner report, 2026-12-30): the run must open the chapter again by
+# itself. Like Study, the page still knows the lecture as watched afterwards.
+BLANK = """<script>
+if (sessionStorage.blank) document.getElementById("watched").textContent = "視聴済み";
+new MutationObserver(() => {
+  for (const f of document.getElementsByTagName("iframe"))
+    if (!f.dataset.blank) { f.dataset.blank = "1"; f.addEventListener("load", () => {
+      if (sessionStorage.blank || f.contentDocument.getElementsByTagName("video")[0]) return;
+      sessionStorage.blank = "once";
+      f.contentDocument.body.replaceChildren();
+    }); }
+}).observe(document.getElementById("material"), {childList: true, subtree: true});
+</script>"""
 def chapter():
     html = (COMPANION / "study.html").read_text(encoding="utf-8")
     page = '<script src="/companion/study-page.js"></script>'
-    html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON + STUCK)
+    html = html.replace('<script src="/companion/study-fixture.js"></script>', page + POISON + STUCK + BLANK)
     assert page in html, "synthetic Study page changed"
     row = '<li><button>Four-choice practice</button></li>'
     assert row in html, "synthetic Study page changed"

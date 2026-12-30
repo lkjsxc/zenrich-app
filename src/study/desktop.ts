@@ -2,7 +2,8 @@ import { logQuiz } from "./quiz-log";
 import { useSyncExternalStore } from "react";
 import { db, getSettings, updateSettings } from "../core/db";
 import { changeSignal, desktopChanges } from "../core/desktop-changes";
-import { browserViews } from "../core/desktop-browser";
+import { browserAction, browserViews } from "../core/desktop-browser";
+import { siteOf } from "../core/browser-tabs";
 import {
   desktopTask,
   desktopTaskBusy,
@@ -99,6 +100,7 @@ export type DesktopStudyState = {
 
 const SESSION_PREFIX = "desktop-";
 const session = SESSION_PREFIX + crypto.randomUUID();
+/** How long a planned page may take before it is opened again. */
 const RELOAD_MS = 60000;
 /** How long a quiz waits for another collection or transcription to finish. */
 const COLLECTOR_WAIT_MS = 120000;
@@ -436,8 +438,21 @@ function live(raw: unknown): Partial<DesktopStudyState> {
   return { record: { ...shown, checkpoint: { ...shown.checkpoint, message } } };
 }
 
+const NOT_OPENING =
+  "ZEN Studyのページが開かないため、1分ごとに開き直しています。開けば続きから進みます。インターネットの接続を確かめてください。";
+const planned = (record?: RunRecord) =>
+  record?.status === "running" &&
+  ["discovering", "navigating"].includes(record.checkpoint.phase);
+
+/** Have the page runner open its planned page again. */
+async function openAgain(runId: string) {
+  const record = await aiState(runId, { message: NOT_OPENING });
+  await send({ type: "start", record: pageRecord(record), reconcile: false });
+}
+
 async function loop(label: string, runId: string, mine: number) {
   let runnerRunning = true;
+  let idleSince = 0;
   // Keep answering the runner's last saves after a pause or stop.
   while (state.active || runnerRunning) {
     if (
@@ -495,6 +510,14 @@ async function loop(label: string, runId: string, mine: number) {
     ) {
       solving?.abort();
       patch({ active: false, record: saved });
+    }
+    // Without a connection the engine keeps the old page: its runner has
+    // ended and no new page ever loads.
+    if (!state.active || runnerRunning || !planned(saved)) idleSince = 0;
+    else if (!idleSince) idleSince = Date.now();
+    else if (Date.now() - idleSince >= RELOAD_MS) {
+      idleSince = 0;
+      await openAgain(runId).catch(() => {});
     }
   }
   if (state.record?.id === runId) patch({ running: false });
@@ -678,25 +701,24 @@ async function prepareLecture(
  * The tab's document changed. During a planned navigation (discovering or
  * opening a chapter) the runner is attached again at its target and resumes
  * from the checkpoint; any other change pauses the run, as in the extension.
+ * A page that does not come is opened again for as long as the run is active.
  */
 async function reattach(label: string, runId: string) {
   const record = await db.studyRuns.get(runId);
-  if (
-    !record ||
-    record.status !== "running" ||
-    !["discovering", "navigating"].includes(record.checkpoint.phase)
-  ) {
+  if (!record || !planned(record)) {
     await cancel(
       "ZEN Studyのページが再読み込みされたか切り替わったため、止めました。続けるには「Resume saved run」を押してください。",
     );
     return false;
   }
-  const deadline = Date.now() + RELOAD_MS;
+  let deadline = Date.now() + RELOAD_MS;
   const current = () =>
     state.active && state.record?.id === runId && state.label === label;
   const changes = await desktopChanges("study-page-loaded", label);
   try {
-    while (current() && Date.now() < deadline) {
+    while (current()) {
+      const late = Date.now() >= deadline;
+      if (late) deadline = Date.now() + RELOAD_MS;
       const tab = (await browserViews().catch(() => undefined))?.tabs.find(
         (t) => t.label === label,
       );
@@ -711,12 +733,18 @@ async function reattach(label: string, runId: string) {
         if (!current()) return false;
         if (page && arrivedAt(record.checkpoint.target, page.path)) {
           patch({ page });
-          await send({
+          const started = await send({
             type: "start",
             record: pageRecord(record),
             reconcile: false,
-          });
-          return true;
+          }).then(
+            () => true,
+            () => false,
+          );
+          // The page changed once more in between: wait for the new one.
+          if (started) return true;
+          await changes.wait();
+          continue;
         }
         if (page && coursePath(page.path) !== record.plan.course) {
           await cancel(
@@ -724,16 +752,31 @@ async function reattach(label: string, runId: string) {
           );
           return false;
         }
+        if (page && late) {
+          // Another page of the course came instead: go on to the planned one.
+          patch({ page });
+          const started = await openAgain(runId).then(
+            () => true,
+            () => false,
+          );
+          if (started) return true;
+        }
+      }
+      if (late) {
+        // Never reload a sign-in page: the student may be typing there.
+        const study = !tab.address || siteOf(tab.address) === "study";
+        await aiState(runId, {
+          message: study
+            ? NOT_OPENING
+            : "ZEN Studyのログインを待っています。ログインして元のコースが開けば、続きから進みます。",
+        }).catch(() => {});
+        if (study) await browserAction(label, "reload").catch(() => {});
       }
       await changes.wait();
     }
   } finally {
     changes.stop?.();
   }
-  if (current())
-    await cancel(
-      "続きの章が1分待っても開きませんでした。ログイン画面が出ていればログインしてから「Resume saved run」を押してください。",
-    );
   return false;
 }
 
