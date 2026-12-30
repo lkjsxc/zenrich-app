@@ -155,6 +155,8 @@ After each finished video, Zenrich checks the course again and transcribes any f
 
 If a video fails to start or stalls, Zenrich retries automatically (waiting, retrying start, pausing and playing, nudging playback by a tenth of a second, and reloading the page once) before pausing with a message. System pauses from another app's sound or an audio device change are undone after a few seconds.
 
+The run waits about 3 seconds before each step on the page and gives a question at least 5 seconds before answering.
+
 If **ZEN Study** does not show the next page, the run opens the chapter again by itself and goes on where it was. It keeps trying, at most 5 minutes apart, and the **Study** helper shows what it is waiting for. If a sign-in page appears, sign in and open the course again. An answer that was already sent is never sent twice.
 
 The run pauses when:

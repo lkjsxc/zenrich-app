@@ -50,6 +50,19 @@ const HALT_WAITS_MS = [2000, 5000, 15000, 30000, 60000];
 const HELD_MS = 10000;
 /** A pause this soon after a click or key on the page is the student's. */
 const STUDENT_MS = 2000;
+/**
+ * A calm pace for what the run does on the page (owner, 2026-12-30: without
+ * any wait it was too fast). The page also gets time to finish its own work,
+ * such as saving that a lecture was watched, before the next click.
+ */
+const PACE_MS = {
+  /** Before opening, closing or leaving a material or a page. */
+  move: 3000,
+  /** From a question being shown to choosing its answer; AI time counts. */
+  read: 5000,
+  /** From choosing the answer to checking it. */
+  check: 3000,
+};
 /** Waits before the chapter is opened again, for each stall in a row. */
 const STALL_WAITS_MS = [0, 15000, 60000, 120000, 300000];
 /** Tries where opening the page again may not help, or replays a video. */
@@ -368,6 +381,14 @@ export class CourseRunner {
         `${c.phase}・${seen}${this.dom.doc.hidden ? "・hidden" : ""}・${deadline.told()}`,
       );
     };
+    /** Wait before an action. What it acts on is read after this. */
+    const pace = async (step: keyof typeof PACE_MS, since = Date.now()) => {
+      while (Date.now() - since < PACE_MS[step]) {
+        guard();
+        await this.dom.changed(signal);
+      }
+      guard();
+    };
     // The quiz re-renders while Study saves a selection; read it once settled.
     const settled = () => until((s) => s.kind !== "loading", 30000);
     const failed = (url: string) =>
@@ -445,7 +466,7 @@ export class CourseRunner {
       await this.persist(
         `Not passed. Trying another answer (retry ${Math.max(1, c.wrong.answers.length)} of ${MAX_QUIZ_RETRIES})…`,
       );
-      guard();
+      await pace("move");
       const button = this.dom.retryButton();
       if (button) {
         this.dom.submit(button);
@@ -454,7 +475,7 @@ export class CourseRunner {
         // Without a known control, opening the quiz again may offer it.
         this.dom.close();
         await until((o) => o.kind === "list", 30000);
-        guard();
+        await pace("move");
         this.dom.open(plan(), c.index);
         const o = await until(
           (s) => !["list", "loading"].includes(s.kind),
@@ -516,7 +537,7 @@ export class CourseRunner {
       c.target = target;
       c.phase = phase;
       await this.persist(message ?? "Opening the saved course page…");
-      guard();
+      await pace("move");
       this.dom.navigate(target);
     };
     try {
@@ -566,7 +587,7 @@ export class CourseRunner {
         }
       }
       const closeOpen = async () => {
-        guard();
+        await pace("move");
         this.dom.close();
         const end = patience(30000);
         while (this.dom.scope() && !end.spent()) {
@@ -696,7 +717,7 @@ export class CourseRunner {
         // through the ordinary visible control. Never borrow a sibling's pass.
         if (duplicateSaved && items[savedIndex].complete && c.materialUrl) {
           if (!this.dom.scope()) {
-            guard();
+            await pace("move");
             this.dom.open(
               { chapter: c.chapter, labels, start: savedIndex },
               savedIndex,
@@ -760,7 +781,7 @@ export class CourseRunner {
                 "Checking the previous material's official result…",
               );
               if (!this.dom.scope()) {
-                guard();
+                await pace("move");
                 this.dom.open(plan(), index);
               }
               const result = await until(
@@ -897,6 +918,7 @@ export class CourseRunner {
           let nextIndex = c.index + 1;
           let nextUrl = "";
           if (this.dom.scope()) {
+            await pace("move");
             if (
               c.materialUrl &&
               this.dom.doc.location.pathname !== c.materialUrl
@@ -1016,7 +1038,7 @@ export class CourseRunner {
           await this.persist(
             `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} finished. Opening the next chapter…`,
           );
-          guard();
+          await pace("move");
           const previousRows = this.dom.rows();
           if (!this.dom.nextChapter()) {
             c.phase = "ready";
@@ -1090,7 +1112,7 @@ export class CourseRunner {
         if (!this.dom.scope()) {
           if (c.phase === "submitting") {
             // Reopen only to inspect the official result, never submit again automatically.
-            guard();
+            await pace("move");
             this.dom.open(plan(), c.index);
           } else if (lessons(this.dom.doc)[c.index]?.complete) {
             c.skipped++;
@@ -1104,7 +1126,7 @@ export class CourseRunner {
             await this.persist(
               `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} · material ${c.index + 1}/${c.labels.length} · ${c.labels[c.index]}`,
             );
-            guard();
+            await pace("move");
             this.dom.open(plan(), c.index);
           }
         }
@@ -1147,7 +1169,7 @@ export class CourseRunner {
         if (o.kind === "loading" && c.phase !== "submitting") {
           // The student turned AI answers off since: this one is theirs.
           if (!r.plan.quizzes) throw new Error(QUIZ_REACHED);
-          guard();
+          await pace("check");
           const button = saved();
           if (!button)
             throw new Error(
@@ -1214,6 +1236,7 @@ export class CourseRunner {
           continue;
         }
         if (!r.plan.quizzes) throw new Error(QUIZ_REACHED);
+        const shown = Date.now();
         const signature = JSON.stringify(o.quiz),
           initial = JSON.stringify(
             o.inputs.map((a) => a.map((f) => [f.checked, f.value])),
@@ -1261,6 +1284,7 @@ export class CourseRunner {
           await passOver(path, tried());
           continue;
         }
+        await pace("read", shown);
         const fresh = await settled();
         if (
           fresh.kind !== "quiz" ||
@@ -1296,7 +1320,7 @@ export class CourseRunner {
         guard();
         this.dom.apply(fresh, answer);
         await this.persist(`Answer prepared: ${answer.explanation}`);
-        guard();
+        await pace("check");
         // Study redraws the exercise while it saves the choice, then may show
         // only the chosen option. Accept the full question with the answer
         // selected, or that saved view of it; never anything else.

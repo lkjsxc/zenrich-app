@@ -397,6 +397,46 @@ describe("a page that does not go on", () => {
     expect(f.saved().checkpoint.stalls).toBe(0);
     f.d.window.close();
   });
+  it("acts at a calm pace and reads the page again after each wait", async () => {
+    // Owner report, 2026-12-30: "a bit too fast" since the waits were removed.
+    const { f, inline, quizAddress } = lectureThenQuiz();
+    const at: Record<string, number> = { start: Date.now() };
+    const mark = (name: string) => (at[name] ??= Date.now());
+    inline.mockImplementation(() => {
+      mark("open");
+      quizAddress();
+      f.setObservation(ready());
+    });
+    vi.mocked(f.dom.apply).mockImplementation(() => void mark("choose"));
+    const send = f.submit.getMockImplementation()!;
+    f.submit.mockImplementation((button) => {
+      mark("check");
+      send(button);
+    });
+    const leave = f.close.getMockImplementation()!;
+    f.close.mockImplementation(() => {
+      mark("leave");
+      leave();
+    });
+    // The page is still busy with the lecture when the wait begins.
+    const rows = f.d.window.document.querySelectorAll("button");
+    rows[1].disabled = true;
+    setTimeout(() => (rows[1].disabled = false), 2000);
+    const run = f.runner.run(f.record);
+    for (let i = 0; i < 400 && f.runner.running; i++) {
+      await realDelay(1);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    await run;
+    expect(f.saved().status).toBe("done");
+    expect(at.open - at.start).toBeGreaterThanOrEqual(3000);
+    expect(at.choose - at.open).toBeGreaterThanOrEqual(5000);
+    expect(at.check - at.choose).toBeGreaterThanOrEqual(3000);
+    expect(at.leave - at.check).toBeGreaterThanOrEqual(3000);
+    // Calm, not slow: the waits removed in 0.6.47 were about 10 s each.
+    expect(at.leave - at.start).toBeLessThan(20000);
+    f.d.window.close();
+  });
   it("stays paused when the student pauses during such a wait", async () => {
     const { f, inline, quizAddress } = lectureThenQuiz();
     inline.mockImplementation(quizAddress);
@@ -558,7 +598,7 @@ describe("starting a lecture video", () => {
   it("does not take the page's own first seek for playback", async () => {
     const f = lecture({ stuck: true, freedBy: "pause" });
     const run = f.runner.run(f.record);
-    await vi.advanceTimersByTimeAsync(700);
+    await vi.advanceTimersByTimeAsync(3700);
     f.made[0].video.currentTime = 0.1;
     await vi.advanceTimersByTimeAsync(3000);
     expect(f.runner.record!.checkpoint.message).toMatch(
@@ -1686,6 +1726,7 @@ describe("course continuation and checkpoints", () => {
     f.d.window.close();
   });
   it("crosses a completed row in a whole chapter without a list round trip", async () => {
+    if (!process.env.CHAPTER_BENCH) vi.useFakeTimers();
     const f = fixture();
     const doc = f.d.window.document;
     doc
@@ -1713,7 +1754,8 @@ describe("course continuation and checkpoints", () => {
     );
     vi.spyOn(f.dom, "openInline").mockImplementation(enter);
     const start = performance.now();
-    await f.runner.run(f.record);
+    const run = f.runner.run(f.record);
+    await (process.env.CHAPTER_BENCH ? run : finish(f.runner, run));
     if (process.env.CHAPTER_BENCH)
       console.log({
         wallMs: performance.now() - start,
