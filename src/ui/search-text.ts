@@ -1,6 +1,7 @@
 // What one found passage shows: a short stretch of readable text around the
 // match, with the words that matched. Pure text, so it is tested without a page.
 import { grams } from "../ai/chat";
+import { matchesIn, normalize } from "../search/matches";
 import type { Hit } from "../search";
 
 export type Piece = { text: string; mark: boolean };
@@ -45,28 +46,11 @@ function readable(raw: string): Readable {
 
 /** Where the query, or failing that its words, stand in `text`. */
 function matches(text: string, query: string): [number, number][] {
-  const low = text.toLowerCase();
-  // Lowercasing can change the length of rare letters; marks would then slip.
-  if (low.length !== text.length) return [];
-  const find = (words: Iterable<string>) => {
-    const found: [number, number][] = [];
-    for (const word of words)
-      for (let i = low.indexOf(word); i >= 0; i = low.indexOf(word, i + 1))
-        found.push([i, i + word.length]);
-    found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const joined: [number, number][] = [];
-    for (const [from, to] of found) {
-      const last = joined.at(-1);
-      if (last && from <= last[1]) last[1] = Math.max(last[1], to);
-      else joined.push([from, to]);
-    }
-    return joined;
-  };
-  const whole = query.trim().toLowerCase();
-  const exact = whole ? find([whole]) : [];
+  const find = matchesIn(text);
+  const exact = find([normalize(query.trim())], true);
   if (exact.length) return exact;
   // Pairs of letters reach into the grammar after a word (録音|の).
-  return find(grams(query)).map(([a, b]) => {
+  return find(grams(query), true).map(([a, b]) => {
     const word = text.slice(a, b).replace(/\p{Script=Hiragana}+$/u, "");
     return [a, word ? a + word.length : b];
   });
@@ -98,7 +82,7 @@ export function excerpt(hit: Pick<Hit, "text">, query: string) {
   const all = matches(text, query);
   const exact =
     all.length > 0 &&
-    text.slice(...all[0]).toLowerCase() === query.trim().toLowerCase();
+    normalize(text.slice(...all[0])) === normalize(query.trim());
   const marks = gather(all, exact);
   const first = marks[0]?.[0] ?? 0;
   let from = first > LEAD ? first - LEAD : 0;
@@ -159,10 +143,9 @@ export function sharesWords(
   words: readonly string[] = [...grams(query)],
 ) {
   if (hit.marks.length) return true;
-  const flat = (s: string) => s.normalize("NFKC").toLowerCase();
-  const whole = flat(query.trim());
-  if (flat(`${hit.title} ${hit.course}`).includes(whole)) return true;
-  const text = flat(hit.text);
+  const whole = normalize(query.trim());
+  if (normalize(`${hit.title} ${hit.course}`).includes(whole)) return true;
+  const text = normalize(hit.text);
   return (
     words.length > 0 &&
     words.filter((w) => text.includes(w)).length * 2 >= words.length

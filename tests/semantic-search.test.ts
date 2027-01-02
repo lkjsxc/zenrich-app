@@ -1,7 +1,15 @@
 import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import { db, newNote } from "../src/core/db";
-import { indexStatus, pause, resume, search, rebuild } from "../src/search";
+import {
+  indexStatus,
+  pause,
+  placeAt,
+  resume,
+  search,
+  rebuild,
+} from "../src/search";
+import { excerpt, place } from "../src/ui/search-text";
 import { StudyTools } from "../src/ai/agent/materials";
 
 const embed = vi.hoisted(() =>
@@ -117,3 +125,30 @@ it.each([
   });
   expect(indexStatus()).toMatchObject({ at: "failed", code });
 });
+
+it.each([
+  ["AI", "ＡＩ", "AI"],
+  ["가AI", "ㄱㅏAI", "가ai"],
+  ["データ", "ﾃﾞｰﾀ", "データ"],
+  ["office", "oﬃce", "ｏｆｆｉｃｅ"],
+  ["Café", "Cafe\u0301", "CAFÉ"],
+])(
+  "keeps the place of %s when an edit writes it as %s",
+  async (a, b, query) => {
+    const text = (word: string) =>
+      `[01:05–01:30] first ﾃﾞ topic\n[02:10–02:30] about ${word} here`;
+    const note = newNote({ title: "x", body: text(a), kind: "transcript" });
+    for (const word of [a, b]) {
+      const body = text(word);
+      await db.notes.put({ ...note, body });
+      const [[hit]] = await collect(search(query));
+      expect(hit.marks.map(([s, e]) => hit.text.slice(s, e))).toEqual([word]);
+      expect(hit.startSeconds).toBe(130);
+      const { pieces, spot } = excerpt(hit, query);
+      expect(pieces.filter((p) => p.mark).map((p) => p.text)).toEqual([word]);
+      const at = hit.start + spot!.start;
+      expect(body.slice(at, hit.start + spot!.end)).toBe(word);
+      expect(place(placeAt({ kind: "transcript", body }, at))).toBe("2:10");
+    }
+  },
+);

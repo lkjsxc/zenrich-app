@@ -1,3 +1,4 @@
+import { matchesIn, normalize } from "./matches";
 import { db } from "../core/db";
 import { grams } from "../ai/chat";
 import type { Note } from "../core/schema";
@@ -35,7 +36,6 @@ export type SearchOptions = {
   limit?: number;
   signal?: AbortSignal;
 };
-const normalize = (s: string) => s.normalize("NFKC").toLowerCase();
 type Part = { note: Note; start: number; end: number; text: string };
 /** The lecture time or the page number that holds `at` in a note's body. */
 export function placeAt(
@@ -58,10 +58,7 @@ export function placeAt(
 const idOf = ({ note, start }: Part) => JSON.stringify([note.id, start]);
 function hit(p: Part, query: string, score: number, by: Hit["by"]): Hit {
   const { note, start, end, text } = p;
-  const marks: Hit["marks"] = [];
-  const pattern = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const m of text.matchAll(new RegExp(pattern, "giu")))
-    marks.push([m.index!, m.index! + m[0].length]);
+  const marks = matchesIn(text)([normalize(query)]);
   return {
     id: idOf(p),
     noteId: note.id,

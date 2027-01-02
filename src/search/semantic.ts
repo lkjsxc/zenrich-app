@@ -39,11 +39,11 @@ function publish(change: Partial<IndexStatus>) {
   listeners.forEach((fn) => fn());
 }
 export function useIndexStatus() {
-  const current = useSyncExternalStore(subscribe, indexStatus);
+  const snapshot = useSyncExternalStore(subscribe, indexStatus);
   useEffect(() => {
     if (semanticEnabled() && !watcher && !current) void start(false, false);
   }, []);
-  return current;
+  return snapshot;
 }
 
 export function* passages(body: string) {
