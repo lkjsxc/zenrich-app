@@ -859,6 +859,9 @@ export class CourseRunner {
             c.quiz = null;
           }
         }
+        // A saved pass precedes the completion increment. Save the credit
+        // together with leaving reconciliation, even if a close was delayed.
+        if (previousPhase === "passed") c.completed++;
         c.labels = labels;
         c.reconciling = false;
         delete c.reconcilePhase;
@@ -1033,14 +1036,20 @@ export class CourseRunner {
             return;
           }
           const next = r.plan.chapters[chapterIndex + 1].path;
+          const previousRows = this.dom.rows();
           c.target = next;
           c.phase = "navigating";
           await this.persist(
             `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} finished. Opening the next chapter…`,
           );
           await pace("move");
-          const previousRows = this.dom.rows();
-          if (!this.dom.nextChapter()) {
+          // The student can use Next during the wait. Keep the old rows
+          // for the SPA check and never press a different chapter's button.
+          const here = this.dom.doc.location.pathname;
+          if (
+            here !== next &&
+            (here !== c.chapter || !this.dom.nextChapter())
+          ) {
             c.phase = "ready";
             c.target = "";
             throw new Error(
@@ -1114,19 +1123,33 @@ export class CourseRunner {
             // Reopen only to inspect the official result, never submit again automatically.
             await pace("move");
             this.dom.open(plan(), c.index);
-          } else if (lessons(this.dom.doc)[c.index]?.complete) {
-            c.skipped++;
-            c.phase = "advancing";
-            await this.persist(
-              "Already completed; skipped without replay or an AI request.",
-            );
-            continue;
           } else {
-            c.phase = "opening";
-            await this.persist(
-              `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} · material ${c.index + 1}/${c.labels.length} · ${c.labels[c.index]}`,
-            );
-            await pace("move");
+            const completed = () => {
+              const rows = lessons(this.dom.doc);
+              return (
+                this.dom.doc.location.pathname === c.chapter &&
+                rows.length === c.labels.length &&
+                rows.every((row, i) => row.label === c.labels[i]) &&
+                rows[c.index]?.complete
+              );
+            };
+            let complete = completed();
+            if (!complete) {
+              c.phase = "opening";
+              await this.persist(
+                `Chapter ${chapterIndex + 1}/${r.plan.chapters.length} · material ${c.index + 1}/${c.labels.length} · ${c.labels[c.index]}`,
+              );
+              await pace("move");
+              complete = completed();
+            }
+            if (complete) {
+              c.skipped++;
+              c.phase = "advancing";
+              await this.persist(
+                "Already completed; skipped without replay or an AI request.",
+              );
+              continue;
+            }
             this.dom.open(plan(), c.index);
           }
         }

@@ -437,6 +437,23 @@ describe("a page that does not go on", () => {
     expect(at.leave - at.start).toBeLessThan(20000);
     f.d.window.close();
   });
+  it("does not press Next again when the student opened the next chapter during the wait", async () => {
+    vi.useFakeTimers();
+    const f = fixture(3, { completed: true });
+    const press = f.next.getMockImplementation()!;
+    // Every row is complete, so the wait before the next chapter starts now.
+    setTimeout(press, 1000);
+    const navigate = vi
+      .spyOn(f.dom, "navigate")
+      .mockImplementation(() => undefined);
+    await finish(f.runner, f.runner.run(f.record));
+    expect(navigate).not.toHaveBeenCalled();
+    // The student went to chapter 2; the run presses Next once, for chapter 3.
+    expect(f.next).toHaveBeenCalledOnce();
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint).toMatchObject({ skipped: 3, stalls: 0 });
+    f.d.window.close();
+  });
   it("stays paused when the student pauses during such a wait", async () => {
     const { f, inline, quizAddress } = lectureThenQuiz();
     inline.mockImplementation(quizAddress);
@@ -487,6 +504,19 @@ describe("starting a lecture video", () => {
     expect(f.made.every((p) => p.video.playbackRate === 1)).toBe(true);
     f.d.window.close();
   };
+  it("does not replay a lecture that Study marks as watched during the wait", async () => {
+    const f = lecture({});
+    setTimeout(
+      () => f.d.window.document.querySelector("li")!.append("視聴済み"),
+      1000,
+    );
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.open).not.toHaveBeenCalled();
+    expect(f.made).toHaveLength(0);
+    expect(f.saved().status).toBe("done");
+    expect(f.saved().checkpoint).toMatchObject({ completed: 0, skipped: 1 });
+    f.d.window.close();
+  });
   it("waits for a player that is ready late", async () => {
     const f = lecture({ readyAfter: 45000 });
     await finish(f.runner, f.runner.run(f.record));
@@ -2104,3 +2134,33 @@ describe("companion ownership", () => {
     d.window.close();
   });
 });
+
+it.each(["passed", "advancing"])(
+  "credits a quiz once across a pause while saving %s",
+  async (phase) => {
+    vi.useFakeTimers();
+    const f = fixture(2);
+    const { save } = f.runner;
+    let paused = false;
+    vi.spyOn(f.runner, "save").mockImplementation(async (record) => {
+      if (!paused && record.checkpoint.phase === phase) {
+        paused = true;
+        setTimeout(() => f.runner.pause(), 1000);
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      return save(record);
+    });
+    await finish(f.runner, f.runner.run(f.record));
+    expect(f.saved()).toMatchObject({
+      status: "paused",
+      checkpoint: { phase },
+    });
+    await finish(f.runner, f.runner.run(f.saved(), true));
+    expect(f.submit).toHaveBeenCalledTimes(2);
+    expect(f.saved()).toMatchObject({
+      status: "done",
+      checkpoint: { completed: 2, skipped: 0 },
+    });
+    f.d.window.close();
+  },
+);
